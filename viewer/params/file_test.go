@@ -73,3 +73,22 @@ func TestViewerFileLoad(t *testing.T) {
 		t.Errorf("empty file = %q, %v", s, err)
 	}
 }
+
+func TestViewerPreferredEncodingAV1(t *testing.T) {
+	v := NewViewer()
+	if !v.PreferredEncoding.SetString("av1") {
+		t.Fatal("PreferredEncoding rejected AV1")
+	}
+	if !v.PreferredEncoding.Is("AV1") || v.PreferredEncoding.Value() != "AV1" {
+		t.Fatalf("PreferredEncoding = %q, want AV1", v.PreferredEncoding.Value())
+	}
+	var b strings.Builder
+	if err := v.Save(&b, "host"); err != nil {
+		t.Fatal(err)
+	}
+	w := NewViewer()
+	_, warns, err := w.Load(strings.NewReader(b.String()))
+	if err != nil || len(warns) != 0 || w.PreferredEncoding.Value() != "AV1" {
+		t.Fatalf("round-trip = %q, warns=%v, err=%v", w.PreferredEncoding.Value(), warns, err)
+	}
+}
