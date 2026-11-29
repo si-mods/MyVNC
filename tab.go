@@ -33,6 +33,7 @@ type tab struct {
 	sess       *viewer.Session
 	addr       string // of sess
 	server     string // what the user chose, as in Config.Servers
+	user       string // authenticated account for this tab
 	pass       string // kept for reconnecting, never written anywhere
 	secType    uint32
 	name       string

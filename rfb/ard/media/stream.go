@@ -275,13 +275,6 @@ func (s *Stream) SetBandCount(n int) {
 	}
 	s.mu.Lock()
 	s.bandN = n
-	if n > 1 {
-		if s.bands == nil {
-			s.bands = newCompound(n)
-		} else {
-			s.bands.SetBandCount(n)
-		}
-	}
 	s.mu.Unlock()
 }
 
@@ -403,7 +396,6 @@ func (s *Stream) loop(audioIn, videoIn <-chan []byte) {
 		videoSRTP  = NewSRTPReceiver(&sec.Video.Down)
 		videoRTCP  = NewSRTCPReceiver(&sec.Video.Down)
 		videoOut   = NewSRTCPSender(&sec.Video.Up)
-		dep        = Depacketizer{DONL: s.cfg.DONL}
 		audioDep   AudioDepacketizer
 		audioSSRC  uint32
 		order      reorder
@@ -459,7 +451,7 @@ func (s *Stream) loop(audioIn, videoIn <-chan []byte) {
 				send(s.video, videoOut.Protect(r), &s.stats.RCTL)
 			}
 			for _, p := range order.Expire() {
-				s.packetize(&dep, p, &owed, &unacked)
+				s.packetize(p, &owed, &unacked)
 			}
 			s.mu.Lock()
 			s.stats.Missing = order.Missing
@@ -474,7 +466,9 @@ func (s *Stream) loop(audioIn, videoIn <-chan []byte) {
 				send(s.video, videoOut.Protect(NACK(sec.VideoSSRC, mediaSSRC, due)), &s.stats.NACK)
 			}
 		case <-s.keyframe:
-			dep.Resync()
+			if s.bands != nil {
+				s.bands.resync()
+			}
 			owed = askKeyframe
 		case d := <-audioIn:
 			h, err := audioSRTP.Unprotect(d)
@@ -546,7 +540,7 @@ func (s *Stream) loop(audioIn, videoIn <-chan []byte) {
 			lastSeq, haveSeq = h.Sequence, true
 			s.trackFrame(h)
 			for _, p := range order.push(h, d[h.Payload[0]:h.Payload[1]]) {
-				s.packetize(&dep, p, &owed, &unacked)
+				s.packetize(p, &owed, &unacked)
 			}
 			s.mu.Lock()
 			s.stats.Late, s.stats.Missing = order.Late, order.Missing
@@ -591,25 +585,20 @@ func (s *Stream) loop(audioIn, videoIn <-chan []byte) {
 	}
 }
 
-// packetize hands one in-order picture packet to the compound or the
-// single-band depacketizer, a whole unit on to OnUnit, and notes what to
-// acknowledge or ask for. The caller reads s.bands and s.bandN before it,
-// between packets.
-func (s *Stream) packetize(dep *Depacketizer, p orderedPacket, owed *ask, unacked **uint32) {
+// packetize hands one in-order picture packet to the compound depacketizer,
+// a whole unit on to OnUnit, and notes what to acknowledge or ask for.
+func (s *Stream) packetize(p orderedPacket, owed *ask, unacked **uint32) {
 	s.mu.Lock()
-	c, dn := s.bands, s.bandN
+	dn := s.bandN
 	s.mu.Unlock()
-	if c == nil {
+	if s.bands == nil {
 		// The band count is unknown until the answer arrives; the
 		// compound then acts as the single-band depacketizer.
-		c = newCompound(max(dn, 1))
-		s.mu.Lock()
-		s.bands = c
-		s.mu.Unlock()
+		s.bands = newCompound(max(dn, 1))
+		s.bands.donl = s.cfg.DONL
 	}
-	if c != nil {
-		c.SetBandCount(max(dn, 1))
-	}
+	c := s.bands
+	c.SetBandCount(max(dn, 1))
 	u, lost := c.push(p.h, p.payload)
 	switch {
 	case u != nil:
@@ -649,12 +638,7 @@ func (s *Stream) packetize(dep *Depacketizer, p orderedPacket, owed *ask, unacke
 		s.mu.Unlock()
 		s.frameMisses(1)
 		a := askKeyframe
-		if c != nil {
-			// A lost band picture is out of step by lost packets alone;
-			// the Mac's refresh picture (on the band that lost it)
-			// resumes the stream.
-			a = askRefresh
-		} else if dep.ResumesAtRefresh() {
+		if c.resumesAtRefresh() {
 			a = askRefresh
 		}
 		*owed = max(*owed, a)

@@ -52,7 +52,7 @@ func TestBandComposerStacksBands(t *testing.T) {
 	}
 	var c bandComposer
 	defer c.close()
-	img, info, err := c.decode(bandUnit(3), 0)
+	img, info, err := c.decode(bandUnit(3), 0, mf.Auto)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestBandComposerWaitsForAllBands(t *testing.T) {
 	defer c.close()
 	// A unit without BandSizes is not compound: the caller decodes it whole.
 	u := &media.Unit{Codec: media.HEVC, NALs: [][]byte{{2}}}
-	if _, _, err := c.decode(u, 0); err != errNotCompound {
+	if _, _, err := c.decode(u, 0, mf.Auto); err != errNotCompound {
 		t.Fatalf("single-stream unit: %v", err)
 	}
 }
@@ -116,5 +116,62 @@ func TestVideoPipeCompoundShow(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("no picture shown")
+	}
+}
+
+type failingBandDecoder struct {
+	bandDecoder
+	fail bool
+}
+
+func (d *failingBandDecoder) Decode(annexB []byte, t int64) ([]mf.Frame, error) {
+	if d.fail {
+		return nil, errBad
+	}
+	return d.bandDecoder.Decode(annexB, t)
+}
+
+// videoPipe propagates its decode mode into bandComposer on initial open
+// and after falling back from hardware to software.
+func TestVideoPipeBandModePropagation(t *testing.T) {
+	old := newVideoDecoder
+	defer func() { newVideoDecoder = old }()
+	var modes []mf.Mode
+	newVideoDecoder = func(c media.Codec, m mf.Mode) (videoDecoder, error) {
+		modes = append(modes, m)
+		return &failingBandDecoder{
+			bandDecoder: bandDecoder{w: 8, h: 4},
+			fail:        m == mf.Hardware,
+		}, nil
+	}
+	shown := make(chan mf.Info, 1)
+	p := newVideoPipe(mf.Hardware, 0, func() {}, func(_ *image.RGBA, _ string, info mf.Info) {
+		shown <- info
+	}, func(error) {}, nil, nil, &counters{})
+	defer p.close()
+
+	// First compound keyframe fails in Hardware mode and triggers fallback.
+	p.push(bandUnit(2))
+	// Second compound keyframe must open band decoders in Software mode.
+	p.push(bandUnit(2))
+	select {
+	case info := <-shown:
+		if info.Fallback == "" {
+			t.Fatal("expected fallback reason in Info")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no picture shown after software fallback")
+	}
+	var sawHW, sawSW bool
+	for _, m := range modes {
+		if m == mf.Hardware {
+			sawHW = true
+		}
+		if m == mf.Software {
+			sawSW = true
+		}
+	}
+	if !sawHW || !sawSW {
+		t.Fatalf("decoder modes %v, want both Hardware and Software", modes)
 	}
 }

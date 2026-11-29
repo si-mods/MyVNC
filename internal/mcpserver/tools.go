@@ -10,6 +10,7 @@ import (
 	"image"
 	"log/slog"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -155,14 +156,18 @@ func (a *agent) connect(ctx context.Context, _ *mcp.CallToolRequest, in connectI
 	if old != nil {
 		old.close()
 	}
-	c, err := dial(hostAddr(in.Host, in.Port), in.User, os.Getenv("MYVNC_MCP_PASSWORD"), types, a.log)
+	addr := viewer.Target{Host: in.Host, Port: in.Port}.Addr()
+	c, err := dial(addr, in.User, os.Getenv("MYVNC_MCP_PASSWORD"), types, a.log)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect_failed: %v", err)
 	}
-	a.mu.Lock()
-	a.cur = c
-	a.mu.Unlock()
-	if err := c.waitFrame(5 * time.Second); err != nil {
+	ok := false
+	defer func() {
+		if !ok {
+			c.close()
+		}
+	}()
+	if err := c.waitFrame(frameWait); err != nil {
 		return nil, nil, err
 	}
 	note := ""
@@ -173,6 +178,10 @@ func (a *agent) connect(ctx context.Context, _ *mcp.CallToolRequest, in connectI
 			return nil, nil, err
 		}
 	}
+	ok = true
+	a.mu.Lock()
+	a.cur = c
+	a.mu.Unlock()
 	w, h := c.size()
 	return text(fmt.Sprintf("connected: %dx%d, %s, encrypted=%v%s", w, h,
 		viewer.SecTypeName(c.s.SecurityType()), c.s.Encrypted(), note))
@@ -378,6 +387,11 @@ type dragIn struct {
 // dragSteps is how many moves a drag takes, so that the target sees a path.
 const dragSteps = 8
 
+var (
+	dragStepDelay = 10 * time.Millisecond
+	keyChunkDelay = 5 * time.Millisecond
+)
+
 func (a *agent) drag(ctx context.Context, _ *mcp.CallToolRequest, in dragIn) (*mcp.CallToolResult, any, error) {
 	c, err := a.input(ctx, "drag")
 	if err != nil {
@@ -386,14 +400,29 @@ func (a *agent) drag(ctx context.Context, _ *mcp.CallToolRequest, in dragIn) (*m
 	if err := errors.Join(point(c, in.X1, in.Y1), point(c, in.X2, in.Y2)); err != nil {
 		return nil, nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	c.do(func(s *viewer.Session) {
 		s.Pointer(0, in.X1, in.Y1)
 		s.Pointer(btnLeft, in.X1, in.Y1)
 	})
+	lastX, lastY := in.X1, in.Y1
+	t := time.NewTimer(dragStepDelay)
+	defer t.Stop()
 	for i := 1; i <= dragSteps; i++ {
-		time.Sleep(10 * time.Millisecond)
-		x, y := in.X1+(in.X2-in.X1)*i/dragSteps, in.Y1+(in.Y2-in.Y1)*i/dragSteps
-		c.do(func(s *viewer.Session) { s.Pointer(btnLeft, x, y) })
+		if i > 1 {
+			t.Reset(dragStepDelay)
+		}
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			c.do(func(s *viewer.Session) { s.Pointer(0, lastX, lastY) })
+			return nil, nil, ctx.Err()
+		}
+		lastX = in.X1 + (in.X2-in.X1)*i/dragSteps
+		lastY = in.Y1 + (in.Y2-in.Y1)*i/dragSteps
+		c.do(func(s *viewer.Session) { s.Pointer(btnLeft, lastX, lastY) })
 	}
 	c.do(func(s *viewer.Session) { s.Pointer(0, in.X2, in.Y2) })
 	return text("ok")
@@ -454,20 +483,49 @@ func abs(n int) int { return max(n, -n) }
 
 // sendKeys sends key events in chunks, pausing between them so that the
 // session's input queue (1024 messages) cannot overflow on a slow link.
-func sendKeys(c *conn, ev []keyEvt) {
+func sendKeys(ctx context.Context, c *conn, ev []keyEvt) error {
 	const chunk = 200
+	var held []uint32
 	for len(ev) > 0 {
+		if err := ctx.Err(); err != nil {
+			releaseKeys(c, held)
+			return err
+		}
 		n := min(chunk, len(ev))
 		c.do(func(s *viewer.Session) {
 			for _, e := range ev[:n] {
 				s.Key(0, e.sym, e.down)
+				if e.down {
+					held = append(held, e.sym)
+				} else if i := slices.Index(held, e.sym); i >= 0 {
+					held = slices.Delete(held, i, i+1)
+				}
 			}
 		})
 		ev = ev[n:]
 		if len(ev) > 0 {
-			time.Sleep(5 * time.Millisecond)
+			t := time.NewTimer(keyChunkDelay)
+			select {
+			case <-t.C:
+			case <-ctx.Done():
+				t.Stop()
+				releaseKeys(c, held)
+				return ctx.Err()
+			}
 		}
 	}
+	return nil
+}
+
+func releaseKeys(c *conn, held []uint32) {
+	if len(held) == 0 {
+		return
+	}
+	c.do(func(s *viewer.Session) {
+		for i := len(held) - 1; i >= 0; i-- {
+			s.Key(0, held[i], false)
+		}
+	})
 }
 
 type textIn struct {
@@ -482,7 +540,9 @@ func (a *agent) typeText(ctx context.Context, _ *mcp.CallToolRequest, in textIn)
 	if len([]rune(in.Text)) > 10000 {
 		return nil, nil, errors.New("invalid_argument: text is longer than 10000 characters")
 	}
-	sendKeys(c, textEvents(in.Text))
+	if err := sendKeys(ctx, c, textEvents(in.Text)); err != nil {
+		return nil, nil, err
+	}
 	return text("ok")
 }
 
@@ -499,11 +559,13 @@ func (a *agent) key(ctx context.Context, _ *mcp.CallToolRequest, in keyIn) (*mcp
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid_argument: %v", err)
 	}
-	sendKeys(c, ev)
+	if err := sendKeys(ctx, c, ev); err != nil {
+		return nil, nil, err
+	}
 	return text("ok")
 }
 
-func (a *agent) clipboardGet(context.Context, *mcp.CallToolRequest, none) (*mcp.CallToolResult, any, error) {
+func (a *agent) clipboardGet(ctx context.Context, _ *mcp.CallToolRequest, _ none) (*mcp.CallToolResult, any, error) {
 	c, err := a.session()
 	if err != nil {
 		return nil, nil, err
@@ -520,6 +582,10 @@ func (a *agent) clipboardGet(context.Context, *mcp.CallToolRequest, none) (*mcp.
 	case <-c.clipCh:
 	case <-t.C:
 		stale = true
+	case <-c.done:
+		return nil, nil, fmt.Errorf("not_connected: the session ended (%v); call connect again", c.err)
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
 	}
 	c.mu.Lock()
 	clip := c.clip

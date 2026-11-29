@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
-	"net"
 	"os"
 	"slices"
 	"strconv"
@@ -54,6 +53,8 @@ type conn struct {
 
 // Waits, variables so that tests can shorten them.
 var (
+	// frameWait is how long connect waits for the first framebuffer update.
+	frameWait = 5 * time.Second
 	// layoutWait is how long connect waits for a Mac to lay out its virtual
 	// display; the Mac has taken 9 s.
 	layoutWait = 20 * time.Second
@@ -263,12 +264,7 @@ func (c *conn) onFrame(fb *image.RGBA, dirty []image.Rectangle) {
 		copy(c.snap.Pix, fb.Pix)
 	} else {
 		for _, r := range dirty {
-			r = r.Intersect(fb.Rect)
-			n := 4 * r.Dx()
-			for y := r.Min.Y; y < r.Max.Y; y++ {
-				o := fb.PixOffset(r.Min.X, y)
-				copy(c.snap.Pix[o:o+n], fb.Pix[o:o+n])
-			}
+			viewer.CopyRect(c.snap, fb, r)
 		}
 	}
 	c.at = time.Now()
@@ -319,8 +315,17 @@ func (c *conn) do(f func(s *viewer.Session)) {
 }
 
 func (c *conn) close() {
-	c.s.Close()
-	c.cancel()
+	if c.xf != nil {
+		c.mu.Lock()
+		c.xf.Close()
+		c.mu.Unlock()
+	}
+	if c.s != nil {
+		c.s.Close()
+	}
+	if c.cancel != nil {
+		c.cancel()
+	}
 }
 
 // secTypes maps the connect tool's security argument to an allow-list; nil
@@ -411,8 +416,4 @@ func dial(addr, user, pass string, types []uint32, log *slog.Logger) (*conn, err
 		cancel()
 	}()
 	return c, nil
-}
-
-func hostAddr(host string, port int) string {
-	return net.JoinHostPort(host, strconv.Itoa(port))
 }

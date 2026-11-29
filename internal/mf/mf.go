@@ -86,6 +86,7 @@ const (
 	ProfileHEVCMain444   = "HEVC Main 4:4:4"
 	ProfileHEVCMain10444 = "HEVC Main10 4:4:4"
 	ProfileHEVCSCC       = "HEVC SCC"
+	ProfileAV1           = "AV1 Profile0"
 )
 
 // GPU is a graphics adapter with a hardware video decoder.

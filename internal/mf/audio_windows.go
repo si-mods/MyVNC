@@ -24,7 +24,6 @@ var (
 	mfMediaTypeAudio        = fourCC("auds")
 	subtypeAAC              = fourCC("AAC ") // MFAudioFormat_AAC, 0x000000ff
 	subtypePCM              = fourCC("PCM ") // MFAudioFormat_PCM
-	iidIMFSample            = guid{0x9bdbeaf1, 0xdf9f, 0x458c, [8]byte{0xb0, 0x29, 0x9c, 0x8b, 0x1d, 0x38, 0x4e, 0x5a}}
 )
 
 // Media type attributes the audio path needs beyond the shared ones.
@@ -39,7 +38,6 @@ var (
 const (
 	aacPayloadRaw  = 0 // raw AAC frames, what the Mac's stream carries
 	mftNotifyBegin = 0x10000000
-	mftNotifyEnd   = 0x10000001
 	mftNotifyDrain = 0x10000002
 	mftNotifyType  = 0x10000003
 )
@@ -86,20 +84,11 @@ func openAudioMFT(asc []byte, rate, chans int) (*audioMFT, error) {
 	if err := initThread(); err != nil {
 		return nil, err
 	}
-	in := [2]guid{mfMediaTypeAudio, subtypeAAC}
-	var acts uintptr
-	var n uint32
-	const flags = 0x1 | 0x10 | 0x40 // SYNCMFT | LOCALMFT | SORTANDFILTER
-	hr, _, _ := procMFTEnumEx.Call(uintptr(unsafe.Pointer(&mftCategoryAudioDecoder)), flags,
-		uintptr(unsafe.Pointer(&in)), 0, uintptr(unsafe.Pointer(&acts)), uintptr(unsafe.Pointer(&n)))
-	if failed(hr) {
-		return nil, fmt.Errorf("%w: MFTEnumEx: %#08x", ErrNoAudioDecoder, uint32(hr))
+	list, err := enumMFT(mftCategoryAudioDecoder, mfMediaTypeAudio, subtypeAAC)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrNoAudioDecoder, err)
 	}
-	if acts == 0 {
-		return nil, ErrNoAudioDecoder
-	}
-	list := unsafe.Slice((*uintptr)(native(acts)), n)
-	defer procCoTaskMemFree.Call(acts)
+	defer releaseAll(list)
 	a := &audioMFT{rate: rate, chans: chans}
 	for _, act := range list {
 		var m uintptr
@@ -178,10 +167,13 @@ func (a *audioMFT) setOutput() error {
 		return hrError("audio GetOutputCurrentType", hr)
 	}
 	defer release(chosen)
-	var size uint64
-	comCall(chosen, attrGetUINT64, uintptr(unsafe.Pointer(&mfMTAudioSamplesPerSecond)), uintptr(unsafe.Pointer(&size)))
-	a.rate = int(uint32(size))
-	comCall(chosen, attrGetUINT32, uintptr(unsafe.Pointer(&mfMTAudioNumChannels)), uintptr(unsafe.Pointer(&a.chans)))
+	var rate, chans uint32
+	if !failed(comCall(chosen, attrGetUINT32, uintptr(unsafe.Pointer(&mfMTAudioSamplesPerSecond)), uintptr(unsafe.Pointer(&rate)))) && rate != 0 {
+		a.rate = int(rate)
+	}
+	if !failed(comCall(chosen, attrGetUINT32, uintptr(unsafe.Pointer(&mfMTAudioNumChannels)), uintptr(unsafe.Pointer(&chans)))) && chans != 0 {
+		a.chans = int(chans)
+	}
 	var si [3]uint32 // MFT_OUTPUT_STREAM_INFO
 	comCall(a.mft, mftGetOutputStreamInfo, 0, uintptr(unsafe.Pointer(&si)))
 	a.outSize = si[1]
@@ -198,17 +190,11 @@ func (a *audioMFT) Decode(au []byte) ([]byte, error) {
 	if len(au) == 0 {
 		return nil, nil
 	}
-	sample, buf, err := newSample(len(au))
+	sample, err := newInputSample(au)
 	if err != nil {
 		return nil, err
 	}
 	defer release(sample)
-	var p uintptr
-	comCall(buf, bufLock, uintptr(unsafe.Pointer(&p)), 0, 0)
-	copy(unsafe.Slice((*byte)(native(p)), len(au)), au)
-	comCall(buf, bufUnlock)
-	comCall(buf, bufSetCurLen, uintptr(len(au)))
-	release(buf)
 	hr := comCall(a.mft, mftProcessInput, 0, sample, 0)
 	if failed(hr) && uint32(hr) != mfENotAccepting {
 		return nil, hrError("audio ProcessInput", hr)

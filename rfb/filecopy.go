@@ -72,6 +72,34 @@ func ardFileCopyRecord(cmd uint16, sessionID uint32, payload []byte) []byte {
 	return append(b, payload...)
 }
 
+// ardFileCopyCmd builds a 0x22 FileCopy command (viewer -> Mac); see
+// docs/ard-drag.md. cmd: 1 StartFileSend, 2 StartFileReceive (viewer ->
+// Mac upload), 3 Pause, 4 Continue, 5 Stop. Framing, verified live against
+// screensharingd / SSFileCopyReceiver on macOS 27.2:
+//
+//	0x00 u8  type = 0x22
+//	0x01 u8  pad
+//	0x02 u32 body length (= total - 6; the daemon reads this many bytes
+//	         after the 6-byte header, so over-stating it desyncs the stream)
+//	0x06 u16 version = 1
+//	0x08 u16 cmd
+//	0x0a u32 sessionID
+//	0x0e u32 flags
+//	0x12 u32 reserved
+//	0x16 u16 pathLen (bytes, including the trailing NUL)
+//	0x18 ... path, NUL-terminated, then 6 trailing bytes the receiver
+//	         requires (messageSize must be >= 0x18 + pathLen).
+func ardFileCopyCmd(cmd uint16, sessionID, flags uint32, path string) []byte {
+	p := append([]byte(path), 0) // the daemon requires a NUL-terminated path
+	payload := make([]byte, 0, 0x10+len(p))
+	payload = be.AppendUint32(payload, flags)          // 0x0e flags
+	payload = be.AppendUint32(payload, 0)              // 0x12 reserved
+	payload = be.AppendUint16(payload, uint16(len(p))) // 0x16 pathLen (incl. NUL)
+	payload = append(payload, p...)                    // 0x18 path
+	payload = append(payload, 0, 0, 0, 0, 0, 0)        // 6 trailing bytes
+	return ardFileCopyRecord(cmd, sessionID, payload)
+}
+
 // ardUTCDateTime encodes t as the 8 bytes of a Mac UTCDateTime as they
 // travel in a NewItem record (the sender byte-reverses the in-memory
 // struct, so the wire value is the packed struct read big-endian):

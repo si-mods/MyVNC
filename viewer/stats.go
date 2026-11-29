@@ -54,7 +54,7 @@ func (s *Session) Stats() Stats {
 		MediaDecoded: s.n.mediaDecoded.Load(), MediaDecodeNs: s.n.mediaDecodeNs.Load(),
 		MediaShown: s.n.mediaShown.Load(), MediaBytes: s.n.mediaBytes.Load(),
 		MediaDecodeLimited: s.n.mediaLimited.Load(), MediaDecodeCapKbps: int(s.n.mediaCapKbps.Load()), MediaFrameRate30: s.n.mediaFPS30.Load()}
-	if m := s.c.MediaStream(); m != nil {
+	if m := s.mediaStream(); m != nil {
 		ms := m.Stats()
 		st.MediaKeys, st.MediaKeyBytes, st.MediaSinceKey = int64(ms.Keys), int64(ms.KeyBytes), ms.SinceKey
 		st.MediaRecoveries, st.MediaRecoveryMs = int64(ms.Recoveries), ms.RecoveryMs
@@ -64,7 +64,12 @@ func (s *Session) Stats() Stats {
 
 // Link is what rfb measured of the line and asks the server for; any
 // goroutine.
-func (s *Session) Link() rfb.LinkStats { return s.c.LinkStats() }
+func (s *Session) Link() rfb.LinkStats {
+	if c := s.client.Load(); c != nil {
+		return c.LinkStats()
+	}
+	return rfb.LinkStats{}
+}
 
 // timed measures a decoder.
 type timed struct {

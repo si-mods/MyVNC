@@ -94,19 +94,31 @@ func ParseAVCMessage(payload []byte) (Reply, error) {
 		r.Kind = 0 // an unknown AVC message type: no ports to act on
 		return r, nil
 	}
-	if len(b) < 26 {
-		return r, fmt.Errorf("media: AVC offer of %d bytes", len(b))
-	}
-	u32 := func(at int) uint32 { return binary.BigEndian.Uint32(b[at:]) }
-	if u32(10)&u32(16)&1 == 0 {
-		return r, errors.New("media: AVC offer did not enable audio and video")
+	audio, video, video2, err := parsePortsBody(b, "AVC offer")
+	if err != nil {
+		return r, err
 	}
 	r.Kind = ReplyPorts
-	r.AudioPort, r.VideoPort = binary.BigEndian.Uint16(b[8:]), binary.BigEndian.Uint16(b[14:])
-	if u32(22)&1 != 0 {
-		r.Video2Port = binary.BigEndian.Uint16(b[20:])
-	}
+	r.AudioPort, r.VideoPort, r.Video2Port = audio, video, video2
 	return r, nil
+}
+
+// parsePortsBody reads the shared 26-byte port and enable-mask layout of a
+// kind-1 ports reply and an AVC type-1 offer.
+func parsePortsBody(b []byte, label string) (audio, video, video2 uint16, err error) {
+	if len(b) < 26 {
+		return 0, 0, 0, fmt.Errorf("media: %s of %d bytes", label, len(b))
+	}
+	u16 := func(at int) uint16 { return binary.BigEndian.Uint16(b[at:]) }
+	u32 := func(at int) uint32 { return binary.BigEndian.Uint32(b[at:]) }
+	if u32(10)&u32(16)&1 == 0 {
+		return 0, 0, 0, fmt.Errorf("media: %s did not enable audio and video", label)
+	}
+	audio, video = u16(8), u16(14)
+	if u32(22)&1 != 0 {
+		video2 = u16(20)
+	}
+	return audio, video, video2, nil
 }
 
 // ParseReply reads an encoding-1010 payload as rfb.ARDMediaHandler gets
@@ -125,16 +137,11 @@ func ParseReply(payload []byte) (Reply, error) {
 	u32 := func(at int) uint32 { return binary.BigEndian.Uint32(b[at:]) }
 	switch r.Kind {
 	case ReplyPorts:
-		if len(b) < 26 {
-			return r, fmt.Errorf("media: ports reply of %d bytes", len(b))
+		audio, video, video2, err := parsePortsBody(b, "ports reply")
+		if err != nil {
+			return r, err
 		}
-		if u32(10)&u32(16)&1 == 0 {
-			return r, errors.New("media: ports reply did not enable audio and video")
-		}
-		r.AudioPort, r.VideoPort = u16(8), u16(14)
-		if u32(22)&1 != 0 {
-			r.Video2Port = u16(20)
-		}
+		r.AudioPort, r.VideoPort, r.Video2Port = audio, video, video2
 	case ReplyAnswer:
 		if len(b) < 18 {
 			return r, errors.New("media: answer too short")

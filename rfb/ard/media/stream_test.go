@@ -256,3 +256,88 @@ func TestStreamInjectedDialer(t *testing.T) {
 		t.Errorf("stats %+v", st)
 	}
 }
+
+// TestStreamRequestKeyframeResyncsBands checks that RequestKeyframe resyncs
+// the active compound depacketizer (s.bands) so subsequent P-frames are
+// dropped until a fresh IDR arrives.
+func TestStreamRequestKeyframeResyncsBands(t *testing.T) {
+	sec := testSecrets()
+	units := make(chan *Unit, 8)
+	d := &pipeDialer{t: t, far: map[int]net.Conn{}, reads: make(chan pipeDatagram, 32)}
+	s, err := Listen(StreamConfig{
+		Local: net.IPv4(127, 0, 0, 1), Peer: net.IPv4(127, 0, 0, 2),
+		AudioPort: 5004, VideoPort: 5006, Secrets: sec, Dialer: d,
+		OnUnit: func(u *Unit) { units <- u },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	keys := newSessionKeys(&sec.Video.Down, 0)
+	video := d.far[5006]
+	seq := uint16(1)
+	ts := uint32(0x1000)
+	send := func(payload []byte) {
+		b := []byte{0x80, 100 | 0x80, byte(seq >> 8), byte(seq),
+			byte(ts >> 24), byte(ts >> 16), byte(ts >> 8), byte(ts),
+			0xca, 0xfe, 0, 1}
+		seq++
+		ts += 3000
+		if _, err := video.Write(protectRTP(keys, 0, append(b, payload...))); err != nil {
+			t.Error(err)
+		}
+	}
+
+	// Initial IDR syncs the stream; P-frame is delivered.
+	send(ap(hevcNAL(32, 1), hevcNAL(19, 2)))
+	select {
+	case u := <-units:
+		if !u.Key {
+			t.Fatalf("first unit not key: %+v", u)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for initial IDR")
+	}
+	send(hevcNAL(1, 3))
+	select {
+	case u := <-units:
+		if u.Key {
+			t.Fatalf("second unit unexpectedly key: %+v", u)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for P-frame")
+	}
+
+	// RequestKeyframe must resync s.bands and send a PLI (PT 206, FMT 1).
+	s.RequestKeyframe()
+	auth := NewSRTCPReceiver(&sec.Video.Up)
+	deadline := time.After(3 * time.Second)
+	for {
+		select {
+		case dg := <-d.reads:
+			p := dg.data
+			if len(p) >= 2 && auth.Authenticate(p) == nil && p[1] == 206 && p[0]&0x1f == 1 {
+				goto pliSeen
+			}
+		case <-deadline:
+			t.Fatalf("no PLI after RequestKeyframe; stats %+v", s.Stats())
+		}
+	}
+pliSeen:
+
+	// A P-frame after RequestKeyframe must be dropped; the next IDR resumes.
+	send(hevcNAL(1, 4))
+	send(ap(hevcNAL(32, 1), hevcNAL(19, 5)))
+	select {
+	case u := <-units:
+		if !u.Key {
+			t.Fatalf("P-frame after RequestKeyframe was not dropped: %+v", u)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for recovery IDR; stats %+v", s.Stats())
+	}
+	if st := s.Stats(); st.Units != 3 || st.Keys != 2 {
+		t.Errorf("stats = %+v, want Units=3 Keys=2", st)
+	}
+}

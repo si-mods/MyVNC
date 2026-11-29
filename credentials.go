@@ -149,3 +149,13 @@ func (a *app) forgetAllPasswords() {
 	}
 	a.credRows = nil
 }
+
+// applyRemember applies a change to a.cfg.Remember: turning it off forgets
+// every stored password, reloads the credentials list, and saves the config.
+func (a *app) applyRemember() {
+	if !a.cfg.Remember {
+		a.forgetAllPasswords()
+	}
+	a.credRows = nil
+	a.saveConfig()
+}

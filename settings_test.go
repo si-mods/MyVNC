@@ -133,3 +133,80 @@ func TestSettingsApplyLive(t *testing.T) {
 		t.Errorf("no home view; texts %q", a.tt.Texts())
 	}
 }
+
+// Toggling boolean switches and changing selects in Settings persists each
+// change to config.json immediately.
+func TestSettingsSwitchesAndSelectsPersist(t *testing.T) {
+	a := newTestApp(t)
+	path := filepath.Join(a.dir, "config.json")
+
+	if err := a.tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+
+	// Select on Interface: Scaling ("Fit to window" -> "1:1").
+	if err := a.tt.Click("Fit to window"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("1:1"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.Scaling != "1:1" || saved.Scaling != "1:1" {
+		t.Fatalf("Scaling: memory %q, disk %q (%v), want 1:1", a.cfg.Scaling, saved.Scaling, err)
+	}
+
+	// Switch on Clipboard: AcceptClipboard (default true -> false).
+	if err := a.tt.Click("Clipboard"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("Receive the server's clipboard"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.AcceptClipboard || saved.AcceptClipboard {
+		t.Fatalf("AcceptClipboard: memory %v, disk %v (%v), want false", a.cfg.AcceptClipboard, saved.AcceptClipboard, err)
+	}
+
+	// Switch on Input: ViewOnly (default false -> true).
+	if err := a.tt.Click("Input"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("View only"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if saved, err := viewer.LoadConfig(path); err != nil || !a.cfg.ViewOnly || !saved.ViewOnly {
+		t.Fatalf("ViewOnly: memory %v, disk %v (%v), want true", a.cfg.ViewOnly, saved.ViewOnly, err)
+	}
+
+	// Switch on Connection: SecureOnly (default false -> true).
+	if err := a.tt.Click("Connection"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("Refuse None, VNC auth, Plain and other weak types"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if saved, err := viewer.LoadConfig(path); err != nil || !a.cfg.SecureOnly || !saved.SecureOnly {
+		t.Fatalf("SecureOnly: memory %v, disk %v (%v), want true", a.cfg.SecureOnly, saved.SecureOnly, err)
+	}
+
+	// Switch on Window: DynamicResolution (default true -> false).
+	if err := a.tt.Click("Window"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("Dynamic resolution"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.DynamicResolution || saved.DynamicResolution {
+		t.Fatalf("DynamicResolution: memory %v, disk %v (%v), want false", a.cfg.DynamicResolution, saved.DynamicResolution, err)
+	}
+}

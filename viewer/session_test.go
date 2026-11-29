@@ -255,7 +255,7 @@ func TestFastProducerBoundedQueue(t *testing.T) {
 
 	// Frame k paints three squares, so that what a frame changes is
 	// several rectangles, and what it leaves is what earlier ones made.
-	fb := s.c.Framebuffer()
+	fb := s.client.Load().Framebuffer()
 	want := make([]*image.RGBA, frames)
 	squares := func(k int) [3]image.Rectangle {
 		var r [3]image.Rectangle
@@ -322,5 +322,69 @@ func paint(img *image.RGBA, r image.Rectangle, v byte) {
 			o := img.PixOffset(x, y)
 			copy(img.Pix[o:o+4], []byte{v, v, v, 255})
 		}
+	}
+}
+
+func TestConnectFailureClosesHPAudio(t *testing.T) {
+	var captured *Session
+	dialErr := errors.New("dial failed")
+	_, err := connect(rfb.Options{
+		HighPerformance: &rfb.HighPerformance{},
+	}, mf.Software, func(func()) {}, func(opt rfb.Options, h rfb.Handler) (*rfb.Client, error) {
+		captured = h.(*Session)
+		return nil, dialErr
+	})
+	if !errors.Is(err, dialErr) {
+		t.Fatalf("connect err = %v, want %v", err, dialErr)
+	}
+	if captured == nil || captured.video == nil || captured.hpAudio == nil {
+		t.Fatal("expected video and hpAudio to be initialized before dial")
+	}
+	select {
+	case <-captured.video.done:
+	default:
+		t.Error("videoPipe not closed on dial failure")
+	}
+	select {
+	case <-captured.hpAudio.closed:
+	default:
+		t.Error("hpAudio not closed on dial failure")
+	}
+}
+
+func TestSessionNilClientSafe(t *testing.T) {
+	var s Session
+	if s.HighPerformance() {
+		t.Error("HighPerformance() = true on nil client")
+	}
+	if s.SecurityType() != 0 {
+		t.Error("SecurityType() != 0 on nil client")
+	}
+	if s.AppleWheelAvailable() {
+		t.Error("AppleWheelAvailable() = true on nil client")
+	}
+	if s.DisplayConfigurationAvailable() {
+		t.Error("DisplayConfigurationAvailable() = true on nil client")
+	}
+	if s.FileCopyAvailable() {
+		t.Error("FileCopyAvailable() = true on nil client")
+	}
+	if s.mediaStream() != nil {
+		t.Error("mediaStream() != nil on nil client")
+	}
+	_ = s.Stats()
+	_ = s.Link()
+}
+
+func TestCursorHeadlessSkipsBitmap(t *testing.T) {
+	s := &Session{
+		OnFrame: func(*image.RGBA, []image.Rectangle) {},
+		post: func(func()) {
+			t.Fatal("post must not be called in headless mode")
+		},
+	}
+	s.Cursor(image.NewRGBA(image.Rect(0, 0, 4, 4)), image.Point{})
+	if s.CursorImage != nil {
+		t.Fatal("CursorImage should remain nil in headless mode")
 	}
 }

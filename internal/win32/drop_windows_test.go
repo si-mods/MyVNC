@@ -38,7 +38,7 @@ func makeHDrop(t *testing.T, names []string) uintptr {
 		procGlobalFree.Call(h)
 		t.Fatal("GlobalLock")
 	}
-	copy(unsafe.Slice((*byte)(rdpPtr(p)), len(buf)), buf)
+	copy(unsafe.Slice((*byte)(native(p)), len(buf)), buf)
 	procGlobalUnlock.Call(h)
 	return h
 }

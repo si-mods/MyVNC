@@ -24,7 +24,8 @@ import "slices"
 // a compound acts as one Depacketizer, until either the answer's Tiles say
 // more (SetBandCount) or a second SSRC shows up on the leg.
 type compound struct {
-	n     int // bands expected; 1 while unknown
+	n     int  // bands expected; 1 while unknown
+	donl  bool // default DONL flag for single-band depacketizer
 	dep   *Depacketizer
 	bands map[uint32]*band
 	// wait is the timestamp of the picture being gathered; nil while
@@ -71,12 +72,44 @@ func (c *compound) SetBandCount(n int) {
 	}
 }
 
+// resync drops everything to the next key picture on every band.
+func (c *compound) resync() {
+	if c.dep != nil {
+		c.dep.Resync()
+	}
+	for _, b := range c.bands {
+		b.dep.Resync()
+		b.unit = nil
+	}
+	c.wait = nil
+}
+
+// resumesAtRefresh reports whether the stream is out of step by lost packets
+// alone, so a refresh picture is enough to resume.
+func (c *compound) resumesAtRefresh() bool {
+	if c.dep != nil {
+		return c.dep.ResumesAtRefresh()
+	}
+	if len(c.bands) == 0 {
+		return false
+	}
+	anyResumable := false
+	for _, b := range c.bands {
+		if b.dep.ResumesAtRefresh() {
+			anyResumable = true
+		} else if !b.dep.Synced() {
+			return false
+		}
+	}
+	return anyResumable
+}
+
 // push hands one decrypted video packet in and returns one whole merged
 // picture, or lost when one ended that is not going on, so the sender
 // should be asked for a keyframe or a refresh.
 func (c *compound) push(h RTPHeader, payload []byte) (u *Unit, lost bool) {
 	if c.n <= 1 && c.dep == nil {
-		c.dep = &Depacketizer{}
+		c.dep = &Depacketizer{DONL: c.donl}
 	}
 	if c.dep != nil {
 		ssrc := c.lastSSRC
@@ -193,7 +226,7 @@ func (c *compound) assemble(lost bool, ts uint32) (*Unit, bool) {
 			m.BandSizes = append(m.BandSizes, len(u.NALs))
 			m.NALs = append(m.NALs, u.NALs...)
 		}
-		if len(m.BandNALs) != len(m.BandSizes) {
+		if len(m.BandSizes) != c.n {
 			m.BandNALs, m.BandSizes = nil, nil // an incomplete picture: one bitstream
 		}
 		m.Key = key

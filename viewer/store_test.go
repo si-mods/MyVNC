@@ -136,3 +136,29 @@ func TestComputerDisplayRoundTrip(t *testing.T) {
 		t.Errorf("plain computer saved as %s", b)
 	}
 }
+
+func TestConfigWheelLinesClamp(t *testing.T) {
+	for _, tc := range []struct {
+		in, want int
+	}{
+		{-5, 0},
+		{0, 0},
+		{3, 3},
+		{15, 15},
+		{42, 15},
+	} {
+		path := filepath.Join(t.TempDir(), "config.json")
+		c := DefaultConfig()
+		c.WheelLines = tc.in
+		if err := c.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		got, err := LoadConfig(path)
+		if err != nil {
+			t.Fatalf("LoadConfig(%d): %v", tc.in, err)
+		}
+		if got.WheelLines != tc.want {
+			t.Errorf("WheelLines(%d) = %d, want %d", tc.in, got.WheelLines, tc.want)
+		}
+	}
+}

@@ -8,17 +8,17 @@ package win32
 
 import (
 	"fmt"
+	"sync"
 	"syscall"
 	"unsafe"
 )
 
 var (
-	shell32               = syscall.NewLazyDLL("shell32.dll")
-	procDragAcceptFiles   = shell32.NewProc("DragAcceptFiles")
-	procDragFinish        = shell32.NewProc("DragFinish")
-	procSetWindowLongPtrW = user32.NewProc("SetWindowLongPtrW")
-	procCallWindowProcW   = user32.NewProc("CallWindowProcW")
-	procDragQueryFileW    = shell32.NewProc("DragQueryFileW")
+	shell32             = syscall.NewLazyDLL("shell32.dll")
+	procDragAcceptFiles = shell32.NewProc("DragAcceptFiles")
+	procDragFinish      = shell32.NewProc("DragFinish")
+	procCallWindowProcW = user32.NewProc("CallWindowProcW")
+	procDragQueryFileW  = shell32.NewProc("DragQueryFileW")
 )
 
 const (
@@ -38,7 +38,11 @@ type fileDrop struct {
 	fn   func([]string)
 }
 
-var globalDrop *fileDrop
+var (
+	dropProcOnce sync.Once
+	dropProcCB   uintptr
+	globalDrop   *fileDrop
+)
 
 // RegisterFileDrop makes hwnd accept files dragged from Explorer; fn runs
 // on the UI thread with the dropped paths. Call it once, on the UI thread,
@@ -50,11 +54,11 @@ func RegisterFileDrop(hwnd uintptr, fn func([]string)) error {
 	if globalDrop != nil {
 		return nil
 	}
-	d := &fileDrop{hwnd: hwnd, fn: fn}
-	d.proc = syscall.NewCallback(dropProc)
+	dropProcOnce.Do(func() { dropProcCB = syscall.NewCallback(dropProc) })
+	d := &fileDrop{hwnd: hwnd, proc: dropProcCB, fn: fn}
 	old, _, err := procSetWindowLongPtrW.Call(hwnd, gwlpWndProc, d.proc)
 	if old == 0 {
-		return fmt.Errorf("win32: subclass window: %v", err)
+		return fmt.Errorf("win32: subclass window: %w", err)
 	}
 	d.old = old
 	globalDrop = d

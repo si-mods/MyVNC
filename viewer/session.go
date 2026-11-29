@@ -65,8 +65,8 @@ type Session struct {
 	clip    string // last clipboard text either side sent
 	ptrMask uint16 // of the last pointer event
 
-	c    *rfb.Client
-	post func(func())
+	client atomic.Pointer[rfb.Client]
+	post   func(func())
 
 	// High Performance, when the session negotiates it.
 	video      *videoPipe
@@ -140,7 +140,7 @@ func connect(opt rfb.Options, dec mf.Mode, post func(func()), dial func(rfb.Opti
 				st.SetDecodeCap(kbps)
 			}
 		}, func() {
-			if c := s.c; c != nil {
+			if c := s.client.Load(); c != nil {
 				c.LimitMediaFrameRate(true)
 			}
 		}, &s.n)
@@ -163,7 +163,7 @@ func connect(opt rfb.Options, dec mf.Mode, post func(func()), dial func(rfb.Opti
 		// with an AudioOff option, as there is no AAC decoder off
 		// Windows and the units would pile up for nothing.
 		if !hp.AudioOff {
-			s.hpAudio = newHPAudio(hp.AudioConfig, &s.muted)
+			s.hpAudio = newHPAudio(hp.AudioConfig, &s.muted, opt.Logger)
 			hp.OnAudio = s.hpAudio.push
 		}
 		opt.HighPerformance = &hp
@@ -173,9 +173,12 @@ func connect(opt rfb.Options, dec mf.Mode, post func(func()), dial func(rfb.Opti
 		if s.video != nil {
 			s.video.close()
 		}
+		if s.hpAudio != nil {
+			s.hpAudio.close()
+		}
 		return nil, err
 	}
-	s.c = c
+	s.client.Store(c)
 	s.encrypted.Store(c.Encrypted())
 	go s.writer()
 	return s, nil
@@ -205,16 +208,16 @@ func (s *Session) Muted() bool { return s.muted.Load() }
 // mediaStream is the High Performance receiver. nil before the handshake
 // ends, since the video pipe's callbacks run while the dial is still going.
 func (s *Session) mediaStream() *media.Stream {
-	if s.c == nil {
-		return nil
+	if c := s.client.Load(); c != nil {
+		return c.MediaStream()
 	}
-	return s.c.MediaStream()
+	return nil
 }
 
 // Run reads from the server until the connection ends: nil after Close,
 // else the reason.
 func (s *Session) Run() error {
-	err := s.c.Run()
+	err := s.client.Load().Run()
 	s.Close()
 	s.AudioEnd()
 	s.mu.Lock()
@@ -229,7 +232,9 @@ func (s *Session) Run() error {
 func (s *Session) Close() {
 	s.once.Do(func() {
 		close(s.done)
-		s.c.Close()
+		if c := s.client.Load(); c != nil {
+			c.Close()
+		}
 		if s.video != nil {
 			s.video.close()
 		}
@@ -312,14 +317,15 @@ func (s *Session) writer() {
 			s.queue[0] = input{}
 			s.queue = s.queue[1:]
 			s.mu.Unlock()
+			c := s.client.Load()
 			var err error
 			if in.ptr {
-				err = s.c.PointerEvent(in.mask, in.x, in.y)
+				err = c.PointerEvent(in.mask, in.x, in.y)
 			} else {
-				err = in.f(s.c)
+				err = in.f(c)
 			}
 			if err == nil {
-				err = s.c.Flush() // a stalled link keeps the rest here
+				err = c.Flush() // a stalled link keeps the rest here
 			}
 			if err != nil {
 				s.fail(err)
@@ -349,7 +355,8 @@ func (s *Session) Pointer(mask uint16, x, y int) {
 // AppleWheelAvailable reports whether the session's server takes the
 // Apple wheel event of AppleWheel.
 func (s *Session) AppleWheelAvailable() bool {
-	return s.c.AppleWheelAvailable()
+	c := s.client.Load()
+	return c != nil && c.AppleWheelAvailable()
 }
 
 // AppleWheel tells the Mac a native wheel event of lines at pixel x, y;
@@ -418,7 +425,8 @@ func (s *Session) refused() {
 // DisplayConfigurationAvailable reports whether SetDesktopSize asks a Mac
 // for a virtual display, which OnDisplayLaid then answers.
 func (s *Session) DisplayConfigurationAvailable() bool {
-	return s.c.DisplayConfigurationAvailable()
+	c := s.client.Load()
+	return c != nil && c.DisplayConfigurationAvailable()
 }
 
 // DisplayLaid is rfb.DisplayLaidHandler, on Run's goroutine.
@@ -444,7 +452,8 @@ func (s *Session) SendClipboard(text string) {
 // FileCopyAvailable reports whether the session can carry files: an ARD
 // server with encryption up.
 func (s *Session) FileCopyAvailable() bool {
-	return s.c != nil && s.c.FileCopyAvailable()
+	c := s.client.Load()
+	return c != nil && c.FileCopyAvailable()
 }
 
 // RequestClipboard fetches the server's clipboard text, which then comes
@@ -456,7 +465,10 @@ func (s *Session) RequestClipboard() {
 
 // HighPerformance says the session negotiates ARD High Performance,
 // whether or not it fell back.
-func (s *Session) HighPerformance() bool { return s.c.HighPerformance() }
+func (s *Session) HighPerformance() bool {
+	c := s.client.Load()
+	return c != nil && c.HighPerformance()
+}
 
 // RetryHighPerformance asks the Mac for the media stream again after a
 // fallback.
@@ -508,7 +520,12 @@ func (s *Session) mediaFallback(err error) {
 }
 
 // SecurityType is the negotiated security type; see rfb.Client.
-func (s *Session) SecurityType() uint32 { return s.c.SecurityType() }
+func (s *Session) SecurityType() uint32 {
+	if c := s.client.Load(); c != nil {
+		return c.SecurityType()
+	}
+	return 0
+}
 
 // Encrypted reports whether the stream is encrypted, as last seen by the
 // read loop; it never waits for the network.
@@ -568,8 +585,9 @@ func (s *Session) Updated(r image.Rectangle) {
 
 func (s *Session) UpdateDone() {
 	s.n.updates.Add(1)
+	c := s.client.Load()
 	// ARD session encryption starts after the handshake.
-	if enc := s.c.Encrypted(); s.encrypted.Swap(enc) != enc {
+	if enc := c.Encrypted(); s.encrypted.Swap(enc) != enc {
 		s.post(func() {
 			if s.OnEncrypted != nil {
 				s.OnEncrypted(enc)
@@ -577,7 +595,7 @@ func (s *Session) UpdateDone() {
 		})
 	}
 	if s.OnFrame != nil {
-		s.OnFrame(s.c.Framebuffer(), s.dirty)
+		s.OnFrame(c.Framebuffer(), s.dirty)
 		s.dirty, s.resized = s.dirty[:0], false
 		return
 	}
@@ -586,7 +604,7 @@ func (s *Session) UpdateDone() {
 		s.dirty, s.resized = s.dirty[:0], false
 		return
 	}
-	if len(s.dirty) == 0 && !s.resized || s.cover.waits(s.c.Framebuffer().Rect) {
+	if len(s.dirty) == 0 && !s.resized || s.cover.waits(c.Framebuffer().Rect) {
 		return
 	}
 	select {
@@ -594,7 +612,7 @@ func (s *Session) UpdateDone() {
 	case <-s.done:
 		return
 	}
-	fb := s.c.Framebuffer()
+	fb := c.Framebuffer()
 	for i := range s.pending {
 		s.pending[i] = append(s.pending[i], s.dirty...)
 	}
@@ -607,7 +625,7 @@ func (s *Session) UpdateDone() {
 		s.imgs[b] = img
 	} else {
 		for _, r := range s.pending[b] {
-			copyRect(img, fb, r)
+			CopyRect(img, fb, r)
 		}
 	}
 	s.pending[b] = s.pending[b][:0]
@@ -625,16 +643,21 @@ func (s *Session) UpdateDone() {
 	})
 }
 
-func copyRect(dst, src *image.RGBA, r image.Rectangle) {
-	r = r.Intersect(dst.Rect)
+// CopyRect copies rectangle r (clipped to dst.Rect and src.Rect) from src into dst.
+func CopyRect(dst, src *image.RGBA, r image.Rectangle) {
+	r = r.Intersect(dst.Rect).Intersect(src.Rect)
 	n := 4 * r.Dx()
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		o := dst.PixOffset(r.Min.X, y)
-		copy(dst.Pix[o:o+n], src.Pix[o:o+n])
+		do := dst.PixOffset(r.Min.X, y)
+		so := src.PixOffset(r.Min.X, y)
+		copy(dst.Pix[do:do+n], src.Pix[so:so+n])
 	}
 }
 
 func (s *Session) Cursor(img *image.RGBA, hotspot image.Point) {
+	if s.OnFrame != nil {
+		return
+	}
 	if blank(img) {
 		// As TigerVNC with AlwaysCursor: a dot, so that the pointer
 		// does not vanish.

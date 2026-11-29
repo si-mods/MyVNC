@@ -163,63 +163,6 @@ func (j *Transfer) FileIndex() (n, total int) {
 	return 0, len(j.Files)
 }
 
-// Speed estimates a transfer's rate: an exponentially weighted mean of
-// the rates over windows of at least speedWindow, so a burst of chunks
-// does not swing it.
-type Speed struct {
-	at   time.Time
-	done int64
-	rate float64
-	ok   bool
-}
-
-const (
-	speedWindow = time.Second
-	speedAlpha  = 0.4 // weight of the newest window
-)
-
-// Add records that done bytes had moved at now.
-func (s *Speed) Add(now time.Time, done int64) {
-	if s.at.IsZero() {
-		s.at, s.done = now, done
-		return
-	}
-	dt := now.Sub(s.at)
-	if dt < speedWindow {
-		return
-	}
-	r := float64(done-s.done) / dt.Seconds()
-	if !s.ok {
-		s.rate, s.ok = r, true
-	} else {
-		s.rate = speedAlpha*r + (1-speedAlpha)*s.rate
-	}
-	s.at, s.done = now, done
-}
-
-// Rate is the estimate in bytes a second, 0 before the first window.
-func (s *Speed) Rate() float64 { return max(s.rate, 0) }
-
-// Left is how long remaining bytes take at the estimate.
-func (s *Speed) Left(remaining int64) (time.Duration, bool) {
-	if !s.ok || s.rate <= 0 || remaining < 0 {
-		return 0, false
-	}
-	return time.Duration(float64(remaining) / s.rate * float64(time.Second)).Round(time.Second), true
-}
-
-// Reset forgets the estimate, as when a transfer resumes.
-func (s *Speed) Reset() { *s = Speed{} }
-
-// FormatLeft says d as m:ss or h:mm:ss.
-func FormatLeft(d time.Duration) string {
-	sec := int64(d.Round(time.Second) / time.Second)
-	if sec < 3600 {
-		return fmt.Sprintf("%d:%02d", sec/60, sec%60)
-	}
-	return fmt.Sprintf("%d:%02d:%02d", sec/3600, sec/60%60, sec%60)
-}
-
 // transferConn is what a transfer needs of a session; Session is one.
 type transferConn interface {
 	upload(ctx context.Context, f rfb.UploadFile, r io.Reader, progress func(int64)) (string, error)
@@ -232,13 +175,13 @@ type transferConn interface {
 const uploadResultWait = time.Minute
 
 func (s *Session) upload(ctx context.Context, f rfb.UploadFile, r io.Reader, progress func(int64)) (string, error) {
-	return s.c.FileCopyUploadPath(ctx, f.Remote, r, f.Size, rfb.UploadOptions{
+	return s.client.Load().FileCopyUploadPath(ctx, f.Remote, r, f.Size, rfb.UploadOptions{
 		ModTime: f.ModTime, Progress: progress, Wait: uploadResultWait,
 	})
 }
 
 func (s *Session) download(ctx context.Context, remote, local string, opt rfb.DownloadOptions) ([]string, string, error) {
-	return s.c.FileCopyDownloadStaged(ctx, remote, local, opt)
+	return s.client.Load().FileCopyDownloadStaged(ctx, remote, local, opt)
 }
 
 func (s *Session) closed() <-chan struct{} { return s.done }
@@ -725,125 +668,5 @@ func (r *runner) ask(c Conflict) Resolution {
 		return a
 	case <-r.ctx.Done():
 		return Resolution{Action: Skip, All: true}
-	}
-}
-
-// Conflict is a downloaded item whose name exists where it goes.
-type Conflict struct {
-	Path string // the existing item
-	Dir  bool   // the downloaded item is a folder
-}
-
-// ConflictAction answers a Conflict.
-type ConflictAction int
-
-const (
-	Overwrite ConflictAction = iota // replace the existing file
-	Skip                            // keep the existing item, drop the download's
-	KeepBoth                        // place the download under a free name, "name (2)"
-)
-
-// Resolution is the user's answer to a Conflict; All applies it to the
-// rest of the transfer's clashes.
-type Resolution struct {
-	Action ConflictAction
-	All    bool
-}
-
-// PlaceStaged moves a download's staged items (stage's entries) into
-// dest and returns the top-level paths it placed. Folders merge with
-// existing folders of the same name; any other item whose name exists
-// is a Conflict, which decide answers. Overwrite never replaces a folder
-// with a file: that keeps both. More than one top-level item goes into a
-// folder named remoteBase. It runs off the read loop (rfb's Place), so
-// decide may wait for the user.
-func PlaceStaged(stage, dest, remoteBase string, decide func(Conflict) Resolution) ([]string, error) {
-	ents, err := os.ReadDir(stage)
-	if err != nil {
-		return nil, err
-	}
-	if len(ents) == 0 {
-		return nil, errors.New("myvnc: the download staged nothing")
-	}
-	p := &placer{decide: decide}
-	src, name := filepath.Join(stage, ents[0].Name()), ents[0].Name()
-	if len(ents) > 1 {
-		// Gather the items in a folder inside the stage, which goes with
-		// it, and place that.
-		wrap, err := os.MkdirTemp(stage, ".wrap-")
-		if err != nil {
-			return nil, err
-		}
-		src, name = filepath.Join(wrap, remoteBase), remoteBase
-		if err := os.Mkdir(src, 0o755); err != nil {
-			return nil, err
-		}
-		for _, e := range ents {
-			if err := os.Rename(filepath.Join(stage, e.Name()), filepath.Join(src, e.Name())); err != nil {
-				return nil, err
-			}
-		}
-	}
-	made, err := p.place(src, dest, name)
-	if made == "" {
-		return nil, err
-	}
-	return []string{made}, err
-}
-
-type placer struct {
-	decide func(Conflict) Resolution
-	all    *Resolution
-}
-
-func (p *placer) resolve(c Conflict) Resolution {
-	if p.all != nil {
-		return *p.all
-	}
-	r := p.decide(c)
-	if r.All {
-		p.all = &r
-	}
-	return r
-}
-
-// place moves src to dir/name and returns where it went, "" if skipped.
-func (p *placer) place(src, dir, name string) (string, error) {
-	st, err := os.Lstat(src)
-	if err != nil {
-		return "", err
-	}
-	dst := filepath.Join(dir, name)
-	have, err := os.Lstat(dst)
-	if errors.Is(err, os.ErrNotExist) {
-		return dst, os.Rename(src, dst)
-	}
-	if err != nil {
-		return "", err
-	}
-	if st.IsDir() && have.IsDir() {
-		ents, err := os.ReadDir(src)
-		if err != nil {
-			return "", err
-		}
-		for _, e := range ents {
-			if _, err := p.place(filepath.Join(src, e.Name()), dst, e.Name()); err != nil {
-				return dst, err
-			}
-		}
-		return dst, nil
-	}
-	r := p.resolve(Conflict{Path: dst, Dir: st.IsDir()})
-	switch {
-	case r.Action == Skip:
-		return "", nil
-	case r.Action == Overwrite && !have.IsDir():
-		if err := os.Remove(dst); err != nil {
-			return "", err
-		}
-		return dst, os.Rename(src, dst)
-	default: // KeepBoth, or a folder that a file would replace
-		u := rfb.FileCopyUnique(dir, name)
-		return u, os.Rename(src, u)
 	}
 }

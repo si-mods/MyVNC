@@ -339,7 +339,7 @@ func (p *videoPipe) run() {
 		var err error
 		start := time.Now()
 		if u.BandSizes != nil { // a compound picture: one bitstream per band
-			img, info, derr := p.bands.decode(u, t)
+			img, info, derr := p.bands.decode(u, t, p.mode)
 			took := time.Since(start)
 			p.n.mediaDecodeNs.Add(int64(took))
 			p.win.decoded++
@@ -356,17 +356,7 @@ func (p *videoPipe) run() {
 			}
 			hw.ok(u.Key)
 			if img != nil {
-				p.lastPic.Store(time.Now().UnixNano())
-				if fps := p.showCap(); fps > 0 {
-					if gap := time.Second / time.Duration(fps); time.Since(p.lastShow) < gap {
-						continue // decoded for its references, not shown
-					}
-					p.lastShow = time.Now()
-				}
-				if p.fellBack != "" && info.Fallback == "" {
-					info.Fallback = p.fellBack
-				}
-				p.show(img, mediaMode(codec, info.Output, img.Rect), info)
+				p.showFrame(img, codec, info)
 			}
 			continue
 		}
@@ -398,21 +388,26 @@ func (p *videoPipe) run() {
 			hw.ok(u.Key)
 		}
 		if len(frames) > 0 {
-			p.lastPic.Store(time.Now().UnixNano())
 			f := frames[len(frames)-1]
-			if fps := p.showCap(); fps > 0 {
-				if gap := time.Second / time.Duration(fps); time.Since(p.lastShow) < gap {
-					continue // decoded for its references, not shown
-				}
-				p.lastShow = time.Now()
-			}
-			info := dec.Info()
-			if p.fellBack != "" && info.Fallback == "" {
-				info.Fallback = p.fellBack
-			}
-			p.show(f.RGBA, mediaMode(codec, info.Output, f.Rect), info)
+			p.showFrame(f.RGBA, codec, dec.Info())
 		}
 	}
+}
+
+// showFrame records a decoded picture, applies the display FPS cap,
+// attaches any mid-stream fallback reason, and hands it to show.
+func (p *videoPipe) showFrame(img *image.RGBA, codec media.Codec, info mf.Info) {
+	p.lastPic.Store(time.Now().UnixNano())
+	if fps := p.showCap(); fps > 0 {
+		if gap := time.Second / time.Duration(fps); time.Since(p.lastShow) < gap {
+			return // decoded for its references, not shown
+		}
+		p.lastShow = time.Now()
+	}
+	if p.fellBack != "" && info.Fallback == "" {
+		info.Fallback = p.fellBack
+	}
+	p.show(img, mediaMode(codec, info.Output, img.Rect), info)
 }
 
 // mediaMode says how the pictures come, as "HEVC 4:4:4 1920×1080".
