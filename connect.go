@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -867,8 +868,17 @@ func (a *app) loadTiger(p *params.Viewer, path string) (string, error) {
 	return server, err
 }
 
-// parseArgs reads TigerVNC's command line: parameters, then a server or
-// a .tigervnc file, to connect to at once.
+// loadRDP reads a .rdp file into a.cfg and returns its rdp:// server URL.
+func (a *app) loadRDP(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return a.cfg.ImportRDP(data, filepath.Base(path))
+}
+
+// parseArgs reads TigerVNC's command line: parameters, then a server,
+// a .tigervnc file or a .rdp file, to connect to at once.
 func (a *app) parseArgs(args []string) (server string, err error) {
 	args = slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "-verbose" || s == "--verbose" })
 	p := tigerParams(&a.cfg)
@@ -881,9 +891,16 @@ func (a *app) parseArgs(args []string) (server string, err error) {
 	}
 	if len(rest) == 1 {
 		server = rest[0]
-		// A scheme names a server, not a .tigervnc path, even though its
+		// A scheme names a server, not a file path, even though its
 		// slashes would look like one.
 		if t, err := viewer.ParseURL(server); err == nil && t.Scheme != viewer.SchemeVNC {
+			return server, nil
+		}
+		if viewer.IsRDPFilePath(server) {
+			if server, err = a.loadRDP(server); err != nil {
+				return "", err
+			}
+			a.applyParams(p)
 			return server, nil
 		}
 		if strings.ContainsAny(server, `/\`) {
@@ -898,7 +915,7 @@ func (a *app) parseArgs(args []string) (server string, err error) {
 
 func usage() string {
 	var b strings.Builder
-	b.WriteString("usage: MyVNC [parameters] [vnc://][host][:displayNum] | ard://host[:port] | rdp://host[:port] | [parameters] file.tigervnc\n\nParameters:\n")
+	b.WriteString("usage: MyVNC [parameters] [vnc://][host][:displayNum] | ard://host[:port] | rdp://host[:port] | [parameters] file.tigervnc | file.rdp\n\nParameters:\n")
 	for _, p := range tigerParams(&viewer.Config{}).Params() {
 		fmt.Fprintf(&b, "  %s - %s (default=%s)\n", p.Name(), p.Description(), p.DefaultStr())
 	}

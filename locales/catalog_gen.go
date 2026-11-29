@@ -1761,6 +1761,46 @@ func (msgs Messages) ExportTigerTitle() string {
 	return Catalog.Format(msgs.locale, "exportTigerTitle", nil)
 }
 
+// ImportRDP says "Import .rdp…"
+// in the language the app shows.
+func ImportRDP() string { return In(i18n.Locale()).ImportRDP() }
+
+// ImportRDP says "Import .rdp…"
+// in the language of msgs.
+func (msgs Messages) ImportRDP() string {
+	return Catalog.Format(msgs.locale, "importRDP", nil)
+}
+
+// ExportRDP says "Export .rdp…"
+// in the language the app shows.
+func ExportRDP() string { return In(i18n.Locale()).ExportRDP() }
+
+// ExportRDP says "Export .rdp…"
+// in the language of msgs.
+func (msgs Messages) ExportRDP() string {
+	return Catalog.Format(msgs.locale, "exportRDP", nil)
+}
+
+// ImportRDPTitle says "Import .rdp"
+// in the language the app shows.
+func ImportRDPTitle() string { return In(i18n.Locale()).ImportRDPTitle() }
+
+// ImportRDPTitle says "Import .rdp"
+// in the language of msgs.
+func (msgs Messages) ImportRDPTitle() string {
+	return Catalog.Format(msgs.locale, "importRDPTitle", nil)
+}
+
+// ExportRDPTitle says "Export .rdp"
+// in the language the app shows.
+func ExportRDPTitle() string { return In(i18n.Locale()).ExportRDPTitle() }
+
+// ExportRDPTitle says "Export .rdp"
+// in the language of msgs.
+func (msgs Messages) ExportRDPTitle() string {
+	return Catalog.Format(msgs.locale, "exportRDPTitle", nil)
+}
+
 // StepConnecting says "Connecting…"
 // in the language the app shows.
 func StepConnecting() string { return In(i18n.Locale()).StepConnecting() }

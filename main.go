@@ -107,6 +107,8 @@ type app struct {
 	displays      func() []string
 	importFile    func()
 	exportFile    func()
+	importRDP     func()
+	exportRDP     func(server string)
 	setLocale     func(tag string) // "" follows the system
 
 	perf *perfTest // -perftest, else nil
@@ -478,6 +480,52 @@ func main() {
 						a.errText = err.Error()
 					}
 				})
+			}()
+		}
+		rdpFilters := []mygo.FileFilter{{Name: "Remote Desktop", Extensions: []string{"rdp"}}}
+		a.importRDP = func() {
+			go func() {
+				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: locales.ImportRDPTitle(), Filters: rdpFilters})
+				if err != nil || len(paths) == 0 {
+					return
+				}
+				data, err := os.ReadFile(paths[0])
+				if err != nil {
+					a.post(func() { a.errText = err.Error() })
+					return
+				}
+				parsed, err := viewer.ParseRDPFile(data)
+				if err != nil {
+					a.post(func() { a.errText = err.Error() })
+					return
+				}
+				name := filepath.Base(paths[0])
+				a.post(func() {
+					server := a.cfg.ApplyRDP(parsed, name)
+					a.server = server
+					a.errText = ""
+					a.addOpen = false
+					a.saveConfig()
+				})
+			}()
+		}
+		a.exportRDP = func(server string) {
+			comp := a.cfg.Computers[server]
+			content, err := viewer.FormatRDPFile(server, comp)
+			if err != nil {
+				a.errText = err.Error()
+				return
+			}
+			defName := viewer.RDPDefaultFilename(server, comp)
+			go func() {
+				path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: locales.ExportRDPTitle(),
+					DefaultPath: defName, Filters: rdpFilters})
+				if err != nil || path == "" {
+					return
+				}
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					a.post(func() { a.errText = err.Error() })
+				}
 			}()
 		}
 		wireKeyboard(a, win)
