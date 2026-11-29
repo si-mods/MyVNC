@@ -354,8 +354,13 @@ func (a *app) computerCard(c *ui.Context, k *colors, server string) {
 		a.connect()
 	}
 	el.ContextMenu(func(m *ui.Menu) {
-		if t, err := viewer.ParseURL(server); err == nil && t.Scheme == viewer.SchemeRDP && m.Item(locales.EditComputer()).Chosen() {
-			a.editRDP(server)
+		if t, err := viewer.ParseURL(server); err == nil && t.Scheme == viewer.SchemeRDP {
+			if m.Item(locales.EditComputer()).Chosen() {
+				a.editRDP(server)
+			}
+			if a.exportRDP != nil && m.Item(locales.ExportRDP()).Chosen() {
+				a.exportRDP(server)
+			}
 		}
 		if m.Item(locales.RemoveComputer()).Chosen() {
 			a.removeServer(server)
@@ -480,6 +485,12 @@ func (a *app) addView(c *ui.Context, k *colors) {
 			a.saveConfig()
 		}
 		ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
+			if a.importRDP != nil {
+				if ui.Button(c, locales.ImportRDP()).Clicked() {
+					a.importRDP()
+				}
+				ui.Spacer(c)
+			}
 			if ui.Button(c, locales.Cancel()).Clicked() {
 				a.addOpen = false
 			}

@@ -3,6 +3,9 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/si-mods/MyVNC/viewer"
@@ -112,5 +115,74 @@ func TestLocalDesktop(t *testing.T) {
 		if w, h := localDesktop(c.w, c.h, c.scale); w != c.wantW || h != c.wantH {
 			t.Errorf("%s: got %dx%d, want %dx%d", c.name, w, h, c.wantW, c.wantH)
 		}
+	}
+}
+
+func TestParseArgsRDPFile(t *testing.T) {
+	a := newTestApp(t)
+	file := filepath.Join(t.TempDir(), "office.rdp")
+	raw := "full address:s:192.0.2.40:3399\r\nusername:s:alice\r\ndomain:s:CORP\r\ndesktopwidth:i:1600\r\ndesktopheight:i:900\r\ndesktopscalefactor:i:125\r\ndynamic resolution:i:0\r\n"
+	if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server, err := a.parseArgs([]string{file})
+	if err != nil {
+		t.Fatalf("parseArgs: %v", err)
+	}
+	if server != "rdp://192.0.2.40:3399" {
+		t.Fatalf("server = %q, want rdp://192.0.2.40:3399", server)
+	}
+	got := a.cfg.Computers[server]
+	if got.Name != "office" || got.Username != `CORP\alice` || got.Width != 1600 || got.Height != 900 || got.Scale != 125 {
+		t.Errorf("computer = %+v", got)
+	}
+}
+
+func TestAddDialogImportRDP(t *testing.T) {
+	a := newTestApp(t)
+	called := 0
+	a.importRDP = func() { called++ }
+	a.addOpen = true
+	a.tt.Frame()
+	if err := a.tt.Click("Import .rdp…"); err != nil {
+		t.Fatalf("click Import .rdp…: %v; texts %q", err, a.tt.Texts())
+	}
+	a.tt.Frame()
+	if called != 1 {
+		t.Errorf("importRDP called %d times, want 1", called)
+	}
+}
+
+func TestRDPCardExportMenu(t *testing.T) {
+	a := newTestApp(t)
+	rdpServer := "rdp://192.0.2.50"
+	vncServer := "192.0.2.51"
+	a.cfg.AddServer(vncServer)
+	a.cfg.AddServer(rdpServer)
+	a.cfg.Computers[rdpServer] = viewer.Computer{Name: "win-box"}
+	a.cfg.Computers[vncServer] = viewer.Computer{Name: "mac-box"}
+	var exported []string
+	a.exportRDP = func(s string) { exported = append(exported, s) }
+	a.tt.Frame()
+
+	if err := a.tt.RightClick("mac-box"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(a.tt.Menu(), "Export .rdp…") {
+		t.Errorf("VNC card should not offer Export .rdp…: %q", a.tt.Menu())
+	}
+
+	if err := a.tt.RightClick("win-box"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(a.tt.Menu(), "Export .rdp…") {
+		t.Fatalf("RDP card missing Export .rdp…: %q", a.tt.Menu())
+	}
+	if err := a.tt.ChooseMenuItem("Export .rdp…"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !slices.Equal(exported, []string{rdpServer}) {
+		t.Errorf("exported = %q, want [%s]", exported, rdpServer)
 	}
 }

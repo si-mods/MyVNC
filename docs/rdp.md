@@ -13,7 +13,13 @@ or on the command line:
 ```
 MyVNC.exe rdp://192.0.2.20
 MyVNC.exe rdp://192.0.2.20:3399
+MyVNC.exe office.rdp
 ```
+
+Microsoft `.rdp` files (UTF-8 or UTF-16LE/BE) can also be imported from the
+**Add computer** dialog (**Import .rdp…**) or exported from an RDP computer
+card's context menu (**Export .rdp…**). Exported `.rdp` files never include
+passwords.
 
 The account name and password come from the connection dialog, or from
 Settings → Credentials when the server has a record there. A password the
