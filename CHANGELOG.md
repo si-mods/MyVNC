@@ -3,6 +3,22 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.1.7
+
+- Remote Desktop `.rdp` file import and export: import `.rdp` files from the Add Computer dialog
+  or pass a `.rdp` file on the command line, and export saved Remote Desktop entries from a
+  computer card's context menu.
+- Settings persistence fix: toggling switches and dropdowns in Settings (scaling, encoding,
+  video decoding, clipboard, input, connection, and window options) now saves immediately to
+  `config.json`.
+- Multi-tab ARD file transfer fix: file upload and download default paths now use each tab's
+  authenticated account name instead of the global form field.
+- Stability and resource leak fixes across Windows RDP/COM (`rdpPutStr` BSTR and COM interface
+  releases), Media Foundation (`IMFActivate` release, AV1 DXVA GPU profile matching, audio
+  attribute reads), High Performance media (`RequestKeyframe` band resync, multi-NAL band
+  preservation, `DONL` propagation, 48 kHz audio lag cap), and MCP server session/transfer
+  cleanup and context cancellation.
+
 ## 0.1.6
 
 - A signed and notarized macOS build ships alongside the Windows one, as
