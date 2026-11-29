@@ -121,6 +121,8 @@ type app struct {
 	displays      func() []string
 	importFile    func()
 	exportFile    func()
+	importRDP     func()
+	exportRDP     func(server string)
 	setLocale     func(tag string) // "" follows the system
 
 	perf *perfTest // -perftest, else nil
@@ -1617,8 +1619,17 @@ func (a *app) loadTiger(p *params.Viewer, path string) (string, error) {
 	return server, err
 }
 
-// parseArgs reads TigerVNC's command line: parameters, then a server or
-// a .tigervnc file, to connect to at once.
+// loadRDP reads a .rdp file into a.cfg and returns its rdp:// server URL.
+func (a *app) loadRDP(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return a.cfg.ImportRDP(data, filepath.Base(path))
+}
+
+// parseArgs reads TigerVNC's command line: parameters, then a server,
+// a .tigervnc file or a .rdp file, to connect to at once.
 func (a *app) parseArgs(args []string) (server string, err error) {
 	args = slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "-verbose" || s == "--verbose" })
 	p := tigerParams(&a.cfg)
@@ -1631,9 +1642,16 @@ func (a *app) parseArgs(args []string) (server string, err error) {
 	}
 	if len(rest) == 1 {
 		server = rest[0]
-		// A scheme names a server, not a .tigervnc path, even though its
+		// A scheme names a server, not a file path, even though its
 		// slashes would look like one.
 		if t, err := viewer.ParseURL(server); err == nil && t.Scheme != viewer.SchemeVNC {
+			return server, nil
+		}
+		if viewer.IsRDPFilePath(server) {
+			if server, err = a.loadRDP(server); err != nil {
+				return "", err
+			}
+			a.applyParams(p)
 			return server, nil
 		}
 		if strings.ContainsAny(server, `/\`) {
@@ -1648,7 +1666,7 @@ func (a *app) parseArgs(args []string) (server string, err error) {
 
 func usage() string {
 	var b strings.Builder
-	b.WriteString("usage: MyVNC [parameters] [vnc://][host][:displayNum] | ard://host[:port] | rdp://host[:port] | [parameters] file.tigervnc\n\nParameters:\n")
+	b.WriteString("usage: MyVNC [parameters] [vnc://][host][:displayNum] | ard://host[:port] | rdp://host[:port] | [parameters] file.tigervnc | file.rdp\n\nParameters:\n")
 	for _, p := range tigerParams(&viewer.Config{}).Params() {
 		fmt.Fprintf(&b, "  %s - %s (default=%s)\n", p.Name(), p.Description(), p.DefaultStr())
 	}
@@ -1870,6 +1888,51 @@ func main() {
 						a.errText = err.Error()
 					}
 				})
+			}()
+		}
+		rdpFilters := []mygo.FileFilter{{Name: "Remote Desktop", Extensions: []string{"rdp"}}}
+		a.importRDP = func() {
+			go func() {
+				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: locales.ImportRDPTitle(), Filters: rdpFilters})
+				if err != nil || len(paths) == 0 {
+					return
+				}
+				data, err := os.ReadFile(paths[0])
+				if err != nil {
+					a.post(func() { a.errText = err.Error() })
+					return
+				}
+				parsed, err := viewer.ParseRDPFile(data)
+				if err != nil {
+					a.post(func() { a.errText = err.Error() })
+					return
+				}
+				name := filepath.Base(paths[0])
+				a.post(func() {
+					server := a.cfg.ApplyRDP(parsed, name)
+					a.server = server
+					a.addOpen = false
+					a.saveConfig()
+				})
+			}()
+		}
+		a.exportRDP = func(server string) {
+			comp := a.cfg.Computers[server]
+			content, err := viewer.FormatRDPFile(server, comp)
+			if err != nil {
+				a.errText = err.Error()
+				return
+			}
+			defName := viewer.RDPDefaultFilename(server, comp)
+			go func() {
+				path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: locales.ExportRDPTitle(),
+					DefaultPath: defName, Filters: rdpFilters})
+				if err != nil || path == "" {
+					return
+				}
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					a.post(func() { a.errText = err.Error() })
+				}
 			}()
 		}
 		wireKeyboard(a, win)
