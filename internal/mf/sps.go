@@ -10,7 +10,7 @@ func baseProfile(c Codec) string {
 	case HEVC:
 		return ProfileHEVCMain
 	case AV1:
-		return "AV1"
+		return ProfileAV1
 	}
 	return ProfileH264
 }

@@ -5,6 +5,7 @@ package mf
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -49,7 +50,7 @@ var dxvaProfiles = map[guid]string{
 	{0x9cc55490, 0xe37c, 0x4932, [8]byte{0x86, 0x84, 0x49, 0x20, 0xf9, 0xf6, 0x40, 0x9c}}: "HEVC Main10 Ext",
 	{0xa4fbdbb0, 0xa113, 0x482b, [8]byte{0xa2, 0x32, 0x63, 0x5c, 0xc0, 0x69, 0x7f, 0x6d}}: "HEVC Main16",
 	{0x463707f8, 0xa1d0, 0x4585, [8]byte{0x87, 0x6d, 0x83, 0xaa, 0x6d, 0x60, 0xb8, 0x9e}}: "VP9 Profile0",
-	{0xb8be4ccb, 0xcf53, 0x46ba, [8]byte{0x8d, 0x59, 0xd6, 0xb8, 0xa6, 0xda, 0x5d, 0x2a}}: "AV1 Profile0",
+	{0xb8be4ccb, 0xcf53, 0x46ba, [8]byte{0x8d, 0x59, 0xd6, 0xb8, 0xa6, 0xda, 0x5d, 0x2a}}: ProfileAV1,
 }
 
 func (g guid) String() string {
@@ -75,8 +76,14 @@ var gpus = sync.OnceValue(func() []*device {
 	done := make(chan struct{})
 	go func() { // on a thread of its own in the MTA, as a Decoder's
 		defer close(done)
-		if initThread() != nil {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		inited, err := initThreadCOM()
+		if err != nil {
 			return
+		}
+		if inited {
+			defer procCoUninitialize.Call()
 		}
 		out = enumGPUs(os.Getenv("MYVNC_GPU"))
 	}()

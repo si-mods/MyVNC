@@ -25,6 +25,7 @@ var (
 	procMFCreateSample    = mfplat.NewProc("MFCreateSample")
 	procMFCreateMemBuffer = mfplat.NewProc("MFCreateMemoryBuffer")
 	procCoInitializeEx    = ole32.NewProc("CoInitializeEx")
+	procCoUninitialize    = ole32.NewProc("CoUninitialize")
 	procCoTaskMemFree     = ole32.NewProc("CoTaskMemFree")
 	startup               sync.Once
 	startupErr            error
@@ -180,13 +181,27 @@ type mft struct {
 
 // initThread joins the MTA and starts Media Foundation once.
 func initThread() error {
-	procCoInitializeEx.Call(0, 0) // COINIT_MULTITHREADED
+	_, err := initThreadCOM()
+	return err
+}
+
+// initThreadCOM joins the MTA and starts Media Foundation once, reporting
+// whether CoInitializeEx succeeded and must be paired with CoUninitialize.
+func initThreadCOM() (bool, error) {
+	hr, _, _ := procCoInitializeEx.Call(0, 0) // COINIT_MULTITHREADED
+	inited := !failed(hr)
 	startup.Do(func() {
 		if hr, _, _ := procMFStartup.Call(0x20070, 0); failed(hr) { // MF_VERSION, MFSTARTUP_FULL
 			startupErr = hrError("MFStartup", hr)
 		}
 	})
-	return startupErr
+	if startupErr != nil {
+		if inited {
+			procCoUninitialize.Call()
+		}
+		return false, startupErr
+	}
+	return inited, nil
 }
 
 func listGPUs() []*GPU {
@@ -240,13 +255,15 @@ func subtypeOf(c Codec) guid {
 	return fourCC("H264")
 }
 
-// enum lists the activation objects of the sync decoders of codec.
-func enum(c Codec) ([]uintptr, error) {
-	in := [2]guid{mfMediaTypeVideo, subtypeOf(c)}
+// enumMFT lists the IMFActivate objects of synchronous local MFTs in category
+// accepting majorType/subtype. Callers must release every returned object
+// (e.g. via defer releaseAll(acts)).
+func enumMFT(category, majorType, subtype guid) ([]uintptr, error) {
+	in := [2]guid{majorType, subtype}
 	var acts uintptr
 	var n uint32
 	const flags = 0x1 | 0x10 | 0x40 // SYNCMFT | LOCALMFT | SORTANDFILTER
-	hr, _, _ := procMFTEnumEx.Call(uintptr(unsafe.Pointer(&mftCategoryVideoDecoder)), flags, uintptr(unsafe.Pointer(&in)), 0, uintptr(unsafe.Pointer(&acts)), uintptr(unsafe.Pointer(&n)))
+	hr, _, _ := procMFTEnumEx.Call(uintptr(unsafe.Pointer(&category)), flags, uintptr(unsafe.Pointer(&in)), 0, uintptr(unsafe.Pointer(&acts)), uintptr(unsafe.Pointer(&n)))
 	if failed(hr) {
 		return nil, hrError("MFTEnumEx", hr)
 	}
@@ -259,6 +276,17 @@ func enum(c Codec) ([]uintptr, error) {
 	}
 	procCoTaskMemFree.Call(acts)
 	return list, nil
+}
+
+func releaseAll(objs []uintptr) {
+	for _, o := range objs {
+		release(o)
+	}
+}
+
+// enum lists the activation objects of the sync decoders of codec.
+func enum(c Codec) ([]uintptr, error) {
+	return enumMFT(mftCategoryVideoDecoder, mfMediaTypeVideo, subtypeOf(c))
 }
 
 func allocString(obj uintptr, key guid) string {
@@ -276,11 +304,7 @@ func (d *mft) open() error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		for _, a := range acts {
-			release(a)
-		}
-	}()
+	defer releaseAll(acts)
 	for _, a := range acts {
 		var mft uintptr
 		if failed(comCall(a, activateActivate, uintptr(unsafe.Pointer(&iidIMFTransform)), uintptr(unsafe.Pointer(&mft)))) {
@@ -417,16 +441,27 @@ func (d *mft) Flush() ([]Frame, error) {
 	return d.drain(nil)
 }
 
-func newSample(n int) (sample, buf uintptr, err error) {
-	if hr, _, _ := procMFCreateMemBuffer.Call(uintptr(n), uintptr(unsafe.Pointer(&buf))); failed(hr) {
-		return 0, 0, hrError("MFCreateMemoryBuffer", hr)
+// newInputSample creates an IMFSample containing a copy of data.
+func newInputSample(data []byte) (uintptr, error) {
+	var buf uintptr
+	if hr, _, _ := procMFCreateMemBuffer.Call(uintptr(len(data)), uintptr(unsafe.Pointer(&buf))); failed(hr) {
+		return 0, hrError("MFCreateMemoryBuffer", hr)
 	}
+	defer release(buf)
+	var sample uintptr
 	if hr, _, _ := procMFCreateSample.Call(uintptr(unsafe.Pointer(&sample))); failed(hr) {
-		release(buf)
-		return 0, 0, hrError("MFCreateSample", hr)
+		return 0, hrError("MFCreateSample", hr)
 	}
 	comCall(sample, sampleAddBuffer, buf)
-	return sample, buf, nil
+	var p uintptr
+	if hr := comCall(buf, bufLock, uintptr(unsafe.Pointer(&p)), 0, 0); failed(hr) {
+		release(sample)
+		return 0, hrError("Lock", hr)
+	}
+	copy(unsafe.Slice((*byte)(native(p)), len(data)), data)
+	comCall(buf, bufUnlock)
+	comCall(buf, bufSetCurLen, uintptr(len(data)))
+	return sample, nil
 }
 
 // auds are access unit delimiters. Behind each unit one tells the MFT's
@@ -440,17 +475,11 @@ func (d *mft) Decode(au []byte, t int64, hidden bool) ([]Frame, error) {
 	if aud := auds[d.codec]; len(aud) > 0 {
 		au = append(au[:len(au):len(au)], aud...)
 	}
-	sample, buf, err := newSample(len(au))
+	sample, err := newInputSample(au)
 	if err != nil {
 		return nil, err
 	}
 	defer release(sample)
-	var p uintptr
-	comCall(buf, bufLock, uintptr(unsafe.Pointer(&p)), 0, 0)
-	copy(unsafe.Slice((*byte)(native(p)), len(au)), au)
-	comCall(buf, bufUnlock)
-	comCall(buf, bufSetCurLen, uintptr(len(au)))
-	release(buf)
 	comCall(sample, sampleSetTime, uintptr(t))
 	var frames []Frame
 	for {
@@ -643,19 +672,20 @@ func probeInput(c Codec, profile uint32) (string, error) {
 		defer close(done)
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		if err = initThread(); err != nil {
+		inited, e := initThreadCOM()
+		if e != nil {
+			err = e
 			return
+		}
+		if inited {
+			defer procCoUninitialize.Call()
 		}
 		acts, e := enum(c)
 		if e != nil || len(acts) == 0 {
 			err = errors.Join(e, ErrNoDecoder)
 			return
 		}
-		defer func() {
-			for _, a := range acts {
-				release(a)
-			}
-		}()
+		defer releaseAll(acts)
 		var mft uintptr
 		if hr := comCall(acts[0], activateActivate, uintptr(unsafe.Pointer(&iidIMFTransform)), uintptr(unsafe.Pointer(&mft))); failed(hr) {
 			err = hrError("ActivateObject", hr)
