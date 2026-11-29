@@ -3,7 +3,7 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
-## 0.1.7
+## 0.2.0
 
 - Remote Desktop `.rdp` file import and export: import `.rdp` files from the Add Computer dialog
   or pass a `.rdp` file on the command line, and export saved Remote Desktop entries from a
