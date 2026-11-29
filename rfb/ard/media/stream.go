@@ -595,6 +595,7 @@ func (s *Stream) packetize(p orderedPacket, owed *ask, unacked **uint32) {
 		// The band count is unknown until the answer arrives; the
 		// compound then acts as the single-band depacketizer.
 		s.bands = newCompound(max(dn, 1))
+		s.bands.donl = s.cfg.DONL
 	}
 	c := s.bands
 	c.SetBandCount(max(dn, 1))

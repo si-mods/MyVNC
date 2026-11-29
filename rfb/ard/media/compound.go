@@ -24,7 +24,8 @@ import "slices"
 // a compound acts as one Depacketizer, until either the answer's Tiles say
 // more (SetBandCount) or a second SSRC shows up on the leg.
 type compound struct {
-	n     int // bands expected; 1 while unknown
+	n     int  // bands expected; 1 while unknown
+	donl  bool // default DONL flag for single-band depacketizer
 	dep   *Depacketizer
 	bands map[uint32]*band
 	// wait is the timestamp of the picture being gathered; nil while
@@ -108,7 +109,7 @@ func (c *compound) resumesAtRefresh() bool {
 // should be asked for a keyframe or a refresh.
 func (c *compound) push(h RTPHeader, payload []byte) (u *Unit, lost bool) {
 	if c.n <= 1 && c.dep == nil {
-		c.dep = &Depacketizer{}
+		c.dep = &Depacketizer{DONL: c.donl}
 	}
 	if c.dep != nil {
 		ssrc := c.lastSSRC

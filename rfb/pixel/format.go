@@ -177,6 +177,9 @@ func (f *Format) BufferFromPixel(b []byte, p Pixel) {
 // upconv scales a channel value v in 0..max to 0..255 (TigerVNC's
 // upconvTable: v*255/max).
 func upconv(v Pixel, max uint16) uint8 {
+	if max == 0 {
+		return 0
+	}
 	return uint8((v & Pixel(max)) * 255 / Pixel(max))
 }
 
