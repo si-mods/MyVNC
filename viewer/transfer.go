@@ -232,13 +232,13 @@ type transferConn interface {
 const uploadResultWait = time.Minute
 
 func (s *Session) upload(ctx context.Context, f rfb.UploadFile, r io.Reader, progress func(int64)) (string, error) {
-	return s.c.FileCopyUploadPath(ctx, f.Remote, r, f.Size, rfb.UploadOptions{
+	return s.client.Load().FileCopyUploadPath(ctx, f.Remote, r, f.Size, rfb.UploadOptions{
 		ModTime: f.ModTime, Progress: progress, Wait: uploadResultWait,
 	})
 }
 
 func (s *Session) download(ctx context.Context, remote, local string, opt rfb.DownloadOptions) ([]string, string, error) {
-	return s.c.FileCopyDownloadStaged(ctx, remote, local, opt)
+	return s.client.Load().FileCopyDownloadStaged(ctx, remote, local, opt)
 }
 
 func (s *Session) closed() <-chan struct{} { return s.done }

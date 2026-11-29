@@ -103,7 +103,7 @@ func BenchmarkUpdateDone(b *testing.B) {
 				b.Fatal(err)
 			}
 			defer s.Close()
-			full := s.c.Framebuffer().Rect
+			full := s.client.Load().Framebuffer().Rect
 			s.Resize(w, h)
 			for range 2 { // both images made
 				s.Updated(full)

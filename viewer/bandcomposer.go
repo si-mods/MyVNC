@@ -69,12 +69,12 @@ func bandNALs(u *media.Unit) [][][]byte {
 // band that decodes to nothing (still waiting for its IDR) makes the
 // whole picture nil: showing half a desktop is worse than waiting. The
 // returned info is the first band's.
-func (c *bandComposer) decode(u *media.Unit, t int64) (*image.RGBA, mf.Info, error) {
+func (c *bandComposer) decode(u *media.Unit, t int64, m mf.Mode) (*image.RGBA, mf.Info, error) {
 	parts := bandNALs(u)
 	if parts == nil {
 		return nil, mf.Info{}, errNotCompound
 	}
-	if err := c.setCodec(u.Codec, len(parts), c.mode); err != nil {
+	if err := c.setCodec(u.Codec, len(parts), m); err != nil {
 		return nil, mf.Info{}, err
 	}
 	var (

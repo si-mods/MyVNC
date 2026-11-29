@@ -17,60 +17,93 @@ import (
 const (
 	audioRate     = 44100
 	audioChannels = 2
-	// maxAudioLag drops the oldest samples past this many frames, so a
-	// server sending faster than it plays cannot build up delay.
-	maxAudioLag = audioRate / 4
 )
 
-// audioOut is an endless audio.Decoder fed with the server's S16LE
-// samples. Read blocks until samples come or the stream closes.
-type audioOut struct {
+// pcmPlayer is an endless audio.Decoder fed with interleaved S16LE PCM.
+// Read blocks until at least one frame is available or the stream closes.
+// Samples past a quarter-second of backlog (rate/4 frames) are dropped
+// from the front so a fast producer cannot build up delay.
+type pcmPlayer struct {
+	rate     int
+	channels int
+	maxLag   int // frames (rate / 4)
+
 	mu     sync.Mutex
 	cond   sync.Cond
 	buf    []float32
 	closed bool
 	muted  *atomic.Bool // the session's: silence, still reading; nil for never
 	p      *audio.Player
+	once   sync.Once
 }
 
-func newAudioOut(muted *atomic.Bool) *audioOut {
-	a := &audioOut{muted: muted}
-	a.cond.L = &a.mu
-	a.p = audio.NewPlayer(a)
-	a.p.Play()
-	return a
+func newPCMPlayer(rate, channels int, muted *atomic.Bool) *pcmPlayer {
+	p := newPCMBuffer(rate, channels, muted)
+	p.p = audio.NewPlayer(p)
+	p.p.Play()
+	return p
 }
 
-func (a *audioOut) SampleRate() int           { return audioRate }
-func (a *audioOut) Channels() int             { return audioChannels }
-func (a *audioOut) Len() int64                { return -1 }
-func (a *audioOut) SetPosition(f int64) error { return nil }
-func (a *audioOut) write(samples []byte) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
+// newPCMBuffer initializes the pcmPlayer buffer without opening an OS
+// audio device; used by newPCMPlayer and deterministic unit tests.
+func newPCMBuffer(rate, channels int, muted *atomic.Bool) *pcmPlayer {
+	p := &pcmPlayer{
+		rate:     rate,
+		channels: channels,
+		maxLag:   rate / 4,
+		muted:    muted,
+	}
+	p.cond.L = &p.mu
+	return p
+}
+
+func (p *pcmPlayer) SampleRate() int           { return p.rate }
+func (p *pcmPlayer) Channels() int             { return p.channels }
+func (p *pcmPlayer) Len() int64                { return -1 }
+func (p *pcmPlayer) SetPosition(f int64) error { return nil }
+
+func (p *pcmPlayer) write(samples []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return
+	}
 	for i := 0; i+1 < len(samples); i += 2 {
-		a.buf = append(a.buf, float32(int16(binary.LittleEndian.Uint16(samples[i:])))/(1<<15))
+		p.buf = append(p.buf, float32(int16(binary.LittleEndian.Uint16(samples[i:])))/(1<<15))
 	}
-	if over := len(a.buf) - maxAudioLag*audioChannels; over > 0 {
-		over += over % audioChannels
-		a.buf = a.buf[min(over, len(a.buf)):]
+	maxSamples := p.maxLag * p.channels
+	if over := len(p.buf) - maxSamples; over > 0 {
+		if rem := over % p.channels; rem != 0 {
+			over += p.channels - rem
+		}
+		if over >= len(p.buf) {
+			p.buf = p.buf[:0]
+		} else {
+			n := copy(p.buf, p.buf[over:])
+			p.buf = p.buf[:n]
+		}
 	}
-	a.cond.Signal()
+	p.cond.Signal()
 }
 
-func (a *audioOut) Read(buf []float32) (int, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for len(a.buf) < audioChannels && !a.closed {
-		a.cond.Wait()
+func (p *pcmPlayer) Read(buf []float32) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for len(p.buf) < p.channels && !p.closed {
+		p.cond.Wait()
 	}
-	if a.closed {
+	if p.closed {
 		return 0, io.EOF
 	}
-	n := copy(buf, a.buf)
-	n -= n % audioChannels
-	a.buf = a.buf[n:]
-	silence(buf[:n], a.muted)
+	n := copy(buf, p.buf)
+	n -= n % p.channels
+	if n == len(p.buf) {
+		p.buf = p.buf[:0]
+	} else if n > 0 {
+		rem := copy(p.buf, p.buf[n:])
+		p.buf = p.buf[:rem]
+	}
+	silence(buf[:n], p.muted)
 	return n, nil
 }
 
@@ -82,12 +115,25 @@ func silence(buf []float32, muted *atomic.Bool) {
 	}
 }
 
-func (a *audioOut) close() {
-	a.mu.Lock()
-	a.closed = true
-	a.cond.Broadcast()
-	a.mu.Unlock()
-	a.p.Close()
+func (p *pcmPlayer) close() {
+	p.once.Do(func() {
+		p.mu.Lock()
+		p.closed = true
+		p.cond.Broadcast()
+		p.mu.Unlock()
+		if p.p != nil {
+			p.p.Close()
+		}
+	})
+}
+
+// audioOut plays the Standard mode's QEMU audio through pcmPlayer.
+type audioOut struct {
+	*pcmPlayer
+}
+
+func newAudioOut(muted *atomic.Bool) *audioOut {
+	return &audioOut{pcmPlayer: newPCMPlayer(audioRate, audioChannels, muted)}
 }
 
 // rfb.AudioHandler, on Run's goroutine.
