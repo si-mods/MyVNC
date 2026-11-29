@@ -241,6 +241,10 @@ func (a *app) ctrlAltDel() {
 
 func (a *app) toggleFullScreen() {
 	a.cfg.FullScreen = !a.cfg.FullScreen
+	a.applyFullScreen()
+}
+
+func (a *app) applyFullScreen() {
 	a.saveConfig()
 	if t := a.active; t != nil {
 		t.dynUrgent = true
@@ -504,13 +508,7 @@ func (a *app) scrollLines(ev ui.InputEvent) (lines float64, ok bool) {
 const scrollLineDIP = 33
 
 func (a *app) wheel(t *tab, ev ui.InputEvent) []uint16 {
-	now := a.wheelNow()
-	if t.wheelLast.IsZero() || now.Sub(t.wheelLast) > 200*time.Millisecond {
-		t.wheelAccel = 1
-	} else {
-		t.wheelAccel = min(t.wheelAccel+0.4, 3)
-	}
-	t.wheelLast = now
+	accel := a.wheelAccelFor(t, ev)
 	// A notch reports the system's lines-per-notch setting: |d| = lines*33.
 	if !ev.Precise {
 		if n := int(math.Round(math.Abs(float64(ev.DY)) / scrollLineDIP)); n > 0 {
@@ -526,7 +524,7 @@ func (a *app) wheel(t *tab, ev ui.InputEvent) []uint16 {
 		}
 		line = scrollLineDIP * float32(sys) / float32(L)
 	}
-	clicks := int(math.Round(float64(t.wheelAccel)))
+	clicks := int(math.Round(accel))
 	var out []uint16
 	add := func(bit uint16, n int) {
 		for range min(max(n, 1), 32-len(out)) {
@@ -543,7 +541,7 @@ func (a *app) wheel(t *tab, ev ui.InputEvent) []uint16 {
 			if d > 0 {
 				bit = pos
 			}
-			add(bit, int(math.Round(math.Abs(float64(d))/float64(line)*float64(t.wheelAccel))))
+			add(bit, int(math.Round(math.Abs(float64(d))/float64(line)*accel)))
 			continue
 		}
 		t.scrollAcc[i] += d
@@ -642,14 +640,23 @@ func (a *app) sendClipboard(t *tab) {
 	t.sess.SendClipboard(a.svc.ReadClipboard())
 }
 
+// tabUser returns t's authenticated username, falling back to a.user.
+func (a *app) tabUser(t *tab) string {
+	if t != nil && t.user != "" {
+		return t.user
+	}
+	return a.user
+}
+
 // sendFiles queues dropped files and folders for the Mac's Downloads
 // folder; the session panel shows the transfer. Only an explicit drop
 // transfers files; copying on Windows leaves the clipboard to text.
 func (a *app) sendFiles(t *tab, files []string) {
-	if a.user == "" || len(files) == 0 || !t.sess.FileCopyAvailable() {
+	user := a.tabUser(t)
+	if user == "" || len(files) == 0 || !t.sess.FileCopyAvailable() {
 		return
 	}
-	dir := "/Users/" + a.user + "/Downloads"
+	dir := "/Users/" + user + "/Downloads"
 	t.xfers.Attach(t.sess, t.server)
 	t.xfers.Upload(files, dir)
 	a.log.Info("file transfer: queued", "items", len(files), "dir", dir)
@@ -865,7 +872,9 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 		secTypes = pinned
 	}
 	cfg, user, pass := a.cfg, a.user, t.pass
-	if c := cfg.Computers[server]; c.Username != "" {
+	if t.user != "" {
+		user = t.user
+	} else if c := cfg.Computers[server]; c.Username != "" {
 		user = c.Username // the account this server last took
 	}
 	limit30 := false
@@ -1265,7 +1274,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		return // canceled
 	}
 	t.cancelReconnect()
-	t.sess, t.addr, t.pass, t.secType = s, addr, pass, s.SecurityType()
+	t.sess, t.addr, t.user, t.pass, t.secType = s, addr, user, pass, s.SecurityType()
 	s.SetRotation(a.cfg.Orientation)
 	t.step = locales.StepFirstFrame
 	if saved {
@@ -1370,6 +1379,7 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 	r.Fit(0, top, w, h-top)
 	r.Show(true)
 	account := user // with the domain, as the user gave it
+	t.user = account
 	domain := ""
 	if i := strings.LastIndex(user, `\`); i >= 0 {
 		domain, user = user[:i], user[i+1:]
@@ -1802,6 +1812,10 @@ func main() {
 			win32.UnregisterFileDrop()
 			for _, t := range a.tabs {
 				t.xfers.Close() // staged downloads go; nothing is kept across runs
+				a.disconnectRDP(t)
+				if t.sess != nil {
+					t.sess.Close()
+				}
 			}
 		})
 		a.setLocale = mygo.App.SetLocale
@@ -1877,14 +1891,6 @@ func main() {
 		if _, err := win32.WatchClipboard(func() { a.post(func() { a.sendClipboard(a.active) }) }); err != nil {
 			a.log.Warn("clipboard listener", "err", err)
 		}
-		win.OnClosed(func() {
-			for _, t := range a.tabs {
-				a.disconnectRDP(t)
-				if t.sess != nil {
-					t.sess.Close()
-				}
-			}
-		})
 		if start != "" {
 			a.server = start
 			t, err := viewer.ParseURL(start)
@@ -1914,8 +1920,8 @@ func (a *app) hookKey(k keymap.WinKey) bool {
 	if t != nil && t.rdp != nil {
 		// The control gets every key but two: Ctrl+Alt+Shift+Q closes
 		// its tab, and the tab shortcuts switch tabs.
-		if k.VK == 0x51 && !k.Up && k.State[0x11]&0x80 != 0 &&
-			k.State[0x12]&0x80 != 0 && k.State[0x10]&0x80 != 0 {
+		if k.VK == 'Q' && !k.Up && k.State[keymap.VK_CONTROL]&0x80 != 0 &&
+			k.State[keymap.VK_MENU]&0x80 != 0 && k.State[keymap.VK_SHIFT]&0x80 != 0 {
 			a.post(func() { a.closeTab(t) })
 			return true
 		}

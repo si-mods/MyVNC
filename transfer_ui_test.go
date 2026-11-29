@@ -54,3 +54,33 @@ func TestTransferPanelAndConflictDialog(t *testing.T) {
 	}
 	a.disconnect()
 }
+
+// Each tab keeps its own authenticated username for ARD file transfers,
+// isolated from other tabs and later changes to a.user.
+func TestTabScopedUsernameIsolation(t *testing.T) {
+	s1, s2 := watchServer(t), watchServer(t)
+	a := tabsApp(t)
+	a.user = "defaultuser"
+	a.cfg.Computers[s1.server] = viewer.Computer{Username: "alice"}
+	a.cfg.Computers[s2.server] = viewer.Computer{Username: "bob"}
+
+	t1, t2 := a.openTwo(s1, s2)
+	if t1.user != "alice" || t2.user != "bob" {
+		t.Fatalf("tab users: t1=%q t2=%q, want alice/bob", t1.user, t2.user)
+	}
+
+	// Changing the global form username must not affect open tabs.
+	a.user = "carol"
+	if got := a.tabUser(t1); got != "alice" {
+		t.Errorf("tabUser(t1) = %q, want alice", got)
+	}
+	if got := a.tabUser(t2); got != "bob" {
+		t.Errorf("tabUser(t2) = %q, want bob", got)
+	}
+
+	// A tab without a tab-scoped user falls back to a.user.
+	t3 := &tab{}
+	if got := a.tabUser(t3); got != "carol" {
+		t.Errorf("tabUser(t3) = %q, want carol", got)
+	}
+}
