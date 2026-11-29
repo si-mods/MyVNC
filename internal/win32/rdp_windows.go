@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -26,20 +25,13 @@ var (
 	procSysFreeStr    = oleaut32.NewProc("SysFreeString")
 	procSysStringLen  = oleaut32.NewProc("SysStringLen")
 
-	rdpCreateWindowExW = user32.NewProc("CreateWindowExW")
-	rdpDestroyWindow   = user32.NewProc("DestroyWindow")
-	procMoveWindow     = user32.NewProc("MoveWindow")
-	rdpShowWindow      = user32.NewProc("ShowWindow")
-	rdpSetParent       = user32.NewProc("SetParent")
-	rdpSetFocus        = user32.NewProc("SetFocus")
-	rdpSetWindowPos    = user32.NewProc("SetWindowPos")
-	rdpGetDpiForWindow = user32.NewProc("GetDpiForWindow")
-	rdpGetWindowLong   = user32.NewProc("GetWindowLongPtrW")
-	rdpSetWindowLong   = user32.NewProc("SetWindowLongPtrW")
-	rdpGetClientRect   = user32.NewProc("GetClientRect")
-	rdpGetFocus        = user32.NewProc("GetFocus")
-	rdpIsChild         = user32.NewProc("IsChild")
-	rdpSendMessage     = user32.NewProc("SendMessageW")
+	procMoveWindow   = user32.NewProc("MoveWindow")
+	rdpSetParent     = user32.NewProc("SetParent")
+	rdpSetFocus      = user32.NewProc("SetFocus")
+	rdpSetWindowPos  = user32.NewProc("SetWindowPos")
+	rdpGetWindowLong = user32.NewProc("GetWindowLongPtrW")
+	rdpGetFocus      = user32.NewProc("GetFocus")
+	rdpSendMessage   = user32.NewProc("SendMessageW")
 )
 
 type rdpGUID struct {
@@ -75,6 +67,7 @@ const (
 	rdpSOK          = 0
 	rdpENoInterface = 0x80004002
 	rdpENotImpl     = 0x80004001
+	rdpEUnexpected  = 0x8000ffff
 
 	rdpDispMethod  = 1
 	rdpDispGet     = 2
@@ -133,7 +126,25 @@ type rdpDispParams struct {
 	cNamedArgs        uint32
 }
 
-func rdpPtr(u uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&u)) }
+// rdpExcepError represents a COM DISP_E_EXCEPTION returned by IDispatch::Invoke.
+type rdpExcepError struct {
+	name  string
+	msg   string
+	scode uint32
+}
+
+func (e *rdpExcepError) Error() string {
+	return fmt.Sprintf("win32: RDP %s: %s (scode %#x)", e.name, e.msg, e.scode)
+}
+
+// rdpRelease calls IUnknown::Release on a non-nil COM interface pointer.
+func rdpRelease(unk uintptr) {
+	if unk == 0 {
+		return
+	}
+	vt := (*[3]uintptr)(native(*(*uintptr)(native(unk))))
+	syscall.SyscallN(vt[2], unk)
+}
 
 func rdpHR(hr uintptr) error {
 	if int32(hr) < 0 {
@@ -156,13 +167,13 @@ func rdpBSTRString(p uintptr) string {
 	if n == 0 {
 		return ""
 	}
-	b := unsafe.Slice((*uint16)(rdpPtr(p)), n)
+	b := unsafe.Slice((*uint16)(native(p)), n)
 	return syscall.UTF16ToString(b)
 }
 
 func rdpInvoke(disp uintptr, name string, flags uint32, args ...rdpVariant) (uintptr, error) {
-	obj := *(*uintptr)(rdpPtr(disp))
-	vtbl := (*[16]uintptr)(rdpPtr(obj))
+	obj := *(*uintptr)(native(disp))
+	vtbl := (*[16]uintptr)(native(obj))
 	np, _ := syscall.UTF16PtrFromString(name)
 	names := []*uint16{np}
 	var id int32
@@ -197,7 +208,8 @@ func rdpInvoke(disp uintptr, name string, flags uint32, args ...rdpVariant) (uin
 			}
 			procSysFreeStr.Call(ei.bstrDescription)
 			procSysFreeStr.Call(ei.bstrSource)
-			return 0, fmt.Errorf("win32: RDP %s: %s (scode %#x)", name, msg, uint32(ei.scode))
+			procSysFreeStr.Call(ei.bstrHelpFile)
+			return 0, &rdpExcepError{name: name, msg: msg, scode: uint32(ei.scode)}
 		}
 		return 0, fmt.Errorf("win32: RDP %s: %w", name, err)
 	}
@@ -205,7 +217,11 @@ func rdpInvoke(disp uintptr, name string, flags uint32, args ...rdpVariant) (uin
 }
 
 func rdpPutStr(d uintptr, name, v string) error {
-	_, err := rdpInvoke(d, name, rdpDispPut, rdpVariant{vt: rdpVTBSTR, val: rdpBSTR(v)})
+	bstr := rdpBSTR(v)
+	if bstr != 0 {
+		defer procSysFreeStr.Call(bstr)
+	}
+	_, err := rdpInvoke(d, name, rdpDispPut, rdpVariant{vt: rdpVTBSTR, val: bstr})
 	return err
 }
 
@@ -241,7 +257,7 @@ type rdpComObj struct {
 	other *rdpComObj
 }
 
-func rdpObj(this uintptr) *rdpComObj { return (*rdpComObj)(rdpPtr(this)) }
+func rdpObj(this uintptr) *rdpComObj { return (*rdpComObj)(native(this)) }
 
 func rdpGUIDEquals(a, b *rdpGUID) bool {
 	pa := (*[16]byte)(unsafe.Pointer(a))
@@ -259,23 +275,23 @@ func rdpQI(this, riid, out uintptr) uintptr {
 	if out == 0 {
 		return rdpENoInterface
 	}
-	if rdpGUIDEquals((*rdpGUID)(rdpPtr(riid)), &iidRDPUnknown) {
-		*(*uintptr)(rdpPtr(out)) = this
+	if rdpGUIDEquals((*rdpGUID)(native(riid)), &iidRDPUnknown) {
+		*(*uintptr)(native(out)) = this
 		return rdpSOK
 	}
 	if o.other != nil {
-		if rdpGUIDEquals((*rdpGUID)(rdpPtr(riid)), &iidRDPClientSite) ||
-			rdpGUIDEquals((*rdpGUID)(rdpPtr(riid)), &iidRDPInPlaceSite) {
-			*(*uintptr)(rdpPtr(out)) = uintptr(unsafe.Pointer(o.other))
+		if rdpGUIDEquals((*rdpGUID)(native(riid)), &iidRDPClientSite) ||
+			rdpGUIDEquals((*rdpGUID)(native(riid)), &iidRDPInPlaceSite) {
+			*(*uintptr)(native(out)) = uintptr(unsafe.Pointer(o.other))
 			return rdpSOK
 		}
 	}
-	*(*uintptr)(rdpPtr(out)) = 0
+	*(*uintptr)(native(out)) = 0
 	return rdpENoInterface
 }
 
-func rdpAddRef(uintptr) uintptr  { return 2 }
-func rdpRelease(uintptr) uintptr { return 1 }
+func rdpSiteAddRef(uintptr) uintptr  { return 2 }
+func rdpSiteRelease(uintptr) uintptr { return 1 }
 
 func rdpSaveObject(uintptr) uintptr                            { return rdpSOK }
 func rdpGetMoniker(uintptr, uintptr, uintptr, uintptr) uintptr { return rdpENotImpl }
@@ -285,7 +301,7 @@ func rdpOnShowWindow(uintptr, uintptr) uintptr                 { return rdpSOK }
 func rdpReqLayout(uintptr) uintptr                             { return rdpENotImpl }
 
 func rdpSiteGetWindow(this, out uintptr) uintptr {
-	*(*uintptr)(rdpPtr(out)) = rdpObj(this).hwnd
+	*(*uintptr)(native(out)) = rdpObj(this).hwnd
 	return rdpSOK
 }
 func rdpContextHelp(uintptr, uintptr) uintptr { return rdpSOK }
@@ -296,20 +312,20 @@ func rdpOnUIActivate(uintptr) uintptr         { return rdpSOK }
 func rdpGetWindowContext(this, ppFrame, ppDoc, pos, clip, frameInfo uintptr) uintptr {
 	o := rdpObj(this)
 	if ppFrame != 0 {
-		*(*uintptr)(rdpPtr(ppFrame)) = 0
+		*(*uintptr)(native(ppFrame)) = 0
 	}
 	if ppDoc != 0 {
-		*(*uintptr)(rdpPtr(ppDoc)) = 0
+		*(*uintptr)(native(ppDoc)) = 0
 	}
 	if pos != 0 {
-		r := (*[4]int32)(rdpPtr(pos))
+		r := (*[4]int32)(native(pos))
 		r[0], r[1], r[2], r[3] = 0, 0, 1920, 1080
 	}
 	if clip != 0 && pos != 0 {
-		*(*[4]int32)(rdpPtr(clip)) = *(*[4]int32)(rdpPtr(pos))
+		*(*[4]int32)(native(clip)) = *(*[4]int32)(native(pos))
 	}
 	if frameInfo != 0 {
-		b := (*[4]uintptr)(rdpPtr(frameInfo))
+		b := (*[4]uintptr)(native(frameInfo))
 		b[0], b[1], b[2], b[3] = 32, 0, o.hwnd, 0
 	}
 	return rdpSOK
@@ -322,35 +338,44 @@ func rdpDiscardUndo(uintptr) uintptr              { return rdpSOK }
 func rdpDeactivateUndo(uintptr) uintptr           { return rdpSOK }
 func rdpOnPosRectChange(uintptr, uintptr) uintptr { return rdpSOK }
 
-var rdpSiteVT [32]uintptr
-var rdpInPlaceVT [32]uintptr
+var (
+	rdpSiteVTOnce sync.Once
+	rdpSiteVT     [32]uintptr
+	rdpInPlaceVT  [32]uintptr
+)
 
-func init() {
-	rdpSiteVT[0] = syscall.NewCallback(rdpQI)
-	rdpSiteVT[1] = syscall.NewCallback(rdpAddRef)
-	rdpSiteVT[2] = syscall.NewCallback(rdpRelease)
-	rdpSiteVT[3] = syscall.NewCallback(rdpSaveObject)
-	rdpSiteVT[4] = syscall.NewCallback(rdpGetMoniker)
-	rdpSiteVT[5] = syscall.NewCallback(rdpGetContainer)
-	rdpSiteVT[6] = syscall.NewCallback(rdpShowObject)
-	rdpSiteVT[7] = syscall.NewCallback(rdpOnShowWindow)
-	rdpSiteVT[8] = syscall.NewCallback(rdpReqLayout)
+func initRDPSiteVtables() {
+	rdpSiteVTOnce.Do(func() {
+		qi := syscall.NewCallback(rdpQI)
+		addRef := syscall.NewCallback(rdpSiteAddRef)
+		release := syscall.NewCallback(rdpSiteRelease)
 
-	rdpInPlaceVT[0] = syscall.NewCallback(rdpQI)
-	rdpInPlaceVT[1] = syscall.NewCallback(rdpAddRef)
-	rdpInPlaceVT[2] = syscall.NewCallback(rdpRelease)
-	rdpInPlaceVT[3] = syscall.NewCallback(rdpSiteGetWindow)
-	rdpInPlaceVT[4] = syscall.NewCallback(rdpContextHelp)
-	rdpInPlaceVT[5] = syscall.NewCallback(rdpCanActivate)
-	rdpInPlaceVT[6] = syscall.NewCallback(rdpOnActivate)
-	rdpInPlaceVT[7] = syscall.NewCallback(rdpOnUIActivate)
-	rdpInPlaceVT[8] = syscall.NewCallback(rdpGetWindowContext)
-	rdpInPlaceVT[9] = syscall.NewCallback(rdpInPlaceScroll)
-	rdpInPlaceVT[10] = syscall.NewCallback(rdpOnUIDeactivate)
-	rdpInPlaceVT[11] = syscall.NewCallback(rdpOnInPlaceDeactivate)
-	rdpInPlaceVT[12] = syscall.NewCallback(rdpDiscardUndo)
-	rdpInPlaceVT[13] = syscall.NewCallback(rdpDeactivateUndo)
-	rdpInPlaceVT[14] = syscall.NewCallback(rdpOnPosRectChange)
+		rdpSiteVT[0] = qi
+		rdpSiteVT[1] = addRef
+		rdpSiteVT[2] = release
+		rdpSiteVT[3] = syscall.NewCallback(rdpSaveObject)
+		rdpSiteVT[4] = syscall.NewCallback(rdpGetMoniker)
+		rdpSiteVT[5] = syscall.NewCallback(rdpGetContainer)
+		rdpSiteVT[6] = syscall.NewCallback(rdpShowObject)
+		rdpSiteVT[7] = syscall.NewCallback(rdpOnShowWindow)
+		rdpSiteVT[8] = syscall.NewCallback(rdpReqLayout)
+
+		rdpInPlaceVT[0] = qi
+		rdpInPlaceVT[1] = addRef
+		rdpInPlaceVT[2] = release
+		rdpInPlaceVT[3] = syscall.NewCallback(rdpSiteGetWindow)
+		rdpInPlaceVT[4] = syscall.NewCallback(rdpContextHelp)
+		rdpInPlaceVT[5] = syscall.NewCallback(rdpCanActivate)
+		rdpInPlaceVT[6] = syscall.NewCallback(rdpOnActivate)
+		rdpInPlaceVT[7] = syscall.NewCallback(rdpOnUIActivate)
+		rdpInPlaceVT[8] = syscall.NewCallback(rdpGetWindowContext)
+		rdpInPlaceVT[9] = syscall.NewCallback(rdpInPlaceScroll)
+		rdpInPlaceVT[10] = syscall.NewCallback(rdpOnUIDeactivate)
+		rdpInPlaceVT[11] = syscall.NewCallback(rdpOnInPlaceDeactivate)
+		rdpInPlaceVT[12] = syscall.NewCallback(rdpDiscardUndo)
+		rdpInPlaceVT[13] = syscall.NewCallback(rdpDeactivateUndo)
+		rdpInPlaceVT[14] = syscall.NewCallback(rdpOnPosRectChange)
+	})
 }
 
 // RDP is an embedded Microsoft Remote Desktop client. All methods must run
@@ -374,9 +399,10 @@ func NewRDP(parent uintptr) (*RDP, error) {
 	if err := rdpOleInit(); err != nil {
 		return nil, err
 	}
+	initRDPSiteVtables()
 	cls, _ := syscall.UTF16PtrFromString("STATIC")
 	title, _ := syscall.UTF16PtrFromString("")
-	host, _, errno := rdpCreateWindowExW.Call(0,
+	host, _, errno := procCreateWindowExW.Call(0,
 		uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(title)),
 		0x40000000|0x10000000|0x02000000, // WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN
 		0, 0, 640, 480, parent, 0, 0, 0)
@@ -386,10 +412,10 @@ func NewRDP(parent uintptr) (*RDP, error) {
 	// Keep mygo from painting over the native child.
 	const wsClipChildren = 0x02000000
 	if style, _, _ := rdpGetWindowLong.Call(parent, ^uintptr(15)); style != 0 {
-		rdpSetWindowLong.Call(parent, ^uintptr(15), style|wsClipChildren)
+		procSetWindowLongPtrW.Call(parent, ^uintptr(15), style|wsClipChildren)
 	}
 	r := &RDP{parent: parent, host: host}
-	rdpShowWindow.Call(host, 0) // SW_HIDE
+	procShowWindow.Call(host, 0) // SW_HIDE
 
 	var created uintptr
 	hr := ^uintptr(0)
@@ -401,22 +427,33 @@ func NewRDP(parent uintptr) (*RDP, error) {
 		}
 	}
 	if created == 0 {
-		rdpDestroyWindow.Call(host)
+		procDestroyWindow.Call(host)
 		return nil, fmt.Errorf("win32: RDP control not available: %#x", hr)
 	}
-	obj := *(*uintptr)(rdpPtr(created))
-	vt := (*[16]uintptr)(rdpPtr(obj))
+	defer rdpRelease(created)
+
+	obj := *(*uintptr)(native(created))
+	vt := (*[16]uintptr)(native(obj))
 	var disp uintptr
 	hr, _, _ = syscall.SyscallN(vt[0], created, uintptr(unsafe.Pointer(&iidRDPIDispatch)), uintptr(unsafe.Pointer(&disp)))
 	if err := rdpHR(hr); err != nil || disp == 0 {
-		rdpDestroyWindow.Call(host)
-		return nil, fmt.Errorf("win32: RDP IDispatch: %v", err)
+		rdpRelease(disp)
+		procDestroyWindow.Call(host)
+		if err != nil {
+			return nil, fmt.Errorf("win32: RDP IDispatch: %w", err)
+		}
+		return nil, errors.New("win32: RDP IDispatch: nil interface")
 	}
 	var ole uintptr
 	hr, _, _ = syscall.SyscallN(vt[0], created, uintptr(unsafe.Pointer(&iidRDPOleObject)), uintptr(unsafe.Pointer(&ole)))
 	if err := rdpHR(hr); err != nil || ole == 0 {
-		rdpDestroyWindow.Call(host)
-		return nil, fmt.Errorf("win32: RDP IOleObject: %v", err)
+		rdpRelease(ole)
+		rdpRelease(disp)
+		procDestroyWindow.Call(host)
+		if err != nil {
+			return nil, fmt.Errorf("win32: RDP IOleObject: %w", err)
+		}
+		return nil, errors.New("win32: RDP IOleObject: nil interface")
 	}
 	r.disp, r.ole = disp, ole
 
@@ -424,7 +461,7 @@ func NewRDP(parent uintptr) (*RDP, error) {
 	r.ip = &rdpComObj{vtbl: &rdpInPlaceVT, hwnd: host, other: r.site}
 	r.site.other = r.ip
 
-	ovt := (*[32]uintptr)(rdpPtr(*(*uintptr)(rdpPtr(ole))))
+	ovt := (*[32]uintptr)(native(*(*uintptr)(native(ole))))
 	hr, _, _ = syscall.SyscallN(ovt[3], ole, uintptr(unsafe.Pointer(r.site))) // SetClientSite
 	if err := rdpHR(hr); err != nil {
 		r.Close()
@@ -442,22 +479,31 @@ func NewRDP(parent uintptr) (*RDP, error) {
 	var ow uintptr
 	hr, _, _ = syscall.SyscallN(vt[0], created, uintptr(unsafe.Pointer(&iidRDPOleWindow)), uintptr(unsafe.Pointer(&ow)))
 	if err := rdpHR(hr); err != nil || ow == 0 {
+		rdpRelease(ow)
 		r.Close()
-		return nil, fmt.Errorf("win32: RDP IOleWindow: %v", err)
+		if err != nil {
+			return nil, fmt.Errorf("win32: RDP IOleWindow: %w", err)
+		}
+		return nil, errors.New("win32: RDP IOleWindow: nil interface")
 	}
-	owvt := (*[16]uintptr)(rdpPtr(*(*uintptr)(rdpPtr(ow))))
+	defer rdpRelease(ow)
+
+	owvt := (*[16]uintptr)(native(*(*uintptr)(native(ow))))
 	var hwnd uintptr
 	hr, _, _ = syscall.SyscallN(owvt[3], ow, uintptr(unsafe.Pointer(&hwnd)))
 	if err := rdpHR(hr); err != nil || hwnd == 0 {
 		r.Close()
-		return nil, fmt.Errorf("win32: RDP window: %v", err)
+		if err != nil {
+			return nil, fmt.Errorf("win32: RDP window: %w", err)
+		}
+		return nil, errors.New("win32: RDP window: nil handle")
 	}
 	r.ctrl = hwnd
 	// Keep it inside the host and let it fill it.
 	rdpSetParent.Call(r.ctrl, host)
 	var ip uintptr
 	hr, _, _ = syscall.SyscallN(vt[0], created, uintptr(unsafe.Pointer(&iidRDPInPlaceObj)), uintptr(unsafe.Pointer(&ip)))
-	if int32(hr) >= 0 {
+	if int32(hr) >= 0 && ip != 0 {
 		r.inPlace = ip
 	}
 	r.Fit(0, 0, 640, 480)
@@ -485,6 +531,7 @@ func (r *RDP) Connect(host string, port int, user, password, domain string) erro
 	}
 	adv, err := rdpGet(r.disp, "AdvancedSettings2")
 	if err == nil && adv != 0 {
+		defer rdpRelease(adv)
 		_ = rdpPutInt(adv, "RDPPort", int32(port))
 		_ = rdpPutInt(adv, "AuthenticationLevel", 0) // no certificate prompt
 		_ = rdpPutBool(adv, "EnableCredSspSupport", true)
@@ -498,7 +545,7 @@ func (r *RDP) Connect(host string, port int, user, password, domain string) erro
 	// AdvancedSettings': set there, they were ignored and the control took
 	// its window's size.
 	var cr [4]int32
-	rdpGetClientRect.Call(r.parent, uintptr(unsafe.Pointer(&cr)))
+	procGetClientRect.Call(r.parent, uintptr(unsafe.Pointer(&cr)))
 	if r.fixedW > 0 && r.fixedH > 0 {
 		cr[2], cr[3] = r.fixedW, r.fixedH
 	}
@@ -509,7 +556,7 @@ func (r *RDP) Connect(host string, port int, user, password, domain string) erro
 		// sends nothing.
 		r.appliedW, r.appliedH, r.appliedScale = cr[2], cr[3], 100
 	}
-	rdpShowWindow.Call(r.host, 5) // SW_SHOW
+	procShowWindow.Call(r.host, 5) // SW_SHOW
 	r.visible = true
 	return rdpMethod(r.disp, "Connect")
 }
@@ -552,7 +599,7 @@ func (r *RDP) Fit(x, y, w, h int32) {
 	procMoveWindow.Call(r.ctrl, 0, 0, uintptr(w), uintptr(h), 1)
 	if r.inPlace != 0 {
 		pos := [4]int32{0, 0, w, h}
-		vt := (*[16]uintptr)(rdpPtr(*(*uintptr)(rdpPtr(r.inPlace))))
+		vt := (*[16]uintptr)(native(*(*uintptr)(native(r.inPlace))))
 		syscall.SyscallN(vt[7], r.inPlace, uintptr(unsafe.Pointer(&pos)), uintptr(unsafe.Pointer(&pos)))
 	}
 }
@@ -569,7 +616,7 @@ func (r *RDP) ResizeRemoteNow(w, h, scale int32) (bool, error) {
 		return false, nil
 	}
 	dpi := int32(96)
-	if v, _, _ := rdpGetDpiForWindow.Call(r.ctrl); v != 0 {
+	if v, _, _ := procGetDpiForWindow.Call(r.ctrl); v != 0 {
 		dpi = int32(v)
 	}
 	want := scale
@@ -588,7 +635,8 @@ func (r *RDP) ResizeRemoteNow(w, h, scale int32) (bool, error) {
 	r.scale = scale
 	// The control applies the size but reports E_UNEXPECTED (0x8000ffff)
 	// on this mstscax build; the remote desktop does change, verified live.
-	if err != nil && !strings.Contains(err.Error(), "scode 0x8000ffff") {
+	var excep *rdpExcepError
+	if err != nil && (!errors.As(err, &excep) || excep.scode != rdpEUnexpected) {
 		return true, err
 	}
 	r.appliedW, r.appliedH, r.appliedScale = w, h, want
@@ -598,7 +646,7 @@ func (r *RDP) ResizeRemoteNow(w, h, scale int32) (bool, error) {
 // DPIPercent is the DPI of the control's window as a percent of 96.
 func (r *RDP) DPIPercent() int32 {
 	dpi := int32(96)
-	if v, _, _ := rdpGetDpiForWindow.Call(r.ctrl); v != 0 {
+	if v, _, _ := procGetDpiForWindow.Call(r.ctrl); v != 0 {
 		dpi = int32(v)
 	}
 	return dpi * 100 / 96
@@ -614,16 +662,22 @@ func (r *RDP) SetZoom(percent int32) error {
 	if r.disp == 0 {
 		return errors.New("win32: RDP control not created")
 	}
-	vt := (*[3]uintptr)(rdpPtr(*(*uintptr)(rdpPtr(r.disp))))
+	vt := (*[3]uintptr)(native(*(*uintptr)(native(r.disp))))
 	var ext uintptr
 	hr, _, _ := syscall.SyscallN(vt[0], r.disp, uintptr(unsafe.Pointer(&iidRDPExtSettings)), uintptr(unsafe.Pointer(&ext)))
 	if err := rdpHR(hr); err != nil || ext == 0 {
-		return fmt.Errorf("win32: RDP IMsRdpExtendedSettings: %v", err)
+		rdpRelease(ext)
+		if err != nil {
+			return fmt.Errorf("win32: RDP IMsRdpExtendedSettings: %w", err)
+		}
+		return errors.New("win32: RDP IMsRdpExtendedSettings: nil interface")
 	}
-	evt := (*[5]uintptr)(rdpPtr(*(*uintptr)(rdpPtr(ext))))
-	defer syscall.SyscallN(evt[2], ext) // Release
+	defer rdpRelease(ext)
+	evt := (*[5]uintptr)(native(*(*uintptr)(native(ext))))
 	name := rdpBSTR("ZoomLevel")
-	defer procSysFreeStr.Call(name)
+	if name != 0 {
+		defer procSysFreeStr.Call(name)
+	}
 	v := rdpVariant{vt: rdpVTUI4, val: uintptr(percent)}
 	hr, _, _ = syscall.SyscallN(evt[3], ext, name, uintptr(unsafe.Pointer(&v))) // put_Property
 	if err := rdpHR(hr); err != nil {
@@ -646,12 +700,13 @@ func (r *RDP) SetSmartSizing(on bool) error {
 	if adv == 0 {
 		return errors.New("win32: RDP AdvancedSettings2 missing")
 	}
+	defer rdpRelease(adv)
 	if err := rdpPutBool(adv, "SmartSizing", on); err != nil {
 		return err
 	}
 	if r.ctrl != 0 {
 		var cr [4]int32
-		rdpGetClientRect.Call(r.ctrl, uintptr(unsafe.Pointer(&cr)))
+		procGetClientRect.Call(r.ctrl, uintptr(unsafe.Pointer(&cr)))
 		if cr[2] > 1 && cr[3] > 0 {
 			procMoveWindow.Call(r.ctrl, 0, 0, uintptr(cr[2]-1), uintptr(cr[3]), 1)
 			procMoveWindow.Call(r.ctrl, 0, 0, uintptr(cr[2]), uintptr(cr[3]), 1)
@@ -682,12 +737,12 @@ func (r *RDP) Show(show bool) {
 	}
 	if !show {
 		if f, _, _ := rdpGetFocus.Call(); f != 0 {
-			if in, _, _ := rdpIsChild.Call(r.host, f); f == r.host || in != 0 {
+			if f == r.host || isChild(r.host, f) {
 				rdpSetFocus.Call(r.parent)
 			}
 		}
 	}
-	rdpShowWindow.Call(r.host, n)
+	procShowWindow.Call(r.host, n)
 	r.visible = show
 }
 
@@ -705,7 +760,7 @@ func (r *RDP) ReleaseKeys() {
 	if f == 0 {
 		return
 	}
-	if in, _, _ := rdpIsChild.Call(r.host, f); f != r.host && in == 0 {
+	if f != r.host && !isChild(r.host, f) {
 		return // the client has not got the keyboard: it took no presses
 	}
 	var st [256]byte
@@ -728,19 +783,23 @@ func (r *RDP) Close() {
 		_ = rdpMethod(r.disp, "Disconnect")
 	}
 	if r.ole != 0 {
-		vt := (*[32]uintptr)(rdpPtr(*(*uintptr)(rdpPtr(r.ole))))
+		vt := (*[32]uintptr)(native(*(*uintptr)(native(r.ole))))
 		syscall.SyscallN(vt[6], r.ole) // Close
-		syscall.SyscallN(vt[2], r.ole) // Release
+	}
+	if r.inPlace != 0 {
+		rdpRelease(r.inPlace)
+		r.inPlace = 0
+	}
+	if r.disp != 0 {
+		rdpRelease(r.disp)
+		r.disp = 0
+	}
+	if r.ole != 0 {
+		rdpRelease(r.ole)
+		r.ole = 0
 	}
 	if r.host != 0 {
-		rdpDestroyWindow.Call(r.host)
+		procDestroyWindow.Call(r.host)
 	}
 	*r = RDP{}
-}
-
-// Window rect helpers for the caller.
-func ClientRect(hwnd uintptr) (w, h int32) {
-	var r [4]int32
-	rdpGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
-	return r[2], r[3]
 }

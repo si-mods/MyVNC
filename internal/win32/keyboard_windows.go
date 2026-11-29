@@ -20,31 +20,21 @@ import (
 )
 
 var (
-	user32   = syscall.NewLazyDLL("user32.dll")
-	kernel32 = syscall.NewLazyDLL("kernel32.dll")
-	ntdll    = syscall.NewLazyDLL("ntdll.dll")
+	ntdll = syscall.NewLazyDLL("ntdll.dll")
 
-	procCallNextHookEx           = user32.NewProc("CallNextHookEx")
-	procGetAsyncKeyState         = user32.NewProc("GetAsyncKeyState")
-	procGetForegroundWindow      = user32.NewProc("GetForegroundWindow")
-	procGetKeyState              = user32.NewProc("GetKeyState")
-	procGetKeyboardLayout        = user32.NewProc("GetKeyboardLayout")
-	procGetKeyboardState         = user32.NewProc("GetKeyboardState")
-	procGetMessageW              = user32.NewProc("GetMessageW")
-	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
-	procIsChild                  = user32.NewProc("IsChild")
-	procMapVirtualKeyW           = user32.NewProc("MapVirtualKeyW")
-	procPeekMessageW             = user32.NewProc("PeekMessageW")
-	procPostMessageW             = user32.NewProc("PostMessageW")
-	procPostThreadMessageW       = user32.NewProc("PostThreadMessageW")
-	procSendInput                = user32.NewProc("SendInput")
-	procSetKeyboardState         = user32.NewProc("SetKeyboardState")
-	procSetWindowsHookExW        = user32.NewProc("SetWindowsHookExW")
-	procToUnicodeEx              = user32.NewProc("ToUnicodeEx")
-	procUnhookWindowsHookEx      = user32.NewProc("UnhookWindowsHookEx")
-	procGetCurrentThreadId       = kernel32.NewProc("GetCurrentThreadId")
-	procGetModuleHandleW         = kernel32.NewProc("GetModuleHandleW")
-	procRtlGetVersion            = ntdll.NewProc("RtlGetVersion")
+	procGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
+	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
+	procGetKeyState         = user32.NewProc("GetKeyState")
+	procGetKeyboardLayout   = user32.NewProc("GetKeyboardLayout")
+	procGetMessageW         = user32.NewProc("GetMessageW")
+	procMapVirtualKeyW      = user32.NewProc("MapVirtualKeyW")
+	procPeekMessageW        = user32.NewProc("PeekMessageW")
+	procPostMessageW        = user32.NewProc("PostMessageW")
+	procPostThreadMessageW  = user32.NewProc("PostThreadMessageW")
+	procSendInput           = user32.NewProc("SendInput")
+	procSetKeyboardState    = user32.NewProc("SetKeyboardState")
+	procToUnicodeEx         = user32.NewProc("ToUnicodeEx")
+	procRtlGetVersion       = ntdll.NewProc("RtlGetVersion")
 )
 
 const (
@@ -56,9 +46,7 @@ const (
 	wmNull       = 0x0000
 	wmQuit       = 0x0012
 	wmKeyDown    = 0x0100
-	wmKeyUp      = 0x0101
 	wmSysKeyDown = 0x0104
-	wmSysKeyUp   = 0x0105
 )
 
 type msg struct {
@@ -74,14 +62,6 @@ type msg struct {
 type kbdLLHookStruct struct {
 	VKCode, ScanCode, Flags, Time uint32
 	ExtraInfo                     uintptr
-}
-
-// native turns a native address into a pointer without upsetting vet.
-func native(addr uintptr) unsafe.Pointer { return *(*unsafe.Pointer)(unsafe.Pointer(&addr)) }
-
-func currentThread() uintptr {
-	r, _, _ := procGetCurrentThreadId.Call()
-	return r
 }
 
 // The installed hook. Only touched on the thread of the window.
@@ -139,11 +119,6 @@ func getMessageProc(code, wp, lp uintptr) uintptr {
 	}
 	r, _, _ := procCallNextHookEx.Call(0, code, wp, lp)
 	return r
-}
-
-func isChild(parent, hwnd uintptr) bool {
-	r, _, _ := procIsChild.Call(parent, hwnd)
-	return r != 0
 }
 
 func keyMessage(m *msg) bool {

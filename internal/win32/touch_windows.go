@@ -12,7 +12,6 @@ import (
 var (
 	procGetPointerType  = user32.NewProc("GetPointerType")
 	procScreenToClient  = user32.NewProc("ScreenToClient")
-	procGetDpiForWindow = user32.NewProc("GetDpiForWindow")
 	procGetMsgExtraInfo = user32.NewProc("GetMessageExtraInfo")
 )
 
@@ -29,23 +28,6 @@ const (
 	touchSignatureMask = 0xffffff80
 	touchSignature     = 0xff515780
 )
-
-// TouchPhase is what a finger did.
-type TouchPhase int
-
-const (
-	TouchDown TouchPhase = iota
-	TouchMove
-	TouchUp // lifted, or canceled
-)
-
-// Touch is a finger's WM_POINTER message: X and Y are DIPs in the client
-// area of the window given to InstallTouch, which mygo's views use.
-type Touch struct {
-	ID    uint32
-	Phase TouchPhase
-	X, Y  float32
-}
 
 // pointerType is GetPointerType; tests replace it.
 var pointerType = func(id uint32) (uint32, bool) {

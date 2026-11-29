@@ -12,8 +12,7 @@ import (
 	"github.com/si-mods/MyVNC/viewer/keymap"
 )
 
-// procCreateWindowExW, procDefWindowProcW, procDestroyWindow,
-// procRegisterClassExW and wndClassEx are in clipboard_windows.go.
+// Shared windowing procs are in procs_windows.go; wndClassEx is in clipboard_windows.go.
 var (
 	procDispatchMessageW = user32.NewProc("DispatchMessageW")
 	procTranslateMessage = user32.NewProc("TranslateMessage")
@@ -168,7 +167,6 @@ var (
 	procGetKeyboardLayoutLst = user32.NewProc("GetKeyboardLayoutList")
 	procLoadKeyboardLayoutW  = user32.NewProc("LoadKeyboardLayoutW")
 	procSetForegroundWindow  = user32.NewProc("SetForegroundWindow")
-	procShowWindow           = user32.NewProc("ShowWindow")
 	procUnloadKeyboardLayout = user32.NewProc("UnloadKeyboardLayout")
 )
 

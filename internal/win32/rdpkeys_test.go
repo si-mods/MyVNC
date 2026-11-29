@@ -24,16 +24,16 @@ func TestModifierUps(t *testing.T) {
 	}{
 		{"none", held('A', 0x22), nil},
 		{"Ctrl+Alt", held(0x11, 0xa2, 0x12, 0xa4, 0x22), []keyUp{
-			{rdpSysKeyUp, 0x11, 0xe01d0001},
-			{rdpSysKeyUp, 0x12, 0xc0380001},
+			{wmSysKeyUp, 0x11, 0xe01d0001},
+			{wmSysKeyUp, 0x12, 0xc0380001},
 		}},
 		{"right Ctrl, right Shift", held(0xa3, 0xa1), []keyUp{
-			{rdpKeyUp, 0x11, 0xc11d0001},
-			{rdpKeyUp, 0x10, 0xc0360001},
+			{wmKeyUp, 0x11, 0xc11d0001},
+			{wmKeyUp, 0x10, 0xc0360001},
 		}},
 		{"Win, AltGr", held(0x5b, 0xa5), []keyUp{
-			{rdpSysKeyUp, 0x5b, 0xe15b0001},
-			{rdpSysKeyUp, 0x12, 0xc1380001},
+			{wmSysKeyUp, 0x5b, 0xe15b0001},
+			{wmSysKeyUp, 0x12, 0xc1380001},
 		}},
 	} {
 		if got := modifierUps(c.state); !reflect.DeepEqual(got, c.want) {

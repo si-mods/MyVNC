@@ -3,8 +3,8 @@
 package win32
 
 const (
-	rdpKeyUp    = 0x0101 // WM_KEYUP
-	rdpSysKeyUp = 0x0105 // WM_SYSKEYUP
+	wmKeyUp    = 0x0101 // WM_KEYUP
+	wmSysKeyUp = 0x0105 // WM_SYSKEYUP
 )
 
 // keyUp is a key release message for the Remote Desktop control.
@@ -42,12 +42,12 @@ func modifierUps(state *[256]byte) []keyUp {
 		if k.ext {
 			lp |= 1 << 24
 		}
-		u := keyUp{msg: rdpKeyUp, vk: k.vk, lParam: lp}
+		u := keyUp{msg: wmKeyUp, vk: k.vk, lParam: lp}
 		switch {
 		case k.vk == 0x12:
-			u.msg = rdpSysKeyUp
+			u.msg = wmSysKeyUp
 		case alt:
-			u.msg, u.lParam = rdpSysKeyUp, lp|1<<29 // Alt is down
+			u.msg, u.lParam = wmSysKeyUp, lp|1<<29 // Alt is down
 		}
 		out = append(out, u)
 	}
