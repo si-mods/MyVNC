@@ -625,7 +625,7 @@ func (s *Session) UpdateDone() {
 		s.imgs[b] = img
 	} else {
 		for _, r := range s.pending[b] {
-			copyRect(img, fb, r)
+			CopyRect(img, fb, r)
 		}
 	}
 	s.pending[b] = s.pending[b][:0]
@@ -643,12 +643,14 @@ func (s *Session) UpdateDone() {
 	})
 }
 
-func copyRect(dst, src *image.RGBA, r image.Rectangle) {
-	r = r.Intersect(dst.Rect)
+// CopyRect copies rectangle r (clipped to dst.Rect and src.Rect) from src into dst.
+func CopyRect(dst, src *image.RGBA, r image.Rectangle) {
+	r = r.Intersect(dst.Rect).Intersect(src.Rect)
 	n := 4 * r.Dx()
 	for y := r.Min.Y; y < r.Max.Y; y++ {
-		o := dst.PixOffset(r.Min.X, y)
-		copy(dst.Pix[o:o+n], src.Pix[o:o+n])
+		do := dst.PixOffset(r.Min.X, y)
+		so := src.PixOffset(r.Min.X, y)
+		copy(dst.Pix[do:do+n], src.Pix[so:so+n])
 	}
 }
 
