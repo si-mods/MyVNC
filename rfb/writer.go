@@ -285,38 +285,6 @@ func ardSessionCommand(user []byte) []byte {
 	return append(b, name[:]...)
 }
 
-// ardFileCopyCmd builds a 0x22 FileCopy command (viewer -> Mac); see
-// docs/ard-drag.md. cmd: 1 StartFileSend, 2 StartFileReceive (viewer ->
-// Mac upload), 3 Pause, 4 Continue, 5 Stop. Framing, verified live against
-// screensharingd / SSFileCopyReceiver on macOS 27.2:
-//
-//	0x00 u8  type = 0x22
-//	0x01 u8  pad
-//	0x02 u32 body length (= total - 6; the daemon reads this many bytes
-//	         after the 6-byte header, so over-stating it desyncs the stream)
-//	0x06 u16 version = 1
-//	0x08 u16 cmd
-//	0x0a u32 sessionID
-//	0x0e u32 flags
-//	0x12 u32 reserved
-//	0x16 u16 pathLen (bytes, including the trailing NUL)
-//	0x18 ... path, NUL-terminated, then 6 trailing bytes the receiver
-//	         requires (messageSize must be >= 0x18 + pathLen).
-func ardFileCopyCmd(cmd uint16, sessionID, flags uint32, path string) []byte {
-	p := append([]byte(path), 0) // the daemon requires a NUL-terminated path
-	b := make([]byte, 0, 0x1e+len(p))
-	b = append(b, 0x22, 0)
-	b = be.AppendUint32(b, uint32(0x18+len(p))) // 0x02 body length (= total - 6)
-	b = be.AppendUint16(b, 1)                   // 0x06 version
-	b = be.AppendUint16(b, cmd)                 // 0x08 cmd
-	b = be.AppendUint32(b, sessionID)           // 0x0a sessionID
-	b = be.AppendUint32(b, flags)               // 0x0e flags
-	b = be.AppendUint32(b, 0)                   // 0x12 reserved
-	b = be.AppendUint16(b, uint16(len(p)))      // 0x16 pathLen (incl. NUL)
-	b = append(b, p...)                         // 0x18 path
-	return append(b, 0, 0, 0, 0, 0, 0)          // 6 trailing bytes
-}
-
 func ardSetEncryption(ack bool) []byte {
 	if ack {
 		return []byte{0x12, 0, 0, 2, 0, 1, 0, 0}
@@ -370,26 +338,9 @@ func (c *Client) AppleWheel(lines float64, x, y int) error {
 	if !c.AppleWheelAvailable() {
 		return ErrNoAppleWheel
 	}
-	fixed := func(v float64) uint32 { return uint32(int32(v * 65536)) }
-	points := func(v float64) uint32 { return uint32(int32(math.Round(v * applePointsPerLine))) }
-	// open-screen-sharing scrollWheelMessage, byte for byte: three u16
-	// axes, then ten u32s, then the position.
-	body := be.AppendUint16(nil, uint16(clampInt16(lines))) // axis1: vertical lines
-	body = be.AppendUint16(body, 0)                         // axis2: horizontal lines
-	body = be.AppendUint16(body, 0)                         // pad
-	body = be.AppendUint32(body, fixed(lines))              // fixed axis1
-	body = be.AppendUint32(body, 0)                         // fixed axis2
-	body = be.AppendUint32(body, 0)                         // pad
-	body = be.AppendUint32(body, points(lines))             // pointDX
-	body = be.AppendUint32(body, 0)                         // pointDY
-	body = be.AppendUint32(body, 0)                         // pad
-	body = be.AppendUint32(body, 0)                         // gesture phase
-	body = be.AppendUint32(body, 0)                         // momentum phase
-	body = be.AppendUint32(body, 1)                         // count: one discrete event
-	body = be.AppendUint32(body, 0)                         // flags: not continuous
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.writeLocked(appleEventMessage(1, 11, appendPosition(body, x, y)))
+	return c.writeLocked(appleWheelMsg(lines, 1, 0, x, y))
 }
 
 // ErrNoAppleWheel is AppleWheel's refusal when the server never
@@ -435,25 +386,33 @@ func appleGestureScroll(deltaX, deltaY float64, phase uint32, x, y int) []byte {
 	return appleEventMessage(1, 8, appendPosition(body, x, y))
 }
 
+// appleWheelMsg frames an Apple 0x17 subtype-11 scroll wheel event (discrete
+// when count=1, flags=0; continuous when count=0, flags=2).
+func appleWheelMsg(lines float64, count, flags uint32, x, y int) []byte {
+	fixed := func(v float64) uint32 { return uint32(int32(v * 65536)) }
+	points := func(v float64) uint32 { return uint32(int32(math.Round(v * applePointsPerLine))) }
+	// open-screen-sharing scrollWheelMessage, byte for byte: three u16
+	// axes, then ten u32s, then the position.
+	body := be.AppendUint16(nil, uint16(clampInt16(lines))) // axis1: vertical lines
+	body = be.AppendUint16(body, 0)                         // axis2: horizontal lines
+	body = be.AppendUint16(body, 0)                         // pad
+	body = be.AppendUint32(body, fixed(lines))              // fixed axis1
+	body = be.AppendUint32(body, 0)                         // fixed axis2
+	body = be.AppendUint32(body, 0)                         // pad
+	body = be.AppendUint32(body, points(lines))             // pointDX
+	body = be.AppendUint32(body, 0)                         // pointDY
+	body = be.AppendUint32(body, 0)                         // pad
+	body = be.AppendUint32(body, 0)                         // gesture phase
+	body = be.AppendUint32(body, 0)                         // momentum phase
+	body = be.AppendUint32(body, count)                     // count: 0 continuous, 1 discrete
+	body = be.AppendUint32(body, flags)                     // flags: bit 1 continuous
+	return appleEventMessage(1, 11, appendPosition(body, x, y))
+}
+
 // appleWheelContinuous frames the continuous wheel event (flags bit 1,
 // count 0) that carries the same points.
 func appleWheelContinuous(lines float64, x, y int) []byte {
-	fixed := func(v float64) uint32 { return uint32(int32(v * 65536)) }
-	points := func(v float64) uint32 { return uint32(int32(math.Round(v * applePointsPerLine))) }
-	body := be.AppendUint16(nil, uint16(clampInt16(lines)))
-	body = be.AppendUint16(body, 0)
-	body = be.AppendUint16(body, 0)
-	body = be.AppendUint32(body, fixed(lines))
-	body = be.AppendUint32(body, 0)
-	body = be.AppendUint32(body, 0)
-	body = be.AppendUint32(body, points(lines))
-	body = be.AppendUint32(body, 0)
-	body = be.AppendUint32(body, 0)
-	body = be.AppendUint32(body, 0) // gesture phase
-	body = be.AppendUint32(body, 0) // momentum phase
-	body = be.AppendUint32(body, 0) // count: continuous
-	body = be.AppendUint32(body, 2) // flags: continuous
-	return appleEventMessage(1, 11, appendPosition(body, x, y))
+	return appleWheelMsg(lines, 0, 2, x, y)
 }
 
 func clampInt16(v float64) int16 {

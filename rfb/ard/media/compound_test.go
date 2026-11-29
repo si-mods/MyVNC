@@ -312,4 +312,71 @@ func TestCompoundBandNALs(t *testing.T) {
 	}
 }
 
+// TestCompoundBandNALsMultiNAL: bands with more than one NAL (such as band 1
+// carrying VPS/SPS/PPS ahead of its IDR slice) keep BandNALs and BandSizes
+// intact rather than clearing them as incomplete.
+func TestCompoundBandNALsMultiNAL(t *testing.T) {
+	c := newCompound(3)
+	vps, sps, pps, idr1 := hevcNAL(32, 1), hevcNAL(33, 2), hevcNAL(34, 3), hevcNAL(19, 4)
+	sei2, idr2 := hevcNAL(39, 5), hevcNAL(19, 6)
+	idr3 := hevcNAL(19, 7)
+
+	bandPicture(c, 0x101, nil, 10, apDON(5, vps, sps, pps, idr1))
+	bandPicture(c, 0x102, nil, 10, apDON(5, sei2, idr2))
+	u, lost := bandPicture(c, 0x103, nil, 10, donPayload(idr3, 5))
+	if lost || u == nil || !u.Key {
+		t.Fatalf("multi-NAL IDR picture: u=%+v lost=%v", u, lost)
+	}
+	wantSizes := []int{4, 2, 1}
+	if len(u.BandSizes) != len(wantSizes) {
+		t.Fatalf("BandSizes = %v, want %v", u.BandSizes, wantSizes)
+	}
+	for i, want := range wantSizes {
+		if u.BandSizes[i] != want {
+			t.Errorf("BandSizes[%d] = %d, want %d", i, u.BandSizes[i], want)
+		}
+	}
+	wantNALs := [][]byte{vps, sps, pps, idr1, sei2, idr2, idr3}
+	if len(u.BandNALs) != len(wantNALs) {
+		t.Fatalf("len(BandNALs) = %d, want %d", len(u.BandNALs), len(wantNALs))
+	}
+	for i, want := range wantNALs {
+		if !bytes.Equal(u.BandNALs[i], want) {
+			t.Errorf("BandNALs[%d] = %x, want %x", i, u.BandNALs[i], want)
+		}
+	}
+}
+
+// TestCompoundResyncAndResumesAtRefresh checks resync and refresh-resumability
+// across both single-band and multi-band compounds.
+func TestCompoundResyncAndResumesAtRefresh(t *testing.T) {
+	// Single-band: resync drops P-frames and clears resumesAtRefresh.
+	c1 := newCompound(1)
+	if u, _ := bandPicture(c1, 7, nil, 10, ap(hevcNAL(32, 1), hevcNAL(19, 2))); u == nil {
+		t.Fatal("single-band initial IDR")
+	}
+	c1.resync()
+	if c1.resumesAtRefresh() {
+		t.Error("single-band resumesAtRefresh true after resync")
+	}
+	if u, lost := bandPicture(c1, 7, nil, 20, hevcNAL(1, 3)); u != nil || !lost {
+		t.Fatalf("single-band P after resync: u=%+v lost=%v, want nil, true", u, lost)
+	}
+
+	// Multi-band: resync unsyncs all bands and clears resumesAtRefresh.
+	c2 := newCompound(2)
+	bandPicture(c2, 0x201, nil, 10, apDON(1, hevcNAL(32, 1), hevcNAL(19, 2)))
+	if u, _ := bandPicture(c2, 0x202, nil, 10, donPayload(hevcNAL(19, 3), 1)); u == nil || !u.Key {
+		t.Fatalf("multi-band initial IDR: %+v", u)
+	}
+	c2.resync()
+	if c2.resumesAtRefresh() {
+		t.Error("multi-band resumesAtRefresh true after resync")
+	}
+	bandPicture(c2, 0x201, nil, 20, donPayload(hevcNAL(1, 4), 2))
+	if u, _ := bandPicture(c2, 0x202, nil, 20, donPayload(hevcNAL(1, 5), 2)); u != nil {
+		t.Fatalf("multi-band P after resync: %+v, want nil", u)
+	}
+}
+
 func binaryBE(v uint16) []byte { return []byte{byte(v >> 8), byte(v)} }

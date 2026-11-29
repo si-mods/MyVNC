@@ -462,7 +462,7 @@ func (c *Client) hpListen(audio, video uint16) error {
 	// reference does the same via TCPConnection.remoteEndpointHost).
 	s, err := media.Listen(media.StreamConfig{
 		Local: local.IP, Peer: peer.IP, AudioPort: int(audio), VideoPort: int(video),
-		Secrets: hp.secrets, DONL: hp.cfg.Offer.Tiles > 1, OnUnit: hp.cfg.OnUnit, OnPacket: hp.cfg.OnPacket,
+		Secrets: hp.secrets, DONL: hp.tiles > 1, OnUnit: hp.cfg.OnUnit, OnPacket: hp.cfg.OnPacket,
 		OnAudio: hp.cfg.OnAudio, MaxKbps: hp.cfg.MaxKbps, GOP: hp.cfg.GOP, Logger: c.log,
 	})
 	if err != nil {
@@ -561,29 +561,9 @@ const (
 // vnc_apple.rs set_display_configuration): the mode is the pixels, then
 // the points, and the millimetres follow the points.
 func ardSetDisplayConfiguration(w, h, density int) []byte {
-	be := binary.BigEndian
-	pw, ph := w/density, h/density
-	d := be.AppendUint16(nil, 0x9c+0x1c)
-	d = append(d, "Screen Sharing Virtual Display"...)
-	d = append(d, make([]byte, 0x7a-len(d))...)
-	d = be.AppendUint32(d, 1) // display flags: dynamic resolution
-	d = be.AppendUint32(d, 4) // display type: virtual
-	d = be.AppendUint32(d, math.Float32bits(float32(pw)/nominalDPI*25.4))
-	d = be.AppendUint32(d, math.Float32bits(float32(ph)/nominalDPI*25.4))
-	d = be.AppendUint32(d, dynamicMaxWidth)
-	d = be.AppendUint32(d, dynamicMaxHeight)
-	d = be.AppendUint16(d, 0) // current mode
-	d = be.AppendUint16(d, 0) // preferred mode
-	d = be.AppendUint32(d, 7) // rotations, as native sends
-	d = be.AppendUint16(d, 1) // one mode
-	for _, v := range []int{w, h, pw, ph} {
-		d = be.AppendUint32(d, uint32(v))
-	}
-	d = be.AppendUint64(d, math.Float64bits(displayHz))
-	d = be.AppendUint32(d, 0)
-	body := append(be.AppendUint16(be.AppendUint16(nil, 1), 1), 0, 0, 0, 0)
-	body = append(body, d...)
-	return append(be.AppendUint16([]byte{0x1d, 0}, uint16(len(body))), body...)
+	return BuildDisplayConfiguration([]DisplaySpec{{
+		PixelW: w, PixelH: h, PointW: w / density, PointH: h / density, Flags: 1,
+	}})
 }
 
 // DisplaySpec is one virtual display for BuildDisplayConfiguration.

@@ -20,11 +20,12 @@ func parsePKCS1PublicKey(der []byte) (*rsa.PublicKey, error) {
 	return x509.ParsePKCS1PublicKey(der)
 }
 
-// capabilitiesString advertised in the DH exchange (swift line 33).
-const macAuthCapabilities = "mda=SHA-512,replay_detection,conf+int=ChaCha20-Poly1305,kdf=SALTED-SHA512-PBKDF2"
-
 // macAuthAESKeyLen is kCCKeySizeAES128 (swift line 226).
 const macAuthAESKeyLen = 16
+
+// macAuthMaxRespLen bounds the server's length-prefixed RSA key record so
+// malformed wire data cannot trigger an unbounded allocation.
+const macAuthMaxRespLen = 64 * 1024
 
 // MacAuth runs security type 33 plain password mode (swift authenticate,
 // lines 41-66): RSA key exchange, then the 16-byte AES session key is
@@ -80,6 +81,9 @@ func macRequestRSAKey(r io.Reader, w io.Writer) (*rsa.PublicKey, error) {
 	respLen, err := macReadU32(r)
 	if err != nil {
 		return nil, err
+	}
+	if respLen > macAuthMaxRespLen {
+		return nil, fmt.Errorf("auth: mac auth server RSA response too large (%d bytes)", respLen)
 	}
 	resp := make([]byte, respLen)
 	if _, err := io.ReadFull(r, resp); err != nil {

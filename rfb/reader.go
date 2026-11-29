@@ -537,7 +537,7 @@ func (c *Client) readSetCursor(r image.Rectangle) error {
 				continue
 			}
 			p := img.Pix[i*4 : i*4+4]
-			p[0], p[1], p[2] = rgbFromPixel(&c.pf, data[i*bpp:])
+			p[0], p[1], p[2] = c.pf.RGBFromPixel(c.pf.PixelFromBuffer(data[i*bpp:]))
 			p[3] = 0xff
 		}
 	}
@@ -628,7 +628,7 @@ func (c *Client) readSetVMwareCursor(r image.Rectangle) error {
 			p := img.Pix[i*4 : i*4+4]
 			switch {
 			case zero(a): // opaque
-				p[0], p[1], p[2] = rgbFromPixel(&c.pf, x)
+				p[0], p[1], p[2] = c.pf.RGBFromPixel(c.pf.PixelFromBuffer(x))
 				p[3] = 0xff
 			case zero(x): // transparent
 			default:
@@ -1098,36 +1098,6 @@ func (c *Client) clipboardNotify(flags uint32) error {
 		return nil
 	}
 	return c.RequestClipboard()
-}
-
-// Pixels
-
-func rgbFromPixel(pf *pixel.Format, b []byte) (r, g, bl uint8) {
-	var p uint32
-	switch pf.BPP {
-	case 8:
-		p = uint32(b[0])
-	case 16:
-		if pf.BigEndian {
-			p = uint32(b[0])<<8 | uint32(b[1])
-		} else {
-			p = uint32(b[1])<<8 | uint32(b[0])
-		}
-	default:
-		if pf.BigEndian {
-			p = uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
-		} else {
-			p = uint32(b[3])<<24 | uint32(b[2])<<16 | uint32(b[1])<<8 | uint32(b[0])
-		}
-	}
-	conv := func(shift uint8, max uint16) uint8 {
-		if max == 0 {
-			return 0
-		}
-		v := p >> shift & uint32(max)
-		return uint8((v*255 + uint32(max)/2) / uint32(max))
-	}
-	return conv(pf.RedShift, pf.RedMax), conv(pf.GreenShift, pf.GreenMax), conv(pf.BlueShift, pf.BlueMax)
 }
 
 // countRect notes a real encoding's wire bytes and rectangles. The read

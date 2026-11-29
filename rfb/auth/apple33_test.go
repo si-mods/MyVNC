@@ -179,6 +179,18 @@ func TestMacAuthBadPassword(t *testing.T) {
 	}
 }
 
+func TestMacAuthOversizedRSAResponse(t *testing.T) {
+	var in bytes.Buffer
+	in.Write(binary.BigEndian.AppendUint32(nil, macAuthMaxRespLen+1))
+	var out bytes.Buffer
+	_, err := MacAuth(&in, &out, bytes.NewReader(make([]byte, 16)), func() (string, string, error) {
+		return "alice", "s3cret", nil
+	})
+	if err == nil {
+		t.Fatal("expected error for oversized RSA response")
+	}
+}
+
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
