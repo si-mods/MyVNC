@@ -48,18 +48,19 @@ func (a *app) rdpShown() bool { return a.active != nil && a.active.rdp != nil }
 // barTip is e's tooltip in the title bar. Under the title bar a Remote
 // Desktop control, a native window, would cover it: then it goes beside
 // e, before it or, with after, after it.
-func barTip(c *ui.Context, k *colors, e ui.Element, s string, beside, after bool) ui.Element {
+func barTip(c *ui.Context, e ui.Element, s string, beside, after bool) ui.Element {
 	if !beside {
 		return e.Tooltip(s)
 	}
 	e.Description(s)
+	t := c.Theme()
 	ui.TooltipBase(c, e, func(tip ui.Element) {
 		if after {
 			tip.AttachTo(e, ui.AnchorEnd, ui.AnchorStart).MarginStart(6)
 		} else {
 			tip.AttachTo(e, ui.AnchorStart, ui.AnchorEnd).MarginEnd(6)
 		}
-		tip.Padding(5, 8).Radius(5).Background(k.text).TextColor(k.card).FontSize(12).
+		tip.Padding(5, 8).Radius(5).Background(t.Inverse).TextColor(t.InverseText).FontSize(12).
 			Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2))
 		tip.Children(func() { ui.Text(c, s) })
 	})
@@ -76,7 +77,7 @@ func windowControls(c *ui.Context, k *colors, win *mygo.Window, beside bool) {
 	maximized := win.IsMaximized()
 	ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
 		ui.Box(c).Size(1, 16).Margin(0, 6).Background(k.tabSep)
-		if barTip(c, k, iconButton(c, k, "minus", locales.WindowMinimize(), 30, 16), locales.WindowMinimize(), beside, false).Clicked() {
+		if barTip(c, iconButton(c, k, "minus", locales.WindowMinimize(), 30, 16), locales.WindowMinimize(), beside, false).Clicked() {
 			win.Minimize()
 		}
 		glyph, label := "square", locales.WindowMaximize()
@@ -84,7 +85,7 @@ func windowControls(c *ui.Context, k *colors, win *mygo.Window, beside bool) {
 			glyph, label = "copy", locales.WindowRestore()
 		}
 		// MaximizeButton shows Windows 11's snap layouts over the button.
-		if barTip(c, k, iconButton(c, k, glyph, label, 30, 13), label, beside, false).MaximizeButton().Clicked() {
+		if barTip(c, iconButton(c, k, glyph, label, 30, 13), label, beside, false).MaximizeButton().Clicked() {
 			if maximized {
 				win.Unmaximize()
 			} else {
@@ -93,7 +94,7 @@ func windowControls(c *ui.Context, k *colors, win *mygo.Window, beside bool) {
 		}
 		b := ui.Box(c).Size(30, 30).Center().Radius(30 / 2.6).Cursor(ui.CursorPointer).Role(ui.RoleButton).
 			Label(locales.WindowClose())
-		barTip(c, k, b, locales.WindowClose(), beside, false)
+		barTip(c, b, locales.WindowClose(), beside, false)
 		col := k.iconMuted
 		if b.Pressed() {
 			b.Background(closeRed.Alpha(0.8))
@@ -136,6 +137,19 @@ func iconButton(c *ui.Context, k *colors, name, label string, size, iconSize flo
 func card(e ui.Element, k *colors) ui.Element {
 	return e.Radius(cardR).Background(k.card).Border(1, k.cardBorder).
 		Shadow(0, 1, 2, 0, k.shadow).Shadow(0, 6, 22, -2, k.shadow)
+}
+
+// hoverCard gives e the look of a clickable card, which rises under the
+// pointer and settles when pressed.
+func hoverCard(e ui.Element, k *colors) ui.Element {
+	card(e, k)
+	switch {
+	case e.Pressed():
+		e.Background(k.cardFocused).Border(1, k.cardBorderFocused).Shadow(0, 1, 2, 0, k.shadow)
+	case e.Hovered():
+		e.Background(k.cardFocused).Border(1, k.cardBorderFocused).Shadow(0, 8, 26, -2, k.shadowFocused)
+	}
+	return e.Transition(ui.ElementTransition{Colors: true, Duration: 160 * time.Millisecond})
 }
 
 // panelLook gives e the look of a popover's or dialog's panel.
