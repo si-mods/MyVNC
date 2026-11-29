@@ -16,6 +16,13 @@ import (
 // DefaultRDPPort is the standard Remote Desktop Protocol TCP port.
 const DefaultRDPPort = 3389
 
+const (
+	minRDPDim   = 200
+	maxRDPDim   = 8192
+	minRDPScale = 100
+	maxRDPScale = 300
+)
+
 // RDPFile holds the fields of a Microsoft .rdp file that MyVNC understands.
 // Passwords and signatures are never read into RDPFile or written by
 // FormatRDPFile.
@@ -27,8 +34,6 @@ type RDPFile struct {
 	Height            int
 	Scale             int
 	DynamicResolution *bool
-	SmartSizing       *bool
-	HasSignature      bool
 }
 
 // DecodeRDPText decodes UTF-8 (with or without BOM) and UTF-16LE/BE (with BOM,
@@ -100,8 +105,6 @@ func ParseRDPFile(data []byte) (RDPFile, error) {
 		val = strings.TrimSpace(val)
 
 		switch key {
-		case "signature", "signscope":
-			res.HasSignature = true
 		case "full address":
 			if typ == "s" && val != "" {
 				fullAddr = val
@@ -122,19 +125,19 @@ func ParseRDPFile(data []byte) (RDPFile, error) {
 			}
 		case "desktopwidth":
 			if typ == "i" {
-				if w, ok := parseRDPInt(val); ok && w >= 200 && w <= 8192 {
+				if w, ok := parseRDPInt(val); ok && validRDPDim(w) {
 					res.Width = w &^ 1
 				}
 			}
 		case "desktopheight":
 			if typ == "i" {
-				if h, ok := parseRDPInt(val); ok && h >= 200 && h <= 8192 {
+				if h, ok := parseRDPInt(val); ok && validRDPDim(h) {
 					res.Height = h
 				}
 			}
 		case "desktopscalefactor":
 			if typ == "i" {
-				if s, ok := parseRDPInt(val); ok && s >= 100 && s <= 300 {
+				if s, ok := parseRDPInt(val); ok && validRDPScale(s) {
 					res.Scale = s
 				}
 			}
@@ -142,12 +145,6 @@ func ParseRDPFile(data []byte) (RDPFile, error) {
 			if typ == "i" {
 				if b, ok := parseRDPBool(val); ok {
 					res.DynamicResolution = &b
-				}
-			}
-		case "smart sizing":
-			if typ == "i" {
-				if b, ok := parseRDPBool(val); ok {
-					res.SmartSizing = &b
 				}
 			}
 		}
@@ -177,10 +174,7 @@ func ParseRDPFile(data []byte) (RDPFile, error) {
 
 // ServerURL returns the MyVNC rdp:// URL for f.
 func (f RDPFile) ServerURL() string {
-	host := f.Host
-	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
-		host = "[" + host + "]"
-	}
+	host := formatRDPHost(f.Host)
 	if f.Port == 0 || f.Port == DefaultRDPPort {
 		return "rdp://" + host
 	}
@@ -205,10 +199,10 @@ func (f RDPFile) ApplyComputer(existing Computer, fallbackName string) Computer 
 	}
 	if f.DynamicResolution != nil && *f.DynamicResolution {
 		c.Width, c.Height = 0, 0
-	} else if f.Width >= 200 && f.Height >= 200 {
+	} else if validRDPSize(f.Width, f.Height) {
 		c.Width, c.Height = f.Width&^1, f.Height
 	}
-	if f.Scale >= 100 && f.Scale <= 300 {
+	if validRDPScale(f.Scale) {
 		c.Scale = f.Scale
 	}
 	return c
@@ -245,11 +239,7 @@ func FormatRDPFile(server string, c Computer) (string, error) {
 	if t.Scheme != SchemeRDP {
 		return "", fmt.Errorf("not an rdp address: %q", server)
 	}
-	host := sanitizeRDPLine(t.Host)
-	addr := host
-	if strings.Contains(addr, ":") && !strings.HasPrefix(addr, "[") {
-		addr = "[" + addr + "]"
-	}
+	addr := formatRDPHost(sanitizeRDPLine(t.Host))
 	if t.Port != DefaultRDPPort {
 		addr = fmt.Sprintf("%s:%d", addr, t.Port)
 	}
@@ -270,7 +260,7 @@ func FormatRDPFile(server string, c Computer) (string, error) {
 		}
 	}
 
-	if c.Width >= 200 && c.Width <= 8192 && c.Height >= 200 && c.Height <= 8192 {
+	if validRDPSize(c.Width, c.Height) {
 		lines = append(lines,
 			fmt.Sprintf("desktopwidth:i:%d", c.Width&^1),
 			fmt.Sprintf("desktopheight:i:%d", c.Height),
@@ -284,7 +274,7 @@ func FormatRDPFile(server string, c Computer) (string, error) {
 		)
 	}
 
-	if c.Scale >= 100 && c.Scale <= 300 {
+	if validRDPScale(c.Scale) {
 		lines = append(lines, fmt.Sprintf("desktopscalefactor:i:%d", c.Scale))
 	}
 
@@ -313,6 +303,9 @@ func RDPDefaultFilename(server string, c Computer) string {
 		}
 	}
 	name := strings.Trim(strings.TrimSpace(b.String()), ".")
+	if strings.EqualFold(filepath.Ext(name), ".rdp") {
+		name = strings.Trim(strings.TrimSpace(name[:len(name)-4]), ".")
+	}
 	if name == "" {
 		name = "MyVNC"
 	}
@@ -326,6 +319,25 @@ func IsRDPFilePath(arg string) bool {
 		return false
 	}
 	return strings.EqualFold(filepath.Ext(strings.TrimSpace(arg)), ".rdp")
+}
+
+func validRDPDim(v int) bool {
+	return v >= minRDPDim && v <= maxRDPDim
+}
+
+func validRDPSize(w, h int) bool {
+	return validRDPDim(w) && validRDPDim(h)
+}
+
+func validRDPScale(s int) bool {
+	return s >= minRDPScale && s <= maxRDPScale
+}
+
+func formatRDPHost(host string) string {
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		return "[" + host + "]"
+	}
+	return host
 }
 
 func parseRDPInt(s string) (int, bool) {
@@ -353,7 +365,7 @@ func splitRDPAddress(addr string) (host string, port int, explicitPort bool, err
 	if strings.HasPrefix(addr, "[") {
 		if h, p, err := net.SplitHostPort(addr); err == nil {
 			n, perr := strconv.Atoi(p)
-			if perr != nil {
+			if perr != nil || n < 1 || n > 65535 {
 				return "", 0, false, fmt.Errorf("invalid port %q", p)
 			}
 			return h, n, true, nil
@@ -369,7 +381,7 @@ func splitRDPAddress(addr string) (host string, port int, explicitPort bool, err
 			return "", 0, false, err
 		}
 		n, perr := strconv.Atoi(p)
-		if perr != nil {
+		if perr != nil || n < 1 || n > 65535 {
 			return "", 0, false, fmt.Errorf("invalid port %q", p)
 		}
 		return h, n, true, nil

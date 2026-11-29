@@ -1911,6 +1911,7 @@ func main() {
 				a.post(func() {
 					server := a.cfg.ApplyRDP(parsed, name)
 					a.server = server
+					a.errText = ""
 					a.addOpen = false
 					a.saveConfig()
 				})

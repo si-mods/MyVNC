@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/si-mods/MyVNC/viewer"
@@ -149,5 +150,39 @@ func TestAddDialogImportRDP(t *testing.T) {
 	a.tt.Frame()
 	if called != 1 {
 		t.Errorf("importRDP called %d times, want 1", called)
+	}
+}
+
+func TestRDPCardExportMenu(t *testing.T) {
+	a := newTestApp(t)
+	rdpServer := "rdp://192.0.2.50"
+	vncServer := "192.0.2.51"
+	a.cfg.AddServer(vncServer)
+	a.cfg.AddServer(rdpServer)
+	a.cfg.Computers[rdpServer] = viewer.Computer{Name: "win-box"}
+	a.cfg.Computers[vncServer] = viewer.Computer{Name: "mac-box"}
+	var exported []string
+	a.exportRDP = func(s string) { exported = append(exported, s) }
+	a.tt.Frame()
+
+	if err := a.tt.RightClick("mac-box"); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(a.tt.Menu(), "Export .rdp…") {
+		t.Errorf("VNC card should not offer Export .rdp…: %q", a.tt.Menu())
+	}
+
+	if err := a.tt.RightClick("win-box"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(a.tt.Menu(), "Export .rdp…") {
+		t.Fatalf("RDP card missing Export .rdp…: %q", a.tt.Menu())
+	}
+	if err := a.tt.ChooseMenuItem("Export .rdp…"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !slices.Equal(exported, []string{rdpServer}) {
+		t.Errorf("exported = %q, want [%s]", exported, rdpServer)
 	}
 }

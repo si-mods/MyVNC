@@ -80,25 +80,45 @@ func TestParseRDPFile(t *testing.T) {
 	if f.Width != 1920 || f.Height != 1080 || f.Scale != 150 {
 		t.Errorf("display = %dx%d @%d%%, want 1920x1080 @150%%", f.Width, f.Height, f.Scale)
 	}
-	if !f.HasSignature {
-		t.Error("HasSignature = false, want true")
-	}
 }
 
 func TestParseRDPFileServerPortAndIPv6(t *testing.T) {
-	raw := "full address:s:[2001:db8::1]\r\nserver port:i:0x0d3e\r\nusername:s:user@example.com\r\ndomain:s:IGNORED\r\n"
-	f, err := ParseRDPFile([]byte(raw))
-	if err != nil {
-		t.Fatalf("ParseRDPFile: %v", err)
+	cases := []struct {
+		name     string
+		raw      string
+		wantURL  string
+		wantUser string
+	}{
+		{
+			name:     "bracketed ipv6 with hex server port",
+			raw:      "full address:s:[2001:db8::1]\r\nserver port:i:0x0d3e\r\nusername:s:user@example.com\r\ndomain:s:IGNORED\r\n",
+			wantURL:  "rdp://[2001:db8::1]:3390",
+			wantUser: "user@example.com",
+		},
+		{
+			name:    "unbracketed ipv6",
+			raw:     "full address:s:2001:db8::2\r\n",
+			wantURL: "rdp://[2001:db8::2]",
+		},
+		{
+			name:    "bracketed ipv6 with explicit port",
+			raw:     "full address:s:[2001:db8::3]:3399\r\nserver port:i:3389\r\n",
+			wantURL: "rdp://[2001:db8::3]:3399",
+		},
 	}
-	if f.Host != "2001:db8::1" || f.Port != 0x0d3e {
-		t.Errorf("host/port = %s:%d", f.Host, f.Port)
-	}
-	if f.ServerURL() != "rdp://[2001:db8::1]:3390" {
-		t.Errorf("ServerURL = %q", f.ServerURL())
-	}
-	if f.Username != "user@example.com" {
-		t.Errorf("UPN username should not be prefixed with domain, got %q", f.Username)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := ParseRDPFile([]byte(tc.raw))
+			if err != nil {
+				t.Fatalf("ParseRDPFile: %v", err)
+			}
+			if f.ServerURL() != tc.wantURL {
+				t.Errorf("ServerURL = %q, want %q", f.ServerURL(), tc.wantURL)
+			}
+			if f.Username != tc.wantUser {
+				t.Errorf("Username = %q, want %q", f.Username, tc.wantUser)
+			}
+		})
 	}
 }
 
@@ -106,12 +126,29 @@ func TestParseRDPFileErrors(t *testing.T) {
 	for _, raw := range []string{
 		"",
 		"username:s:yibo\r\n",
+		"full address:s:192.0.2.20:0\r\n",
+		"full address:s:[2001:db8::1]:0\r\n",
 		"full address:s:192.0.2.20:99999\r\n",
 		"full address:s:bad host\r\n",
 	} {
 		if _, err := ParseRDPFile([]byte(raw)); err == nil {
 			t.Errorf("expected error for %q", raw)
 		}
+	}
+}
+
+func TestApplyComputerBoundsAndDynamicResolution(t *testing.T) {
+	dynTrue := true
+	existing := Computer{Name: "PC", Width: 1920, Height: 1080, Scale: 125}
+
+	cleared := (RDPFile{Host: "192.0.2.20", DynamicResolution: &dynTrue}).ApplyComputer(existing, "")
+	if cleared.Width != 0 || cleared.Height != 0 || cleared.Scale != 125 {
+		t.Errorf("dynamic resolution should clear fixed size: %+v", cleared)
+	}
+
+	outOfRange := (RDPFile{Host: "192.0.2.20", Width: 9000, Height: 1080, Scale: 500}).ApplyComputer(existing, "")
+	if outOfRange.Width != 1920 || outOfRange.Height != 1080 || outOfRange.Scale != 125 {
+		t.Errorf("out-of-range fields should be ignored: %+v", outOfRange)
 	}
 }
 
@@ -178,6 +215,9 @@ func TestFormatRDPFileSanitizesAndRejectsNonRDP(t *testing.T) {
 func TestRDPDefaultFilenameAndPathDetection(t *testing.T) {
 	if got := RDPDefaultFilename("rdp://192.0.2.20", Computer{Name: "Office: PC/1"}); got != "Office- PC-1.rdp" {
 		t.Errorf("filename = %q", got)
+	}
+	if got := RDPDefaultFilename("rdp://192.0.2.20", Computer{Name: "office.rdp"}); got != "office.rdp" {
+		t.Errorf("duplicate ext filename = %q", got)
 	}
 	if got := RDPDefaultFilename("rdp://192.0.2.20", Computer{}); got != "192.0.2.20.rdp" {
 		t.Errorf("fallback filename = %q", got)
