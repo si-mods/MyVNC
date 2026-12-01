@@ -529,7 +529,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	}
 	t.emb = emulatemb.New(a.cfg.EmulateMiddleButton, func(x, y int, m uint16) { s.Pointer(m, x, y) })
 	t.stats = statsSample{}
-	t.name, t.buttons, t.ptrMove, t.errText = "", 0, false, ""
+	t.name, t.buttons, t.ptrMove, t.errText = a.cfg.Computers[t.server].DisplayName(), 0, false, ""
 	t.wheelPend = nil
 	t.ungrabbed, t.menuOpen, t.srvLED = false, false, keymap.LEDUnknown
 	t.dyn, t.dynUrgent, t.dynRefused, t.dynHint = viewer.Resizer{}, true, false, false

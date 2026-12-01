@@ -203,11 +203,13 @@ func (a *app) saveEdit() {
 		if t.server != a.editFor {
 			continue
 		}
-		if t.rdp != nil {
+		if a.editIsRDP {
 			t.name = rdpTabName(a.editFor, c)
-			t.title = t.name + " - " + appName
-			if a.win != nil && t == a.active {
-				a.win.SetTitle(t.title)
+			if t.rdp != nil {
+				t.title = t.name + " - " + appName
+				if a.win != nil && t == a.active {
+					a.win.SetTitle(t.title)
+				}
 			}
 		} else {
 			t.name = c.DisplayName()

@@ -325,4 +325,22 @@ func TestFriendlyNameSurvivesConnectAndUpdatesOpenTab(t *testing.T) {
 	if a.cfg.Computers[w.server].Alias != "" || tb.sessionName() != "fakerfb!" {
 		t.Errorf("after clearing alias: comp=%+v sessionName=%q", a.cfg.Computers[w.server], tb.sessionName())
 	}
+
+	// Disconnected/failed RDP tab also uses rdpTabName when renamed or cleared.
+	rdpServer := "rdp://192.0.2.70"
+	a.cfg.AddServer(rdpServer)
+	rdpTab := a.newTab()
+	rdpTab.server, rdpTab.target = rdpServer, rdpServer
+	a.editComputer(rdpServer)
+	a.editForm.name = "Office RDP"
+	a.saveEdit()
+	if rdpTab.sessionName() != "Office RDP" {
+		t.Errorf("disconnected RDP tab after rename = %q, want Office RDP", rdpTab.sessionName())
+	}
+	a.editComputer(rdpServer)
+	a.editForm.name = ""
+	a.saveEdit()
+	if rdpTab.sessionName() != "RDP 192.0.2.70" {
+		t.Errorf("disconnected RDP tab after clear = %q, want RDP 192.0.2.70", rdpTab.sessionName())
+	}
 }
