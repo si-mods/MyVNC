@@ -3,6 +3,13 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.2.1
+
+- Edit and rename every saved host: right-click any VNC, ARD, or Remote Desktop computer card
+  and choose **Edit…** to set or clear a friendly name. Friendly names stay intact when a VNC
+  or ARD server reports a desktop name, sync open tab labels and window titles immediately, and
+  are used as the default filename when exporting `.rdp` files.
+
 ## 0.2.0
 
 - Remote Desktop `.rdp` file import and export: import `.rdp` files from the Add Computer dialog
