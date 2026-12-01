@@ -283,7 +283,7 @@ func FormatRDPFile(server string, c Computer) (string, error) {
 
 // RDPDefaultFilename returns a safe default .rdp filename for server and c.
 func RDPDefaultFilename(server string, c Computer) string {
-	base := strings.TrimSpace(c.Name)
+	base := strings.TrimSpace(c.DisplayName())
 	if base == "" {
 		if t, err := ParseURL(server); err == nil {
 			base = t.Host

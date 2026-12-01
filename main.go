@@ -48,8 +48,9 @@ type app struct {
 	server, user, pass string
 	proto              viewer.Scheme // the Add computer dialog's protocol
 	addOpen            bool
-	editOpen           bool // the Edit dialog of a Remote Desktop computer
+	editOpen           bool // the Edit dialog of a saved computer
 	editFor            string
+	editIsRDP          bool
 	editForm           rdpForm
 	editErr            string
 	settingsOpen       bool

@@ -88,7 +88,10 @@ type Config struct {
 
 // Computer is what the home view knows of a server.
 type Computer struct {
-	Name     string    // the desktop name it last gave
+	Name string // the desktop name it last gave
+	// Alias is the user's own friendly name for the computer; when set it
+	// takes precedence over Name and is not overwritten by the server.
+	Alias    string    `json:",omitempty"`
 	Username string    `json:",omitempty"` // the account it last authenticated with
 	Last     time.Time // last connected; zero in configs of v0.0.1, which kept none
 	// Never is set when a connection failed and none ever succeeded; a
@@ -104,6 +107,15 @@ type Computer struct {
 	// LocalScale makes the desktop smaller by the scale and has this PC
 	// scale the picture up, for servers that ignore the desktop scale.
 	LocalScale bool `json:",omitempty"`
+}
+
+// DisplayName is the name shown for c: the user's friendly name if set,
+// else the last desktop name reported by the server.
+func (c Computer) DisplayName() string {
+	if c.Alias != "" {
+		return c.Alias
+	}
+	return c.Name
 }
 
 // VideoDecodings are the choices of where video is decoded: the GPU when
