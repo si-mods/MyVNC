@@ -137,13 +137,16 @@ func (a *app) resizeRefused(t *tab) {
 }
 
 func (a *app) setName(t *tab, name string) {
-	t.name = name
 	if t.sess != nil && t.server != "" { // "": the computer was removed
 		c := a.cfg.Computers[t.server]
 		c.Name = name
 		a.cfg.Computers[t.server] = c
 		a.saveConfig()
+		if c.Alias != "" {
+			name = c.Alias
+		}
 	}
+	t.name = name
 	a.setTitle(t, t.sess != nil && t.sess.Encrypted())
 }
 
@@ -218,6 +221,9 @@ func (a *app) openWith(server, pass string) {
 	}
 	t := a.newTab()
 	t.target, t.server, t.pass = server, server, pass
+	if n := a.cfg.Computers[server].DisplayName(); n != "" {
+		t.name = n
+	}
 	a.connectTo(t, server, false)
 }
 
@@ -603,7 +609,7 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 			pass = c.Pass
 		}
 	}
-	t.name = "RDP " + host
+	t.name = rdpTabName(server, a.cfg.Computers[server])
 	t.title = t.name + " - " + appName
 	if t == a.active {
 		a.win.SetTitle(t.title)

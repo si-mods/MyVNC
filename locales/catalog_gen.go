@@ -156,17 +156,33 @@ func (msgs Messages) RemoveComputer() string {
 // EditComputer says "Edit…"
 // in the language the app shows.
 //
-// Context menu item on a home-view card of a Remote Desktop computer,
-// opening its display settings.
+// Context menu item on a home-view card, opening the computer's edit
+// dialog.
 func EditComputer() string { return In(i18n.Locale()).EditComputer() }
 
 // EditComputer says "Edit…"
 // in the language of msgs.
 //
-// Context menu item on a home-view card of a Remote Desktop computer,
-// opening its display settings.
+// Context menu item on a home-view card, opening the computer's edit
+// dialog.
 func (msgs Messages) EditComputer() string {
 	return Catalog.Format(msgs.locale, "editComputer", nil)
+}
+
+// ComputerName says "Name"
+// in the language the app shows.
+//
+// Text field label in the Edit computer dialog for the computer's friendly
+// name.
+func ComputerName() string { return In(i18n.Locale()).ComputerName() }
+
+// ComputerName says "Name"
+// in the language of msgs.
+//
+// Text field label in the Edit computer dialog for the computer's friendly
+// name.
+func (msgs Messages) ComputerName() string {
+	return Catalog.Format(msgs.locale, "computerName", nil)
 }
 
 // Resolution says "Resolution"

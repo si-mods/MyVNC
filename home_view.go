@@ -67,9 +67,10 @@ const thumbH = 132
 
 func (a *app) computerCard(c *ui.Context, k *colors, server string) {
 	info := a.cfg.Computers[server]
+	name := info.DisplayName()
 	title := server
-	if info.Name != "" {
-		title = info.Name
+	if name != "" {
+		title = name
 	}
 	el := cardButton(c, k, server)
 	el.Children(func() {
@@ -79,7 +80,7 @@ func (a *app) computerCard(c *ui.Context, k *colors, server string) {
 				if th := a.thumbnail(server); th != nil {
 					ui.Image(c, th).Fill().Fit(ui.Cover)
 				} else {
-					a.avatar(c, k, server, info.Name)
+					a.avatar(c, k, server, name)
 				}
 			})
 			ui.Column(c).Gap(2).Padding(0, 4, 2, 4).MinWidth(0).Children(func() {
@@ -105,10 +106,10 @@ func (a *app) computerCard(c *ui.Context, k *colors, server string) {
 		a.connect()
 	}
 	el.ContextMenu(func(m *ui.Menu) {
+		if m.Item(locales.EditComputer()).Chosen() {
+			a.editComputer(server)
+		}
 		if t, err := viewer.ParseURL(server); err == nil && t.Scheme == viewer.SchemeRDP {
-			if m.Item(locales.EditComputer()).Chosen() {
-				a.editRDP(server)
-			}
 			if a.exportRDP != nil && m.Item(locales.ExportRDP()).Chosen() {
 				a.exportRDP(server)
 			}

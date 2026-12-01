@@ -54,16 +54,16 @@ func TestSaveEdit(t *testing.T) {
 	a := newTestApp(t)
 	server := "rdp://192.0.2.30"
 	a.cfg.Computers[server] = viewer.Computer{Name: "pc", Username: "yibo"}
-	a.editRDP(server)
-	a.editForm = rdpForm{res: resCustom, w: "1001", h: "700"}
+	a.editComputer(server)
+	a.editForm = rdpForm{name: "work pc", res: resCustom, w: "1001", h: "700"}
 	a.saveEdit()
-	if a.editErr == "" || !a.editOpen || a.cfg.Computers[server].Width != 0 {
+	if a.editErr == "" || !a.editOpen || a.cfg.Computers[server].Width != 0 || a.cfg.Computers[server].Alias != "" {
 		t.Fatalf("bad size: err %q, open %v, %+v", a.editErr, a.editOpen, a.cfg.Computers[server])
 	}
-	a.editForm = rdpForm{res: sizeText(1600, 900), zoom: 175, local: true}
+	a.editForm = rdpForm{name: "  work pc  ", res: sizeText(1600, 900), zoom: 175, local: true}
 	a.saveEdit()
 	got := a.cfg.Computers[server]
-	if a.editOpen || got.Width != 1600 || got.Height != 900 || got.Scale != 175 || !got.LocalScale || got.Name != "pc" || got.Username != "yibo" {
+	if a.editOpen || got.Width != 1600 || got.Height != 900 || got.Scale != 175 || !got.LocalScale || got.Name != "pc" || got.Alias != "work pc" || got.Username != "yibo" {
 		t.Errorf("saved %+v, open %v", got, a.editOpen)
 	}
 }
@@ -88,9 +88,9 @@ func TestEditDialogShows(t *testing.T) {
 	server := "rdp://192.0.2.30"
 	a.cfg.Servers = []string{server}
 	a.cfg.Computers[server] = viewer.Computer{Name: "office pc"}
-	a.editRDP(server)
+	a.editComputer(server)
 	a.tt.Frame()
-	for _, s := range []string{"office pc", "Resolution", "Follow window", "Scale", "Follow this PC", "Changes apply at the next connection."} {
+	for _, s := range []string{"office pc", "Name", "Resolution", "Follow window", "Scale", "Follow this PC", "Changes apply at the next connection."} {
 		if !a.tt.HasText(s) {
 			t.Errorf("no %q in %q", s, a.tt.Texts())
 		}
@@ -184,5 +184,145 @@ func TestRDPCardExportMenu(t *testing.T) {
 	a.tt.Frame()
 	if !slices.Equal(exported, []string{rdpServer}) {
 		t.Errorf("exported = %q, want [%s]", exported, rdpServer)
+	}
+}
+
+// Every saved host (VNC, ARD, RDP) exposes Edit… in its card context menu
+// and can be renamed with a friendly name. Non-RDP hosts show only the name
+// field; RDP display fields stay RDP-only.
+func TestEditFriendlyNameAllHosts(t *testing.T) {
+	a := newTestApp(t)
+	vncServer := "192.0.2.60"
+	ardServer := "ard://192.0.2.61"
+	rdpServer := "rdp://192.0.2.62"
+	a.cfg.Servers = []string{vncServer, ardServer, rdpServer}
+	a.cfg.Computers[vncServer] = viewer.Computer{Name: "macmini"}
+	a.cfg.Computers[ardServer] = viewer.Computer{}
+	a.cfg.Computers[rdpServer] = viewer.Computer{}
+	a.tt.Frame()
+
+	// VNC card: right-click -> Edit… -> type friendly name -> Save.
+	if err := a.tt.RightClick("macmini"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(a.tt.Menu(), "Edit…") {
+		t.Fatalf("VNC card missing Edit…: %q", a.tt.Menu())
+	}
+	if err := a.tt.ChooseMenuItem("Edit…"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !a.editOpen || a.editIsRDP {
+		t.Fatalf("VNC editOpen=%v editIsRDP=%v", a.editOpen, a.editIsRDP)
+	}
+	if !a.tt.HasText("Name") {
+		t.Errorf("VNC edit dialog missing Name: %q", a.tt.Texts())
+	}
+	for _, rdpOnly := range []string{"Resolution", "Scale", "Changes apply at the next connection."} {
+		if a.tt.HasText(rdpOnly) {
+			t.Errorf("VNC edit dialog unexpectedly shows %q", rdpOnly)
+		}
+	}
+	a.tt.Type("Studio Mac")
+	if err := a.tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.editOpen {
+		t.Fatal("edit dialog stayed open after Save")
+	}
+	if got := a.cfg.Computers[vncServer]; got.Alias != "Studio Mac" || got.Name != "macmini" {
+		t.Fatalf("VNC computer = %+v", got)
+	}
+	if !a.tt.HasText("Studio Mac") || !a.tt.HasText(vncServer) {
+		t.Errorf("home card did not update to friendly name: %q", a.tt.Texts())
+	}
+	saved, err := viewer.LoadConfig(filepath.Join(a.dir, "config.json"))
+	if err != nil || saved.Computers[vncServer].Alias != "Studio Mac" {
+		t.Errorf("persisted config = %+v, err %v", saved.Computers[vncServer], err)
+	}
+
+	// ARD card: right-click -> Edit… -> rename.
+	if err := a.tt.RightClick(ardServer); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(a.tt.Menu(), "Edit…") {
+		t.Fatalf("ARD card missing Edit…: %q", a.tt.Menu())
+	}
+	if err := a.tt.ChooseMenuItem("Edit…"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !a.editOpen || a.editIsRDP {
+		t.Fatalf("ARD editOpen=%v editIsRDP=%v", a.editOpen, a.editIsRDP)
+	}
+	a.tt.Type("Living Room Mac")
+	if err := a.tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if got := a.cfg.Computers[ardServer].Alias; got != "Living Room Mac" {
+		t.Errorf("ARD alias = %q, want Living Room Mac", got)
+	}
+
+	// RDP card: right-click -> Edit… -> rename + export filename uses alias.
+	if err := a.tt.RightClick(rdpServer); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tt.ChooseMenuItem("Edit…"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !a.editOpen || !a.editIsRDP {
+		t.Fatalf("RDP editOpen=%v editIsRDP=%v", a.editOpen, a.editIsRDP)
+	}
+	a.tt.Type("Windows Dev")
+	if err := a.tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if got := a.cfg.Computers[rdpServer]; got.Alias != "Windows Dev" {
+		t.Errorf("RDP alias = %q, want Windows Dev", got.Alias)
+	}
+	if fn := viewer.RDPDefaultFilename(rdpServer, a.cfg.Computers[rdpServer]); fn != "Windows Dev.rdp" {
+		t.Errorf("RDPDefaultFilename = %q, want Windows Dev.rdp", fn)
+	}
+}
+
+// Connecting to a VNC server that reports a desktop name keeps the user's
+// friendly name; renaming or clearing it updates open tabs immediately.
+func TestFriendlyNameSurvivesConnectAndUpdatesOpenTab(t *testing.T) {
+	w := watchServer(t)
+	a := tabsApp(t)
+	a.cfg.AddServer(w.server)
+	a.cfg.Computers[w.server] = viewer.Computer{Alias: "Build Box"}
+
+	a.open(w.server)
+	tb := a.active
+	a.until("the first frame", func() bool { return tb.sess != nil && tb.sess.Screen != nil })
+
+	// Server sent desktop name "fakerfb!", stored in Name, while Alias wins for display.
+	got := a.cfg.Computers[w.server]
+	if got.Alias != "Build Box" || got.Name != "fakerfb!" {
+		t.Fatalf("computer after connect = %+v", got)
+	}
+	if tb.sessionName() != "Build Box" {
+		t.Errorf("tab sessionName = %q, want Build Box", tb.sessionName())
+	}
+
+	// Rename while the tab is open -> tab updates immediately.
+	a.editComputer(w.server)
+	a.editForm.name = "CI Runner"
+	a.saveEdit()
+	if tb.sessionName() != "CI Runner" {
+		t.Errorf("tab sessionName after rename = %q, want CI Runner", tb.sessionName())
+	}
+
+	// Clear the friendly name -> reverts to the server's reported desktop name.
+	a.editComputer(w.server)
+	a.editForm.name = ""
+	a.saveEdit()
+	if a.cfg.Computers[w.server].Alias != "" || tb.sessionName() != "fakerfb!" {
+		t.Errorf("after clearing alias: comp=%+v sessionName=%q", a.cfg.Computers[w.server], tb.sessionName())
 	}
 }
