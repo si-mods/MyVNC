@@ -592,4 +592,38 @@ func TestEditDialogProtocolSwitchShowsRDPFields(t *testing.T) {
 			t.Errorf("switched RDP edit dialog missing %q: %q", want, a.tt.Texts())
 		}
 	}
+
+	// Cancel clears any typed password from form state.
+	a.editForm.pass = "temp-secret"
+	if err := a.tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.editOpen || a.editForm.pass != "" {
+		t.Errorf("after Cancel: editOpen=%v pass=%q", a.editOpen, a.editForm.pass)
+	}
+}
+
+func TestEditReviewEdgeCases(t *testing.T) {
+	a := newTestApp(t)
+	evicted := "192.0.2.99"
+	oldServer := "192.0.2.77"
+	a.cfg.Servers = []string{oldServer}
+	a.cfg.Computers[evicted] = viewer.Computer{Name: "old-evicted"}
+	a.cfg.Computers[oldServer] = viewer.Computer{Name: "active-host"}
+
+	// Failed tab should update both server and target so Retry uses the edited address.
+	failedTab := a.newTab()
+	failedTab.server, failedTab.target = oldServer, oldServer
+	failedTab.errText = "connection refused"
+
+	a.editComputer(oldServer)
+	a.editForm.server = evicted
+	a.saveEdit()
+	if a.editOpen || a.editErr != "" {
+		t.Fatalf("renaming to evicted server failed: open=%v err=%q", a.editOpen, a.editErr)
+	}
+	if failedTab.server != evicted || failedTab.target != evicted {
+		t.Errorf("failed tab = (%q, %q), want (%q, %q)", failedTab.server, failedTab.target, evicted, evicted)
+	}
 }

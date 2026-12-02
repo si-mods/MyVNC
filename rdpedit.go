@@ -275,12 +275,9 @@ func (a *app) saveEdit() {
 		a.editErr = err.Error()
 		return
 	}
-	if newServer != oldServer {
-		_, inMap := a.cfg.Computers[newServer]
-		if slices.Contains(a.cfg.Servers, newServer) || inMap {
-			a.editErr = locales.ComputerAlreadyExists()
-			return
-		}
+	if newServer != oldServer && slices.Contains(a.cfg.Servers, newServer) {
+		a.editErr = locales.ComputerAlreadyExists()
+		return
 	}
 	var w, h, scale int
 	if newTarget.Scheme == viewer.SchemeRDP {
@@ -368,15 +365,16 @@ func (a *app) saveEdit() {
 			continue
 		}
 		t.server = newServer
-		if t.rdp != nil || newTarget.Scheme == viewer.SchemeRDP {
+		if t.failed() {
+			t.target = newServer
+		}
+		if t.rdp != nil || (t.sess == nil && newTarget.Scheme == viewer.SchemeRDP) {
 			t.name = rdpTabName(newServer, c)
 			if t.rdp != nil {
 				t.title = t.name + " - " + appName
 				if a.win != nil && t == a.active {
 					a.win.SetTitle(t.title)
 				}
-			} else if t.sess != nil {
-				a.setTitle(t, t.sess.Encrypted())
 			}
 		} else {
 			t.name = c.DisplayName()
