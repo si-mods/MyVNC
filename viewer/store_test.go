@@ -162,3 +162,32 @@ func TestConfigWheelLinesClamp(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigRenameServer(t *testing.T) {
+	c := DefaultConfig()
+	c.Servers = []string{"192.0.2.1", "ard://192.0.2.2", "rdp://192.0.2.3"}
+	c.Computers = map[string]Computer{
+		"192.0.2.1":       {Name: "one"},
+		"ard://192.0.2.2": {Name: "mac", Alias: "Studio", Username: "yibo"},
+		"rdp://192.0.2.3": {Name: "win", Width: 1920, Height: 1080},
+	}
+
+	c.RenameServer("ard://192.0.2.2", "rdp://192.0.2.20:3399")
+	wantServers := []string{"192.0.2.1", "rdp://192.0.2.20:3399", "rdp://192.0.2.3"}
+	if !slices.Equal(c.Servers, wantServers) {
+		t.Fatalf("Servers = %v, want %v", c.Servers, wantServers)
+	}
+	if _, ok := c.Computers["ard://192.0.2.2"]; ok {
+		t.Errorf("old computer entry was not deleted")
+	}
+	got, ok := c.Computers["rdp://192.0.2.20:3399"]
+	if !ok || got.Name != "mac" || got.Alias != "Studio" || got.Username != "yibo" {
+		t.Errorf("renamed computer = %+v (ok=%v)", got, ok)
+	}
+
+	// Same address is a no-op.
+	c.RenameServer("192.0.2.1", "192.0.2.1")
+	if !slices.Equal(c.Servers, wantServers) || c.Computers["192.0.2.1"].Name != "one" {
+		t.Errorf("no-op rename altered config: %v %+v", c.Servers, c.Computers)
+	}
+}

@@ -295,6 +295,16 @@ func (msgs Messages) BadSize() string {
 	return Catalog.Format(msgs.locale, "badSize", nil)
 }
 
+// ComputerAlreadyExists says "A computer with this address already exists."
+// in the language the app shows.
+func ComputerAlreadyExists() string { return In(i18n.Locale()).ComputerAlreadyExists() }
+
+// ComputerAlreadyExists says "A computer with this address already exists."
+// in the language of msgs.
+func (msgs Messages) ComputerAlreadyExists() string {
+	return Catalog.Format(msgs.locale, "computerAlreadyExists", nil)
+}
+
 // NeverConnected says "Never connected"
 // in the language the app shows.
 func NeverConnected() string { return In(i18n.Locale()).NeverConnected() }
