@@ -36,6 +36,7 @@
   "followThisPC": "Follow this PC",
   "appliesNextConnection": "Changes apply at the next connection.",
   "badSize": "Width and height must be from 200 to 8192, and the width must be even.",
+  "computerAlreadyExists": "A computer with this address already exists.",
   "neverConnected": "Never connected",
   "lastConnected": "Last connected {when, date, medium} {when, time, short}",
   "@lastConnected": {

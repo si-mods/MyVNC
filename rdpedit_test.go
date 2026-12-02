@@ -3,11 +3,15 @@
 package main
 
 import (
+	"image"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/locales"
 	"github.com/si-mods/MyVNC/viewer"
 )
 
@@ -53,14 +57,15 @@ func TestNewRDPForm(t *testing.T) {
 func TestSaveEdit(t *testing.T) {
 	a := newTestApp(t)
 	server := "rdp://192.0.2.30"
+	a.cfg.Servers = []string{server}
 	a.cfg.Computers[server] = viewer.Computer{Name: "pc", Username: "yibo"}
 	a.editComputer(server)
-	a.editForm = rdpForm{name: "work pc", res: resCustom, w: "1001", h: "700"}
+	a.editForm.name, a.editForm.res, a.editForm.w, a.editForm.h = "work pc", resCustom, "1001", "700"
 	a.saveEdit()
 	if a.editErr == "" || !a.editOpen || a.cfg.Computers[server].Width != 0 || a.cfg.Computers[server].Alias != "" {
 		t.Fatalf("bad size: err %q, open %v, %+v", a.editErr, a.editOpen, a.cfg.Computers[server])
 	}
-	a.editForm = rdpForm{name: "  work pc  ", res: sizeText(1600, 900), zoom: 175, local: true}
+	a.editForm.name, a.editForm.res, a.editForm.zoom, a.editForm.local = "  work pc  ", sizeText(1600, 900), 175, true
 	a.saveEdit()
 	got := a.cfg.Computers[server]
 	if a.editOpen || got.Width != 1600 || got.Height != 900 || got.Scale != 175 || !got.LocalScale || got.Name != "pc" || got.Alias != "work pc" || got.Username != "yibo" {
@@ -188,8 +193,8 @@ func TestRDPCardExportMenu(t *testing.T) {
 }
 
 // Every saved host (VNC, ARD, RDP) exposes Edit… in its card context menu
-// and can be renamed with a friendly name. Non-RDP hosts show only the name
-// field; RDP display fields stay RDP-only.
+// and can edit its basic fields and friendly name; RDP display fields stay
+// RDP-only.
 func TestEditFriendlyNameAllHosts(t *testing.T) {
 	a := newTestApp(t)
 	vncServer := "192.0.2.60"
@@ -215,10 +220,12 @@ func TestEditFriendlyNameAllHosts(t *testing.T) {
 	if !a.editOpen || a.editIsRDP {
 		t.Fatalf("VNC editOpen=%v editIsRDP=%v", a.editOpen, a.editIsRDP)
 	}
-	if !a.tt.HasText("Name") {
-		t.Errorf("VNC edit dialog missing Name: %q", a.tt.Texts())
+	for _, want := range []string{"Name", "Protocol", "Server", "Username", "Password", "Remember password", "Changes apply at the next connection."} {
+		if !a.tt.HasText(want) {
+			t.Errorf("VNC edit dialog missing %q: %q", want, a.tt.Texts())
+		}
 	}
-	for _, rdpOnly := range []string{"Resolution", "Scale", "Changes apply at the next connection."} {
+	for _, rdpOnly := range []string{"Resolution", "Scale"} {
 		if a.tt.HasText(rdpOnly) {
 			t.Errorf("VNC edit dialog unexpectedly shows %q", rdpOnly)
 		}
@@ -342,5 +349,247 @@ func TestFriendlyNameSurvivesConnectAndUpdatesOpenTab(t *testing.T) {
 	a.saveEdit()
 	if rdpTab.sessionName() != "RDP 192.0.2.70" {
 		t.Errorf("disconnected RDP tab after clear = %q, want RDP 192.0.2.70", rdpTab.sessionName())
+	}
+}
+
+func TestSplitServerFieldAndTargetScheme(t *testing.T) {
+	for _, tc := range []struct {
+		in        string
+		wantProto viewer.Scheme
+		wantHost  string
+	}{
+		{"192.0.2.60", viewer.SchemeVNC, "192.0.2.60"},
+		{"vnc://192.0.2.60", viewer.SchemeVNC, "192.0.2.60"},
+		{"ard://192.0.2.61", viewer.SchemeARD, "192.0.2.61"},
+		{"rdp://192.0.2.30:3399", viewer.SchemeRDP, "192.0.2.30:3399"},
+		{"192.0.2.60::5901", viewer.SchemeVNC, "192.0.2.60::5901"},
+	} {
+		proto, host := splitServerField(tc.in)
+		if proto != tc.wantProto || host != tc.wantHost {
+			t.Errorf("splitServerField(%q) = (%q, %q), want (%q, %q)", tc.in, proto, host, tc.wantProto, tc.wantHost)
+		}
+	}
+
+	if got := (rdpForm{proto: viewer.SchemeVNC, server: "rdp://192.0.2.30"}).targetScheme(); got != viewer.SchemeRDP {
+		t.Errorf("explicit scheme override: got %q, want rdp", got)
+	}
+	if got := (rdpForm{proto: viewer.SchemeRDP, server: ""}).targetScheme(); got != viewer.SchemeRDP {
+		t.Errorf("empty server fallback: got %q, want rdp", got)
+	}
+	if got := (rdpForm{proto: viewer.SchemeARD, server: "192.0.2.61"}).targetScheme(); got != viewer.SchemeARD {
+		t.Errorf("normal ard: got %q, want ard", got)
+	}
+}
+
+func TestEditBasicInfoValidationAndMigration(t *testing.T) {
+	a := newTestApp(t)
+	first := "192.0.2.10"
+	oldServer := "192.0.2.60"
+	third := "rdp://192.0.2.90"
+	lastSeen := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+
+	a.cfg.Servers = []string{first, oldServer, third}
+	a.cfg.Computers[first] = viewer.Computer{Name: "first"}
+	a.cfg.Computers[oldServer] = viewer.Computer{
+		Name:     "macmini",
+		Alias:    "Studio",
+		Username: "alice",
+		Last:     lastSeen,
+	}
+	a.cfg.Computers[third] = viewer.Computer{Name: "win"}
+	a.server = oldServer
+
+	// Seed both in-memory and on-disk thumbnails for oldServer.
+	bm := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 4, 4)))
+	a.thumbs[oldServer] = bm
+	oldThumbPath := viewer.ThumbnailPath(a.dir, oldServer)
+	if err := os.MkdirAll(filepath.Dir(oldThumbPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldThumbPath, []byte("thumb-data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open a tab pointing to oldServer.
+	tb := a.newTab()
+	tb.server, tb.target = oldServer, oldServer
+
+	// 1. Empty host rejected.
+	a.editComputer(oldServer)
+	a.editForm.server = "   "
+	a.saveEdit()
+	if a.editErr != "no host" || !a.editOpen {
+		t.Fatalf("empty host: err=%q open=%v", a.editErr, a.editOpen)
+	}
+
+	// 2. Invalid address rejected.
+	a.editForm.server = "bad host name"
+	a.saveEdit()
+	if a.editErr == "" || !a.editOpen {
+		t.Fatalf("invalid host: err=%q open=%v", a.editErr, a.editOpen)
+	}
+
+	// 3. Duplicate address rejected, leaving original untouched.
+	a.editForm.proto = viewer.SchemeRDP
+	a.editForm.server = "192.0.2.90"
+	a.saveEdit()
+	if a.editErr != locales.ComputerAlreadyExists() || !a.editOpen {
+		t.Fatalf("duplicate host: err=%q open=%v", a.editErr, a.editOpen)
+	}
+	if _, ok := a.cfg.Computers[oldServer]; !ok || !slices.Equal(a.cfg.Servers, []string{first, oldServer, third}) {
+		t.Fatalf("rejected edits mutated config: servers=%v comps=%+v", a.cfg.Servers, a.cfg.Computers)
+	}
+
+	// 4. Valid edit: VNC -> ARD with new host, username, and alias.
+	ardServer := "ard://192.0.2.61"
+	a.editForm.proto = viewer.SchemeARD
+	a.editForm.server = "192.0.2.61"
+	a.editForm.name = "Studio ARD"
+	a.editForm.user = "bob"
+	a.saveEdit()
+	if a.editOpen || a.editErr != "" {
+		t.Fatalf("valid ARD edit failed: open=%v err=%q", a.editOpen, a.editErr)
+	}
+	if !slices.Equal(a.cfg.Servers, []string{first, ardServer, third}) {
+		t.Errorf("Servers order = %v, want [%s %s %s]", a.cfg.Servers, first, ardServer, third)
+	}
+	if _, ok := a.cfg.Computers[oldServer]; ok {
+		t.Errorf("oldServer still in Computers")
+	}
+	got := a.cfg.Computers[ardServer]
+	if got.Alias != "Studio ARD" || got.Name != "macmini" || got.Username != "bob" || !got.Last.Equal(lastSeen) {
+		t.Errorf("migrated computer = %+v", got)
+	}
+	if a.server != ardServer {
+		t.Errorf("a.server = %q, want %q", a.server, ardServer)
+	}
+	if a.thumbs[ardServer] != bm {
+		t.Errorf("in-memory thumbnail not migrated")
+	}
+	if _, ok := a.thumbs[oldServer]; ok {
+		t.Errorf("old in-memory thumbnail not deleted")
+	}
+	ardThumbPath := viewer.ThumbnailPath(a.dir, ardServer)
+	if _, err := os.Stat(oldThumbPath); !os.IsNotExist(err) {
+		t.Errorf("old thumbnail file still exists: %v", err)
+	}
+	if b, err := os.ReadFile(ardThumbPath); err != nil || string(b) != "thumb-data" {
+		t.Errorf("new thumbnail file = %q, err=%v", string(b), err)
+	}
+	if tb.server != ardServer || tb.name != "Studio ARD" {
+		t.Errorf("tab after ARD migration: server=%q name=%q", tb.server, tb.name)
+	}
+
+	// 5. Valid edit: ARD -> RDP with display settings.
+	rdpServer := "rdp://192.0.2.62:3399"
+	a.editComputer(ardServer)
+	a.editForm.proto = viewer.SchemeRDP
+	a.editForm.server = "192.0.2.62:3399"
+	a.editForm.name = ""
+	a.editForm.res = sizeText(1920, 1080)
+	a.editForm.zoom = 150
+	a.editForm.local = true
+	a.saveEdit()
+	if a.editOpen || a.editErr != "" {
+		t.Fatalf("valid RDP edit failed: open=%v err=%q", a.editOpen, a.editErr)
+	}
+	gotRDP := a.cfg.Computers[rdpServer]
+	if gotRDP.Width != 1920 || gotRDP.Height != 1080 || gotRDP.Scale != 150 || !gotRDP.LocalScale || gotRDP.Name != "macmini" {
+		t.Errorf("migrated RDP computer = %+v", gotRDP)
+	}
+	if tb.server != rdpServer || tb.name != "macmini" {
+		t.Errorf("tab after RDP migration: server=%q name=%q", tb.server, tb.name)
+	}
+}
+
+func TestEditBasicInfoCredentials(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	vncServer := "192.0.2.80"
+	ardShared := "ard://192.0.2.80" // shares dial addr 192.0.2.80:5900
+	a.cfg.Servers = []string{vncServer, ardShared}
+	a.cfg.Computers[vncServer] = viewer.Computer{}
+	a.cfg.Computers[ardShared] = viewer.Computer{}
+	a.saveCredential("192.0.2.80:5900", credential{User: "saveduser", Pass: "keepme"})
+
+	// editComputer loads hasPass and falls back to stored username.
+	a.editComputer(vncServer)
+	if !a.editForm.hasPass || a.editForm.user != "saveduser" || a.editForm.pass != "" {
+		t.Fatalf("editComputer cred state: hasPass=%v user=%q pass=%q", a.editForm.hasPass, a.editForm.user, a.editForm.pass)
+	}
+
+	// Move vncServer to a new host with blank password: keeps saved password,
+	// writes to newAddr, and keeps oldAddr because ardShared still uses it.
+	a.editForm.server = "192.0.2.81"
+	a.editForm.user = "newuser"
+	a.saveEdit()
+	if a.editOpen || a.editErr != "" {
+		t.Fatalf("saveEdit failed: open=%v err=%q", a.editOpen, a.editErr)
+	}
+	if rec, ok := a.loadCredential("192.0.2.81:5900"); !ok || rec.User != "newuser" || rec.Pass != "keepme" {
+		t.Errorf("newAddr credential = %+v (ok=%v)", rec, ok)
+	}
+	if rec, ok := a.loadCredential("192.0.2.80:5900"); !ok || rec.Pass != "keepme" {
+		t.Errorf("shared oldAddr credential should be kept: %+v (ok=%v)", rec, ok)
+	}
+
+	// Now move ardShared away too, typing a new password: oldAddr is no longer
+	// used by any server and must be forgotten.
+	a.editComputer(ardShared)
+	a.editForm.proto = viewer.SchemeRDP
+	a.editForm.server = "192.0.2.82"
+	a.editForm.user = "rdpuser"
+	a.editForm.pass = "brandnew"
+	a.saveEdit()
+	if rec, ok := a.loadCredential("192.0.2.82:3389"); !ok || rec.User != "rdpuser" || rec.Pass != "brandnew" {
+		t.Errorf("rdp credential = %+v (ok=%v)", rec, ok)
+	}
+	if _, ok := a.loadCredential("192.0.2.80:5900"); ok {
+		t.Errorf("unused oldAddr credential was not forgotten")
+	}
+
+	// When Remember is off, saving forgets stored password but keeps Username.
+	a.cfg.Remember = false
+	a.editComputer("rdp://192.0.2.82")
+	a.editForm.user = "onlyuser"
+	a.editForm.pass = "ignored"
+	a.saveEdit()
+	if _, ok := a.loadCredential("192.0.2.82:3389"); ok {
+		t.Errorf("credential should be forgotten when Remember is false")
+	}
+	if got := a.cfg.Computers["rdp://192.0.2.82"].Username; got != "onlyuser" {
+		t.Errorf("Username = %q, want onlyuser", got)
+	}
+}
+
+func TestEditDialogProtocolSwitchShowsRDPFields(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	ardServer := "ard://192.0.2.61"
+	a.cfg.Servers = []string{ardServer}
+	a.cfg.Computers[ardServer] = viewer.Computer{Name: "macbook", Username: "yibo"}
+	a.saveCredential("192.0.2.61:5900", credential{User: "yibo", Pass: "secret"})
+
+	a.editComputer(ardServer)
+	a.tt.Frame()
+	for _, want := range []string{"Name", "Protocol", "Server", "Username", "Password", "Remember password", "Changes apply at the next connection."} {
+		if !a.tt.HasText(want) {
+			t.Errorf("ARD edit dialog missing %q: %q", want, a.tt.Texts())
+		}
+	}
+	if a.tt.HasText("Resolution") || a.tt.HasText("Scale") {
+		t.Errorf("ARD edit dialog unexpectedly shows RDP fields: %q", a.tt.Texts())
+	}
+
+	// Switching protocol to RDP dynamically reveals RDP display settings.
+	a.editForm.proto = viewer.SchemeRDP
+	a.tt.Frame()
+	if !a.editIsRDP {
+		t.Errorf("editIsRDP = false after switching protocol to RDP")
+	}
+	for _, want := range []string{"Resolution", "Follow window", "Scale", "Follow this PC"} {
+		if !a.tt.HasText(want) {
+			t.Errorf("switched RDP edit dialog missing %q: %q", want, a.tt.Texts())
+		}
 	}
 }

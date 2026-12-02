@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,16 +42,49 @@ func sizeText(w, h int) string { return fmt.Sprintf("%d×%d", w, h) }
 // errBadSize is what a size outside 200-8192, or of an odd width, gets.
 var errBadSize = errors.New("bad size")
 
-// rdpForm is the Edit dialog's state: the friendly name, the resolution
-// choice (resFollow, resCustom or a size of rdpSizes), the typed width and
-// height, and the scale.
+// rdpForm is the Edit dialog's state: the friendly name, protocol, server,
+// credentials, and (for Remote Desktop) the resolution choice (resFollow,
+// resCustom or a size of rdpSizes), typed width and height, and scale.
 type rdpForm struct {
-	name string
-	res  string
-	w, h string
-	zoom int
+	name    string
+	proto   viewer.Scheme
+	server  string
+	user    string
+	pass    string
+	hasPass bool
+	res     string
+	w, h    string
+	zoom    int
 	// local is the "scale the picture on this PC" switch.
 	local bool
+}
+
+// splitServerField separates a saved server address into its protocol and
+// host/port field for the Edit dialog.
+func splitServerField(server string) (viewer.Scheme, string) {
+	s := strings.TrimSpace(server)
+	proto := viewer.SchemeVNC
+	if t, err := viewer.ParseURL(s); err == nil {
+		proto = t.Scheme
+	}
+	if _, rest, ok := strings.Cut(s, "://"); ok {
+		s = strings.TrimSpace(rest)
+	}
+	return proto, s
+}
+
+// targetScheme returns the effective protocol for the Edit form: if the
+// server field carries an explicit scheme, that wins; otherwise f.proto.
+func (f rdpForm) targetScheme() viewer.Scheme {
+	if strings.TrimSpace(f.server) != "" {
+		if t, err := viewer.ParseURL(addAddress(f.proto, f.server)); err == nil {
+			return t.Scheme
+		}
+	}
+	if f.proto != "" {
+		return f.proto
+	}
+	return viewer.SchemeVNC
 }
 
 // newRDPForm shows what is saved: width, height and scale of a computer.
@@ -98,15 +132,27 @@ func localDesktop(w, h, scale int32) (int32, int32) {
 	return min(max(w, 200), 8192), min(max(h, 200), 8192)
 }
 
-// editComputer opens the Edit dialog on server. Every host can be renamed
-// with a friendly name; Remote Desktop hosts also expose display settings.
+// editComputer opens the Edit dialog on server. Every host can edit its
+// friendly name, protocol, address, and credentials; Remote Desktop hosts
+// also expose display settings.
 func (a *app) editComputer(server string) {
 	c := a.cfg.Computers[server]
-	t, err := viewer.ParseURL(server)
 	f := newRDPForm(c.Width, c.Height, c.Scale, c.LocalScale)
 	f.name = c.Alias
+	f.proto, f.server = splitServerField(server)
+	f.user = c.Username
+	if a.cfg.Remember {
+		if t, err := viewer.ParseURL(server); err == nil {
+			if rec, ok := a.loadCredential(t.Addr()); ok {
+				f.hasPass = rec.Pass != ""
+				if f.user == "" && rec.User != "" {
+					f.user = rec.User
+				}
+			}
+		}
+	}
 	a.editFor = server
-	a.editIsRDP = err == nil && t.Scheme == viewer.SchemeRDP
+	a.editIsRDP = f.targetScheme() == viewer.SchemeRDP
 	a.editForm = f
 	a.editErr = ""
 	a.editOpen = true
@@ -124,8 +170,9 @@ func rdpTabName(server string, c viewer.Computer) string {
 	return server
 }
 
-// editView is the Edit dialog of a saved computer: its friendly name, and
-// for a Remote Desktop computer, the size of its desktop and its scale.
+// editView is the Edit dialog of a saved computer: its friendly name,
+// connection settings, and for a Remote Desktop computer, its desktop size
+// and scale.
 func (a *app) editView(c *ui.Context, k *colors) {
 	comp := a.cfg.Computers[a.editFor]
 	title := comp.DisplayName()
@@ -139,43 +186,70 @@ func (a *app) editView(c *ui.Context, k *colors) {
 	dialog(c, k, &a.editOpen, title, 420, func() {
 		ui.Text(c, title).FontSize(18).FontWeight(700).TextColor(k.text)
 		submit := false
-		ui.Field(c, locales.ComputerName(), func() {
-			submit = ui.TextInput(c, &a.editForm.name).Placeholder(placeholder).AutoFocus().Submitted()
+		isRDP := a.editForm.targetScheme() == viewer.SchemeRDP
+		a.editIsRDP = isRDP
+		ui.Scroll(c).Grow(1).MinHeight(0).Gap(12).Children(func() {
+			ui.Field(c, locales.ComputerName(), func() {
+				submit = ui.TextInput(c, &a.editForm.name).Placeholder(placeholder).AutoFocus().Submitted() || submit
+			})
+			ui.Field(c, locales.Protocol(), func() {
+				selectValue(c, &a.editForm.proto, addProtocols, protocolName)
+			})
+			ui.Field(c, locales.Server(), func() {
+				submit = ui.TextInput(c, &a.editForm.server).Placeholder(locales.ServerPlaceholder()).Submitted() || submit
+			})
+			ui.Field(c, locales.Username(), func() {
+				ui.TextInput(c, &a.editForm.user).Placeholder(locales.UsernamePlaceholder())
+			})
+			ui.Field(c, locales.Password(), func() {
+				in := ui.TextInput(c, &a.editForm.pass).Password()
+				if a.editForm.hasPass {
+					in.Placeholder(locales.KeepPassword())
+				}
+				submit = in.Submitted() || submit
+			})
+			if switchRow(c, k, locales.RememberPassword(), &a.cfg.Remember) {
+				a.applyRemember()
+				if !a.cfg.Remember {
+					a.editForm.hasPass = false
+				}
+			}
+			if isRDP {
+				ui.Field(c, locales.Resolution(), func() {
+					selectValue(c, &a.editForm.res, rdpResolutions, func(v string) string {
+						switch v {
+						case resFollow:
+							return locales.FollowWindow()
+						case resCustom:
+							return locales.CustomSize()
+						}
+						return v
+					})
+				})
+				if a.editForm.res == resCustom {
+					ui.Row(c).Gap(8).Children(func() {
+						ui.Field(c, locales.SizeWidth(), func() { ui.TextInput(c, &a.editForm.w) })
+						ui.Field(c, locales.SizeHeight(), func() { ui.TextInput(c, &a.editForm.h) })
+					})
+				}
+				ui.Field(c, locales.DesktopScale(), func() {
+					selectValue(c, &a.editForm.zoom, rdpScales, func(v int) string {
+						if v == 0 {
+							return locales.FollowThisPC()
+						}
+						return fmt.Sprintf("%d%%", v)
+					})
+				})
+				settingSwitch(c, k, locales.LocalScale(), locales.LocalScaleHint(), &a.editForm.local)
+			}
 		})
-		if a.editIsRDP {
-			ui.Field(c, locales.Resolution(), func() {
-				selectValue(c, &a.editForm.res, rdpResolutions, func(v string) string {
-					switch v {
-					case resFollow:
-						return locales.FollowWindow()
-					case resCustom:
-						return locales.CustomSize()
-					}
-					return v
-				})
-			})
-			if a.editForm.res == resCustom {
-				ui.Row(c).Gap(8).Children(func() {
-					ui.Field(c, locales.SizeWidth(), func() { ui.TextInput(c, &a.editForm.w) })
-					ui.Field(c, locales.SizeHeight(), func() { ui.TextInput(c, &a.editForm.h) })
-				})
-			}
-			ui.Field(c, locales.DesktopScale(), func() {
-				selectValue(c, &a.editForm.zoom, rdpScales, func(v int) string {
-					if v == 0 {
-						return locales.FollowThisPC()
-					}
-					return fmt.Sprintf("%d%%", v)
-				})
-			})
-			settingSwitch(c, k, locales.LocalScale(), locales.LocalScaleHint(), &a.editForm.local)
-			if a.editErr != "" {
-				ui.Text(c, a.editErr).FontSize(12.5).TextColor(k.danger).Wrap()
-			}
-			ui.Text(c, locales.AppliesNextConnection()).FontSize(12).TextColor(k.textFaint).Wrap()
+		if a.editErr != "" {
+			ui.Text(c, a.editErr).FontSize(12.5).TextColor(k.danger).Wrap()
 		}
+		ui.Text(c, locales.AppliesNextConnection()).FontSize(12).TextColor(k.textFaint).Wrap()
 		ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
 			if ui.Button(c, locales.Cancel()).Clicked() {
+				a.editForm.pass = ""
 				a.editOpen = false
 			}
 			if ui.PrimaryButton(c, locales.Save()).Clicked() || submit {
@@ -183,39 +257,136 @@ func (a *app) editView(c *ui.Context, k *colors) {
 			}
 		})
 	})
+	if !a.editOpen && a.editForm.pass != "" {
+		a.editForm.pass = ""
+	}
 }
 
 // saveEdit keeps the dialog's choices for the computer, or shows why not.
 func (a *app) saveEdit() {
-	c := a.cfg.Computers[a.editFor]
-	if a.editIsRDP {
-		w, h, scale, err := a.editForm.parse()
+	oldServer := a.editFor
+	if strings.TrimSpace(a.editForm.server) == "" {
+		a.editErr = "no host"
+		return
+	}
+	newServer := addAddress(a.editForm.proto, a.editForm.server)
+	newTarget, err := viewer.ParseURL(newServer)
+	if err != nil {
+		a.editErr = err.Error()
+		return
+	}
+	if newServer != oldServer {
+		_, inMap := a.cfg.Computers[newServer]
+		if slices.Contains(a.cfg.Servers, newServer) || inMap {
+			a.editErr = locales.ComputerAlreadyExists()
+			return
+		}
+	}
+	var w, h, scale int
+	if newTarget.Scheme == viewer.SchemeRDP {
+		w, h, scale, err = a.editForm.parse()
 		if err != nil {
 			a.editErr = locales.BadSize()
 			return
 		}
+	}
+
+	c := a.cfg.Computers[oldServer]
+	c.Alias = strings.TrimSpace(a.editForm.name)
+	c.Username = strings.TrimSpace(a.editForm.user)
+	if newTarget.Scheme == viewer.SchemeRDP {
 		c.Width, c.Height, c.Scale, c.LocalScale = w, h, scale, a.editForm.local
 	}
-	c.Alias = strings.TrimSpace(a.editForm.name)
-	a.cfg.Computers[a.editFor] = c
-	a.saveConfig()
+	if a.cfg.Computers == nil {
+		a.cfg.Computers = map[string]viewer.Computer{}
+	}
+	if newServer != oldServer {
+		a.cfg.RenameServer(oldServer, newServer)
+		a.cfg.Computers[newServer] = c
+		if b, ok := a.thumbs[oldServer]; ok {
+			a.thumbs[newServer] = b
+			delete(a.thumbs, oldServer)
+		}
+		oldPath := viewer.ThumbnailPath(a.dir, oldServer)
+		newPath := viewer.ThumbnailPath(a.dir, newServer)
+		if oldPath != newPath {
+			if _, err := os.Stat(oldPath); err == nil {
+				if err := os.Remove(newPath); err != nil && !os.IsNotExist(err) {
+					a.log.Warn("removing destination thumbnail", "err", err)
+				}
+				if err := os.Rename(oldPath, newPath); err != nil {
+					a.log.Warn("renaming the thumbnail", "err", err)
+				}
+			}
+		}
+		if a.server == oldServer {
+			a.server = newServer
+		}
+	} else {
+		a.cfg.Computers[oldServer] = c
+	}
+
+	var oldAddr string
+	if oldTarget, err := viewer.ParseURL(oldServer); err == nil {
+		oldAddr = oldTarget.Addr()
+	}
+	newAddr := newTarget.Addr()
+	addrInUse := func(addr string) bool {
+		for _, s := range a.cfg.Servers {
+			if t, err := viewer.ParseURL(s); err == nil && t.Addr() == addr {
+				return true
+			}
+		}
+		return false
+	}
+	if a.cfg.Remember {
+		var rec credential
+		if oldAddr != "" {
+			rec, _ = a.loadCredential(oldAddr)
+		}
+		rec.User = c.Username
+		if a.editForm.pass != "" {
+			rec.Pass = a.editForm.pass
+		}
+		if rec.Pass != "" {
+			a.saveCredential(newAddr, rec)
+		}
+		if oldAddr != "" && oldAddr != newAddr && !addrInUse(oldAddr) {
+			a.forgetCredential(oldAddr)
+		}
+	} else {
+		a.forgetCredential(newAddr)
+		if oldAddr != "" && oldAddr != newAddr && !addrInUse(oldAddr) {
+			a.forgetCredential(oldAddr)
+		}
+	}
+	a.editForm.pass = ""
+	a.credRows = nil
+
 	for _, t := range a.tabs {
-		if t.server != a.editFor {
+		if t.server != oldServer {
 			continue
 		}
-		if a.editIsRDP {
-			t.name = rdpTabName(a.editFor, c)
+		t.server = newServer
+		if t.rdp != nil || newTarget.Scheme == viewer.SchemeRDP {
+			t.name = rdpTabName(newServer, c)
 			if t.rdp != nil {
 				t.title = t.name + " - " + appName
 				if a.win != nil && t == a.active {
 					a.win.SetTitle(t.title)
 				}
+			} else if t.sess != nil {
+				a.setTitle(t, t.sess.Encrypted())
 			}
 		} else {
 			t.name = c.DisplayName()
 			a.setTitle(t, t.sess != nil && t.sess.Encrypted())
 		}
 	}
+	a.saveConfig()
+	a.editFor = newServer
+	a.editIsRDP = newTarget.Scheme == viewer.SchemeRDP
+	a.editErr = ""
 	a.editOpen = false
 }
 

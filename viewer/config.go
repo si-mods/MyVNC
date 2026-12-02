@@ -220,6 +220,24 @@ func (c *Config) RemoveServer(server string) {
 	delete(c.Computers, server)
 }
 
+// RenameServer updates a saved connection's address in place, keeping its
+// position in Servers and moving its card metadata to the new address.
+func (c *Config) RenameServer(oldServer, newServer string) {
+	if oldServer == newServer {
+		return
+	}
+	for i, s := range c.Servers {
+		if s == oldServer {
+			c.Servers[i] = newServer
+			break
+		}
+	}
+	if comp, ok := c.Computers[oldServer]; ok {
+		c.Computers[newServer] = comp
+		delete(c.Computers, oldServer)
+	}
+}
+
 // AutoSelect reports whether the encoding is "Auto".
 func (c *Config) AutoSelect() bool { return c.Encoding == "Auto" }
 
