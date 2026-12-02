@@ -3,6 +3,16 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.2.2
+
+- Edit full host connection settings: right-click any saved VNC, ARD, or Remote Desktop computer
+  card and choose **Edit…** to change its friendly name, protocol, server address, username,
+  password, and remember-password setting, matching the **Add computer** dialog. Switching the
+  protocol to Remote Desktop reveals desktop resolution and scaling options dynamically.
+- Address migration: changing a saved host's protocol or address preserves its card order,
+  metadata, thumbnail, saved credentials (without disturbing credentials shared by another host),
+  and open tab references.
+
 ## 0.2.1
 
 - Edit and rename every saved host: right-click any VNC, ARD, or Remote Desktop computer card
