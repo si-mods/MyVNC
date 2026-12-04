@@ -121,6 +121,12 @@ type Options struct {
 	// Handler.Clipboard, so a caller can tell Apple-originated text apart;
 	// on the Run goroutine.
 	OnAppleClipboard func(text string)
+	// PlainRFB forces the standard 3.8 handshake even with a Mac: no
+	// Apple extensions and no ARD session selection. A Mac at its login
+	// window refuses to select a session (there is no user session to
+	// hand over), so the viewer retries with this set and shows the login
+	// window instead of failing.
+	PlainRFB bool
 	// HighPerformance, when set, negotiates ARD High Performance with an
 	// ARD server: the picture comes as HEVC/H.264 over SRTP; see
 	// HighPerformance. nil is Standard mode.
@@ -414,7 +420,7 @@ func (c *Client) handshake(ctx context.Context) error {
 		return errors.New("rfb: reading version failed, not an RFB server?")
 	}
 	c.major, c.minor = major, minor
-	c.appleARD = major == 3 && minor == 889
+	c.appleARD = major == 3 && minor == 889 && !c.opt.PlainRFB
 	c.log.Info("rfb: server version", "version", fmt.Sprintf("%d.%d", major, minor), "ard", c.appleARD)
 	switch {
 	case c.before(3, 3):
@@ -490,6 +496,12 @@ func (c *Client) readServerInit() error {
 	return nil
 }
 
+// ErrSessionSelectionDenied is what an ARD server answers when it will not
+// hand over the selected session, as a Mac at its login window does: there
+// is no user session to choose, so the standard RFB handshake is the way
+// in (and shows the login window itself).
+var ErrSessionSelectionDenied = errors.New("rfb: session selection denied")
+
 func (c *Client) sessionSelect() error {
 	for {
 		size := c.rd.u16()
@@ -523,7 +535,7 @@ func (c *Client) sessionSelect() error {
 		case 0, 4:
 			return nil
 		}
-		return errors.New("rfb: session selection denied")
+		return ErrSessionSelectionDenied
 	}
 }
 

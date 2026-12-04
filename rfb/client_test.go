@@ -403,3 +403,26 @@ func TestARDSession(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A Mac at its login window refuses ARD session selection; PlainRFB sends
+// the standard 3.8 handshake instead, which asks nothing about sessions and
+// shows the login window itself.
+func TestPlainRFBSkipsAppleSessionSelection(t *testing.T) {
+	h := &testHandler{ev: make(chan event, 16)}
+	opt := Options{
+		PlainRFB:      true,
+		SecurityTypes: []uint32{SecTypeNone},
+		Decoders:      map[int32]pixel.Decoder{EncodingRaw: rawDecoder{}},
+	}
+	dialPipe(t, opt, h, func(s *fakeServer) {
+		s.send("RFB 003.889\n")
+		s.expect([]byte("RFB 003.008\n")) // not 3.889, so no Apple metadata
+		s.send([]byte{1, byte(SecTypeNone)})
+		s.expect([]byte{byte(SecTypeNone)})
+		s.send(uint32(0))   // SecurityResult
+		s.expect([]byte{0}) // not shared, no 0xc1
+		s.send(serverInit(4, 2, []byte("loginwindow")))
+		s.recvInit()
+		s.expect(framebufferUpdateRequest(false, 4, 2))
+	})
+}
