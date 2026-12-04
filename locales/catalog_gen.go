@@ -395,6 +395,70 @@ func (msgs Messages) ProtocolRDP() string {
 	return Catalog.Format(msgs.locale, "protocolRDP", nil)
 }
 
+// Authentication says "Authentication"
+// in the language the app shows.
+//
+// The Add computer and Edit dialogs' row that chooses how a VNC or Apple
+// Remote Desktop computer authenticates.
+func Authentication() string { return In(i18n.Locale()).Authentication() }
+
+// Authentication says "Authentication"
+// in the language of msgs.
+//
+// The Add computer and Edit dialogs' row that chooses how a VNC or Apple
+// Remote Desktop computer authenticates.
+func (msgs Messages) Authentication() string {
+	return Catalog.Format(msgs.locale, "authentication", nil)
+}
+
+// AuthAuto says "Follow the server"
+// in the language the app shows.
+//
+// Authentication choice: take the first security type the server offers,
+// which on a Mac is ARD before the VNC password.
+func AuthAuto() string { return In(i18n.Locale()).AuthAuto() }
+
+// AuthAuto says "Follow the server"
+// in the language of msgs.
+//
+// Authentication choice: take the first security type the server offers,
+// which on a Mac is ARD before the VNC password.
+func (msgs Messages) AuthAuto() string {
+	return Catalog.Format(msgs.locale, "authAuto", nil)
+}
+
+// AuthARD says "Apple Remote Management (ARD)"
+// in the language the app shows.
+//
+// Authentication choice: Apple's ARD DH exchange, which asks for the Mac's
+// account name and password.
+func AuthARD() string { return In(i18n.Locale()).AuthARD() }
+
+// AuthARD says "Apple Remote Management (ARD)"
+// in the language of msgs.
+//
+// Authentication choice: Apple's ARD DH exchange, which asks for the Mac's
+// account name and password.
+func (msgs Messages) AuthARD() string {
+	return Catalog.Format(msgs.locale, "authARD", nil)
+}
+
+// AuthVNC says "VNC password"
+// in the language the app shows.
+//
+// Authentication choice: the classic VNC password (security type 2), which
+// asks for a password only.
+func AuthVNC() string { return In(i18n.Locale()).AuthVNC() }
+
+// AuthVNC says "VNC password"
+// in the language of msgs.
+//
+// Authentication choice: the classic VNC password (security type 2), which
+// asks for a password only.
+func (msgs Messages) AuthVNC() string {
+	return Catalog.Format(msgs.locale, "authVNC", nil)
+}
+
 // Username says "Username"
 // in the language the app shows.
 func Username() string { return In(i18n.Locale()).Username() }

@@ -52,6 +52,31 @@ var SecTypesSecure = []uint32{
 	rfb.SecTypeX509None, rfb.SecTypeDH,
 }
 
+// The values of Computer.Auth: how a computer authenticates.
+const (
+	// AuthAuto follows the server's advertised order. A Mac advertises
+	// ARD first and its VNC password last, so it picks ARD.
+	AuthAuto = ""
+	// AuthARD is Apple's Remote Management DH exchange, which asks for
+	// the Mac's account name and password.
+	AuthARD = "ard"
+	// AuthVNC is the classic VNC password, which asks for a password
+	// only.
+	AuthVNC = "vnc"
+)
+
+// AuthSecTypes is the security allow-list auth pins; nil for AuthAuto,
+// which lets the server's order decide.
+func AuthSecTypes(auth string) []uint32 {
+	switch auth {
+	case AuthARD:
+		return []uint32{rfb.SecTypeDH}
+	case AuthVNC:
+		return []uint32{rfb.SecTypeVncAuth}
+	}
+	return nil
+}
+
 // NeedsUsername reports whether secType authenticates an account, not
 // just a password: ARD DH, Apple's Mac authentication, MS Logon II and
 // Plain all reject a login without the account name, unlike VncAuth.

@@ -258,17 +258,9 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 	}
 	// An explicit vnc://, ard:// or rdp:// scheme pins the protocol; a bare
 	// address stays VNC and Apple's dialect is still detected on the wire.
-	pinned := target.Scheme.SecurityTypes()
-	secTypes := a.secTypes
-	switch {
-	case a.cfg.SecureOnly:
-		secTypes = slices.DeleteFunc(slices.Clone(viewer.SecTypesSecure), func(st uint32) bool {
-			return (a.secTypes != nil && !slices.Contains(a.secTypes, st)) ||
-				(pinned != nil && !slices.Contains(pinned, st))
-		})
-	case pinned != nil:
-		secTypes = pinned
-	}
+	// The computer's own authentication choice outranks the scheme and
+	// loses only to the command line's -SecurityTypes.
+	secTypes := a.cfg.SecurityAllowList(server, a.secTypes, target.Scheme.SecurityTypes())
 	cfg, user, pass := a.cfg, a.user, t.pass
 	if t.user != "" {
 		user = t.user

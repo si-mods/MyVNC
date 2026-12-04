@@ -57,6 +57,9 @@ type rdpForm struct {
 	zoom    int
 	// local is the "scale the picture on this PC" switch.
 	local bool
+	// auth is the connection's authentication choice (viewer.AuthAuto,
+	// AuthARD or AuthVNC); Remote Desktop computers keep none.
+	auth string
 }
 
 // splitServerField separates a saved server address into its protocol and
@@ -141,6 +144,12 @@ func (a *app) editComputer(server string) {
 	f.name = c.Alias
 	f.proto, f.server = splitServerField(server)
 	f.user = c.Username
+	f.auth = c.Auth
+	switch f.auth {
+	case viewer.AuthARD, viewer.AuthVNC:
+	default:
+		f.auth = viewer.AuthAuto
+	}
 	if a.cfg.Remember {
 		if t, err := viewer.ParseURL(server); err == nil {
 			if rec, ok := a.loadCredential(t.Addr()); ok {
@@ -156,6 +165,21 @@ func (a *app) editComputer(server string) {
 	a.editForm = f
 	a.editErr = ""
 	a.editOpen = true
+}
+
+// authChoices are the authentication choices the Add computer and Edit
+// dialogs offer, in order.
+var authChoices = []string{viewer.AuthAuto, viewer.AuthARD, viewer.AuthVNC}
+
+// authName names one of authChoices for people.
+func authName(a string) string {
+	switch a {
+	case viewer.AuthARD:
+		return locales.AuthARD()
+	case viewer.AuthVNC:
+		return locales.AuthVNC()
+	}
+	return locales.AuthAuto()
 }
 
 // rdpTabName is the label of a Remote Desktop tab: the computer's display
@@ -208,6 +232,11 @@ func (a *app) editView(c *ui.Context, k *colors) {
 				}
 				submit = in.Submitted() || submit
 			})
+			if !isRDP {
+				ui.Field(c, locales.Authentication(), func() {
+					selectValue(c, &a.editForm.auth, authChoices, authName)
+				})
+			}
 			if switchRow(c, k, locales.RememberPassword(), &a.cfg.Remember) {
 				a.applyRemember()
 				if !a.cfg.Remember {
@@ -293,6 +322,9 @@ func (a *app) saveEdit() {
 	c.Username = strings.TrimSpace(a.editForm.user)
 	if newTarget.Scheme == viewer.SchemeRDP {
 		c.Width, c.Height, c.Scale, c.LocalScale = w, h, scale, a.editForm.local
+		c.Auth = ""
+	} else {
+		c.Auth = a.editForm.auth
 	}
 	if a.cfg.Computers == nil {
 		a.cfg.Computers = map[string]viewer.Computer{}

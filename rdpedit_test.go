@@ -73,6 +73,32 @@ func TestSaveEdit(t *testing.T) {
 	}
 }
 
+// The Edit dialog keeps the authentication choice of a VNC or ARD
+// computer, and a Remote Desktop computer keeps none.
+func TestSaveEditAuth(t *testing.T) {
+	a := newTestApp(t)
+	server := "192.0.2.61::5900"
+	a.cfg.Servers = []string{server}
+	a.cfg.Computers[server] = viewer.Computer{Auth: viewer.AuthVNC}
+	a.editComputer(server)
+	if a.editForm.auth != viewer.AuthVNC {
+		t.Fatalf("the form shows %q, want VNC", a.editForm.auth)
+	}
+	a.editForm.auth = viewer.AuthARD
+	a.saveEdit()
+	if got := a.cfg.Computers[server].Auth; got != viewer.AuthARD {
+		t.Errorf("saved %q, want ARD", got)
+	}
+	// Switching to Remote Desktop drops the choice: RDP has no VNC
+	// security types of its own.
+	a.editComputer(server)
+	a.editForm.proto, a.editForm.server = viewer.SchemeRDP, "192.0.2.62"
+	a.saveEdit()
+	if got := a.cfg.Computers["rdp://192.0.2.62"].Auth; got != "" {
+		t.Errorf("RDP kept the authentication choice: %q", got)
+	}
+}
+
 // A successful connection keeps the display choices of the computer.
 func TestConnectedKeepsDisplayChoices(t *testing.T) {
 	w := watchServer(t)
