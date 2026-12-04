@@ -72,6 +72,7 @@ type tab struct {
 
 	// Prompts of the connection goroutine.
 	authOpen           bool
+	authUserNeeded     bool // the negotiated type authenticates an account
 	authUser, authPass string
 	authMsg            string // why the account name is wanted, if it is
 	authReply          chan creds

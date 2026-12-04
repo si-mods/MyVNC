@@ -97,12 +97,17 @@ func authPrompt(c *ui.Context, t *tab) {
 			ui.Text(c, t.authMsg).FontSize(12).Wrap()
 		}
 		submit := false
-		ui.Field(c, locales.Username(), func() {
-			in := ui.TextInput(c, &t.authUser)
-			if t.authMsg != "" {
-				in.AutoFocus() // the account is what is missing
-			}
-		})
+		// Only the types that authenticate an account ask for one; a VNC
+		// password prompt with a username field reads as if both were
+		// needed, and a name typed there would be saved for nothing.
+		if t.authUserNeeded {
+			ui.Field(c, locales.Username(), func() {
+				in := ui.TextInput(c, &t.authUser)
+				if t.authMsg != "" {
+					in.AutoFocus() // the account is what is missing
+				}
+			})
+		}
 		ui.Field(c, locales.Password(), func() {
 			in := ui.TextInput(c, &t.authPass).Password()
 			if t.authMsg == "" {

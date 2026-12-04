@@ -152,7 +152,7 @@ func (a *app) editComputer(server string) {
 	}
 	if a.cfg.Remember {
 		if t, err := viewer.ParseURL(server); err == nil {
-			if rec, ok := a.loadCredential(t.Addr()); ok {
+			if rec, ok := a.loadCredential(t.Addr(), a.credKindOfServer(server)); ok {
 				f.hasPass = rec.Pass != ""
 				if f.user == "" && rec.User != "" {
 					f.user = rec.User
@@ -368,25 +368,37 @@ func (a *app) saveEdit() {
 		}
 		return false
 	}
+	kind := authKind(a.editForm.auth)
+	other := credAccount
+	if kind == credAccount {
+		other = credVNC
+	}
 	if a.cfg.Remember {
 		var rec credential
 		if oldAddr != "" {
-			rec, _ = a.loadCredential(oldAddr)
+			rec, _ = a.loadCredential(oldAddr, kind)
 		}
 		rec.User = c.Username
 		if a.editForm.pass != "" {
 			rec.Pass = a.editForm.pass
 		}
-		if rec.Pass != "" {
-			a.saveCredential(newAddr, rec)
-		}
+		// A renamed computer takes both records with it; the other
+		// authentication's password would otherwise be left behind.
+		moved, haveMoved := credential{}, false
 		if oldAddr != "" && oldAddr != newAddr && !addrInUse(oldAddr) {
-			a.forgetCredential(oldAddr)
+			moved, haveMoved = a.loadCredential(oldAddr, other)
+			a.forgetAllCredentials(oldAddr)
+		}
+		if rec.Pass != "" {
+			a.saveCredential(newAddr, kind, rec)
+		}
+		if haveMoved {
+			a.saveCredential(newAddr, other, moved)
 		}
 	} else {
-		a.forgetCredential(newAddr)
+		a.forgetAllCredentials(newAddr)
 		if oldAddr != "" && oldAddr != newAddr && !addrInUse(oldAddr) {
-			a.forgetCredential(oldAddr)
+			a.forgetAllCredentials(oldAddr)
 		}
 	}
 	a.editForm.pass = ""

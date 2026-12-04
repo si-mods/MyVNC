@@ -42,40 +42,92 @@ func decodeCredential(b []byte) (credential, bool) {
 	return credential{Pass: string(b)}, true
 }
 
-// loadCredential returns what is kept for addr, if anything.
-func (a *app) loadCredential(addr string) (credential, bool) {
+// credKind separates the two secrets one address can keep. Apple's
+// account authentication (ARD, Plain, MS Logon II) and the password-only
+// types (VNC auth, X509 + VNC auth) are different secrets for the same
+// server, and neither may stand in for the other: a Mac's account
+// password sent as a VNC password fails, and a stored VNC password
+// pre-fills an ARD login.
+type credKind int
+
+const (
+	credAccount credKind = iota // an account name and its password
+	credVNC                     // the VNC password, no account
+)
+
+// kindOf is the kind a negotiated security type authenticates with.
+func kindOf(secType uint32) credKind {
+	if viewer.NeedsUsername(secType) {
+		return credAccount
+	}
+	return credVNC
+}
+
+// authKind is the kind of the computer's pinned authentication choice;
+// auto and ARD are account kinds, so the records of earlier releases (all
+// kept as account records) stay in use.
+func authKind(auth string) credKind {
+	if auth == viewer.AuthVNC {
+		return credVNC
+	}
+	return credAccount
+}
+
+// secretKey is the record of addr for kind. Account records keep the key
+// of earlier releases, so a password saved before this separation still
+// loads for the account types it was meant for.
+func secretKey(addr string, kind credKind) string {
+	if kind == credVNC {
+		return "vnc password " + addr
+	}
+	return "password " + addr
+}
+
+// loadCredential returns what is kept for addr and kind, if anything.
+func (a *app) loadCredential(addr string, kind credKind) (credential, bool) {
 	if a.secrets == nil {
 		return credential{}, false
 	}
-	b, err := a.secrets.Get(secretKey(addr))
+	b, err := a.secrets.Get(secretKey(addr, kind))
 	if err != nil {
 		return credential{}, false
 	}
 	return decodeCredential(b)
 }
 
-// saveCredential keeps c for addr, replacing what was there.
-func (a *app) saveCredential(addr string, c credential) {
+// saveCredential keeps c for addr and kind, replacing what was there. A
+// VNC record keeps no account name: the type does not use one, and
+// keeping one would pre-fill an ARD login with it later.
+func (a *app) saveCredential(addr string, kind credKind, c credential) {
 	if a.secrets == nil || c.Pass == "" {
 		return
+	}
+	if kind == credVNC {
+		c.User = ""
 	}
 	b, err := json.Marshal(c)
 	if err != nil {
 		return
 	}
-	if err := a.secrets.Set(secretKey(addr), b); err != nil {
+	if err := a.secrets.Set(secretKey(addr, kind), b); err != nil {
 		a.log.Error("saving a credential", "addr", addr, "err", err)
 	}
 }
 
-// forgetCredential removes the record of addr, if any.
-func (a *app) forgetCredential(addr string) {
+// forgetCredential removes the record of addr and kind, if any.
+func (a *app) forgetCredential(addr string, kind credKind) {
 	if a.secrets == nil {
 		return
 	}
-	if err := a.secrets.Delete(secretKey(addr)); err != nil {
+	if err := a.secrets.Delete(secretKey(addr, kind)); err != nil {
 		a.log.Error("forgetting a credential", "addr", addr, "err", err)
 	}
+}
+
+// forgetAllCredentials removes both records of addr.
+func (a *app) forgetAllCredentials(addr string) {
+	a.forgetCredential(addr, credAccount)
+	a.forgetCredential(addr, credVNC)
 }
 
 // credRow is a server on the credentials page.
@@ -96,7 +148,7 @@ func (a *app) refreshCreds() {
 		}
 		r := credRow{server: server, addr: t.Addr(), user: a.cfg.Computers[server].Username}
 		if a.cfg.Remember {
-			if c, ok := a.loadCredential(r.addr); ok {
+			if c, ok := a.loadCredential(r.addr, a.credKindOfServer(server)); ok {
 				r.hasPass = c.Pass != ""
 				if c.User != "" {
 					r.user = c.User
@@ -106,6 +158,13 @@ func (a *app) refreshCreds() {
 		rows = append(rows, r)
 	}
 	a.credRows = rows
+}
+
+// credKindOfServer is the record the credentials page and the Edit dialog
+// show for server: the one its pinned authentication uses. Auto keeps the
+// account record, so a password saved for ARD still shows.
+func (a *app) credKindOfServer(server string) credKind {
+	return authKind(a.cfg.Computers[server].Auth)
 }
 
 // editCredential opens the editor on r.
@@ -125,15 +184,16 @@ func (a *app) saveCredEdit() {
 	c := a.cfg.Computers[a.credFor]
 	c.Username = strings.TrimSpace(a.credUser)
 	a.cfg.Computers[a.credFor] = c
+	kind := a.credKindOfServer(a.credFor)
 	if a.cfg.Remember {
-		rec, _ := a.loadCredential(addr)
+		rec, _ := a.loadCredential(addr, kind)
 		rec.User = c.Username
 		if a.credPass != "" {
 			rec.Pass = a.credPass
 		}
-		a.saveCredential(addr, rec) // nothing to keep without a password
+		a.saveCredential(addr, kind, rec) // nothing to keep without a password
 	} else {
-		a.forgetCredential(addr) // only the account name is kept
+		a.forgetAllCredentials(addr) // only the account name is kept
 	}
 	a.credPass, a.credRows = "", nil
 	a.saveConfig()
@@ -144,7 +204,7 @@ func (a *app) saveCredEdit() {
 func (a *app) forgetAllPasswords() {
 	for _, server := range a.cfg.Servers {
 		if t, err := viewer.ParseURL(server); err == nil {
-			a.forgetCredential(t.Addr())
+			a.forgetAllCredentials(t.Addr())
 		}
 	}
 	a.credRows = nil

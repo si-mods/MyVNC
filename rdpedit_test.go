@@ -536,7 +536,7 @@ func TestEditBasicInfoCredentials(t *testing.T) {
 	a.cfg.Servers = []string{vncServer, ardShared}
 	a.cfg.Computers[vncServer] = viewer.Computer{}
 	a.cfg.Computers[ardShared] = viewer.Computer{}
-	a.saveCredential("192.0.2.80:5900", credential{User: "saveduser", Pass: "keepme"})
+	a.saveCredential("192.0.2.80:5900", credAccount, credential{User: "saveduser", Pass: "keepme"})
 
 	// editComputer loads hasPass and falls back to stored username.
 	a.editComputer(vncServer)
@@ -552,10 +552,10 @@ func TestEditBasicInfoCredentials(t *testing.T) {
 	if a.editOpen || a.editErr != "" {
 		t.Fatalf("saveEdit failed: open=%v err=%q", a.editOpen, a.editErr)
 	}
-	if rec, ok := a.loadCredential("192.0.2.81:5900"); !ok || rec.User != "newuser" || rec.Pass != "keepme" {
+	if rec, ok := a.loadCredential("192.0.2.81:5900", credAccount); !ok || rec.User != "newuser" || rec.Pass != "keepme" {
 		t.Errorf("newAddr credential = %+v (ok=%v)", rec, ok)
 	}
-	if rec, ok := a.loadCredential("192.0.2.80:5900"); !ok || rec.Pass != "keepme" {
+	if rec, ok := a.loadCredential("192.0.2.80:5900", credAccount); !ok || rec.Pass != "keepme" {
 		t.Errorf("shared oldAddr credential should be kept: %+v (ok=%v)", rec, ok)
 	}
 
@@ -567,10 +567,10 @@ func TestEditBasicInfoCredentials(t *testing.T) {
 	a.editForm.user = "rdpuser"
 	a.editForm.pass = "brandnew"
 	a.saveEdit()
-	if rec, ok := a.loadCredential("192.0.2.82:3389"); !ok || rec.User != "rdpuser" || rec.Pass != "brandnew" {
+	if rec, ok := a.loadCredential("192.0.2.82:3389", credAccount); !ok || rec.User != "rdpuser" || rec.Pass != "brandnew" {
 		t.Errorf("rdp credential = %+v (ok=%v)", rec, ok)
 	}
-	if _, ok := a.loadCredential("192.0.2.80:5900"); ok {
+	if _, ok := a.loadCredential("192.0.2.80:5900", credAccount); ok {
 		t.Errorf("unused oldAddr credential was not forgotten")
 	}
 
@@ -580,7 +580,7 @@ func TestEditBasicInfoCredentials(t *testing.T) {
 	a.editForm.user = "onlyuser"
 	a.editForm.pass = "ignored"
 	a.saveEdit()
-	if _, ok := a.loadCredential("192.0.2.82:3389"); ok {
+	if _, ok := a.loadCredential("192.0.2.82:3389", credAccount); ok {
 		t.Errorf("credential should be forgotten when Remember is false")
 	}
 	if got := a.cfg.Computers["rdp://192.0.2.82"].Username; got != "onlyuser" {
@@ -594,7 +594,7 @@ func TestEditDialogProtocolSwitchShowsRDPFields(t *testing.T) {
 	ardServer := "ard://192.0.2.61"
 	a.cfg.Servers = []string{ardServer}
 	a.cfg.Computers[ardServer] = viewer.Computer{Name: "macbook", Username: "yibo"}
-	a.saveCredential("192.0.2.61:5900", credential{User: "yibo", Pass: "secret"})
+	a.saveCredential("192.0.2.61:5900", credAccount, credential{User: "yibo", Pass: "secret"})
 
 	a.editComputer(ardServer)
 	a.tt.Frame()

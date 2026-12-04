@@ -197,8 +197,6 @@ func errorText(err error) string {
 	return err.Error()
 }
 
-func secretKey(addr string) string { return "password " + addr }
-
 func (a *app) connect() { a.open(strings.TrimSpace(a.server)) }
 
 // open connects to server in a new tab, or shows the tab open for it.
@@ -305,8 +303,10 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 						return "", "", err
 					}
 				}
+				kind := kindOf(st)
+				t.authUserNeeded = viewer.NeedsUsername(st)
 				if pass == "" && useStore {
-					if c, ok := a.loadCredential(addr); ok {
+					if c, ok := a.loadCredential(addr, kind); ok {
 						if c.User != "" {
 							user = c.User
 						}
@@ -366,7 +366,7 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 			s, err = viewer.Connect(ctx, addr, opt, cfg.DecoderMode(), a.post)
 		}
 		if err == nil && used != "" && cfg.Remember {
-			a.saveCredential(addr, credential{User: usedUser, Pass: used})
+			a.saveCredential(addr, kindOf(s.SecurityType()), credential{User: usedUser, Pass: used})
 		}
 		if ctx.Err() != nil && err != nil {
 			err = nil // canceled
@@ -594,7 +594,7 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 		user = c.Username
 	}
 	if pass == "" && a.cfg.Remember {
-		if c, ok := a.loadCredential(addr); ok {
+		if c, ok := a.loadCredential(addr, credAccount); ok {
 			if c.User != "" {
 				user = c.User
 			}
@@ -647,7 +647,7 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 				// The control authenticates by itself; once it says it is
 				// in, the account it was given is the one that worked.
 				if connected && a.cfg.Remember && pass != "" && slices.Contains(a.cfg.Servers, server) {
-					a.saveCredential(addr, credential{User: account, Pass: pass})
+					a.saveCredential(addr, credAccount, credential{User: account, Pass: pass})
 					c := a.cfg.Computers[server]
 					c.Username, c.Last = account, time.Now()
 					a.cfg.Computers[server] = c
