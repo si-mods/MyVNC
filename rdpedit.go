@@ -222,9 +222,11 @@ func (a *app) editView(c *ui.Context, k *colors) {
 			ui.Field(c, locales.Server(), func() {
 				submit = ui.TextInput(c, &a.editForm.server).Placeholder(locales.ServerPlaceholder()).Submitted() || submit
 			})
-			ui.Field(c, locales.Username(), func() {
-				ui.TextInput(c, &a.editForm.user).Placeholder(locales.UsernamePlaceholder())
-			})
+			if isRDP || authKind(a.editForm.auth) != credVNC {
+				ui.Field(c, locales.Username(), func() {
+					ui.TextInput(c, &a.editForm.user).Placeholder(locales.UsernamePlaceholder())
+				})
+			}
 			ui.Field(c, locales.Password(), func() {
 				in := ui.TextInput(c, &a.editForm.pass).Password()
 				if a.editForm.hasPass {

@@ -212,13 +212,20 @@ func (a *app) addView(c *ui.Context, k *colors) {
 		ui.Field(c, locales.Server(), func() {
 			submit = ui.TextInput(c, &a.server).Placeholder(locales.ServerPlaceholder()).AutoFocus().Submitted() || submit
 		})
-		ui.Field(c, locales.Username(), func() {
-			ui.TextInput(c, &a.user).Placeholder(locales.UsernamePlaceholder())
-		})
+		// The Username field only makes sense for an authentication that
+		// takes an account: VNC's password has none, and showing the field
+		// there reads as if the server wanted a name.
+		target, terr := viewer.ParseURL(addAddress(a.proto, a.server))
+		hideUser := terr == nil && target.Scheme != viewer.SchemeRDP && authKind(a.auth) == credVNC
+		if !hideUser {
+			ui.Field(c, locales.Username(), func() {
+				ui.TextInput(c, &a.user).Placeholder(locales.UsernamePlaceholder())
+			})
+		}
 		ui.Field(c, locales.Password(), func() {
 			submit = ui.TextInput(c, &a.pass).Password().Submitted() || submit
 		})
-		if t, err := viewer.ParseURL(addAddress(a.proto, a.server)); err != nil || t.Scheme != viewer.SchemeRDP {
+		if hideUser || terr != nil || target.Scheme != viewer.SchemeRDP {
 			ui.Field(c, locales.Authentication(), func() {
 				selectValue(c, &a.auth, authChoices, authName)
 			})
