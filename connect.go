@@ -189,6 +189,7 @@ func errorText(err error) string {
 		{errUnencryptedCanceled, locales.ErrUnencryptedCanceled},
 		{errHostKeyRejected, locales.ErrHostKeyRejected},
 		{errCertRejected, locales.ErrCertRejected},
+		{rfb.ErrSessionSelectionCanceled, locales.ErrSessionCanceled},
 	} {
 		if errors.Is(err, e.err) {
 			return e.say()
@@ -279,14 +280,26 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 		var fromStore, typed, warned bool
 		useStore := cfg.Remember
 		var secType atomic.Uint32
+		clientName, _ := os.Hostname()
 		opt := rfb.Options{
 			Username:      user,
+			ClientName:    clientName,
 			Shared:        cfg.Shared,
 			Encodings:     cfg.EncodingList(),
 			AutoSelect:    cfg.AutoSelect(),
 			Logger:        lg,
 			MaxClipboard:  cfg.ClipboardKiB << 10,
 			SecurityTypes: secTypes,
+			OnWaitingForApproval: func(string) {
+				a.post(func() {
+					if t.connecting {
+						t.step = locales.StepWaitingApproval
+					}
+				})
+			},
+			ChooseSession: func(req rfb.SessionRequest) (rfb.SessionAnswer, error) {
+				return a.chooseSession(ctx, t, req)
+			},
 			OnSecurityType: func(st uint32) {
 				secType.Store(st)
 				a.post(func() {
@@ -446,6 +459,35 @@ func (a *app) verifyHostKey(ctx context.Context, t *tab, addr string, key []byte
 		return errHostKeyRejected
 	}
 	return a.known.Add(addr, key)
+}
+
+// chooseSession answers a Mac's ARD session selection prompt. When only one
+// choice is available it is taken directly; when both sharing the console
+// and opening a separate session are offered, the user chooses.
+func (a *app) chooseSession(ctx context.Context, t *tab, req rfb.SessionRequest) (rfb.SessionAnswer, error) {
+	switch {
+	case req.CanShareConsole && !req.CanOwn:
+		return rfb.SessionAnswer{Choice: rfb.SessionShareConsole}, nil
+	case !req.CanShareConsole && req.CanOwn:
+		return rfb.SessionAnswer{Choice: rfb.SessionOwn}, nil
+	case !req.CanShareConsole && !req.CanOwn:
+		return rfb.SessionAnswer{}, rfb.ErrSessionSelectionDenied
+	}
+	i, err := ask(a, ctx, func() {
+		t.sessOpen = true
+		t.sessMsg = locales.SessionSelectMessage(req.ConsoleUser)
+	}, &t.sessReply)
+	if err != nil {
+		return rfb.SessionAnswer{}, err
+	}
+	switch i {
+	case 1:
+		return rfb.SessionAnswer{Choice: rfb.SessionShareConsole}, nil
+	case 2:
+		return rfb.SessionAnswer{Choice: rfb.SessionOwn}, nil
+	default:
+		return rfb.SessionAnswer{Choice: rfb.SessionCancel}, nil
+	}
 }
 
 // verifyCert asks about a certificate that failed verification, unless

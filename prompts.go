@@ -176,4 +176,6 @@ func (a *app) tabPrompts(c *ui.Context, t *tab) {
 		locales.DontConnect(), locales.AlwaysForServer(), locales.Continue())
 	answer(c, &t.certOpen, &t.certReply, locales.CertTitle(), t.certMsg,
 		locales.Reject(), locales.AlwaysAccept(), locales.AcceptOnce())
+	answer(c, &t.sessOpen, &t.sessReply, locales.SessionSelectTitle(), t.sessMsg,
+		locales.Cancel(), locales.SessionShareDisplay(), locales.SessionOwn())
 }

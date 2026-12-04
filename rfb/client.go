@@ -127,6 +127,18 @@ type Options struct {
 	// hand over), so the viewer retries with this set and shows the login
 	// window instead of failing.
 	PlainRFB bool
+	// ClientName is sent to the server during ARD session selection so
+	// the console user knows who is requesting access. Empty falls back
+	// to Username, then "MyVNC".
+	ClientName string
+	// ChooseSession is called during an ARD handshake when the Mac asks
+	// whether to share the console display or open a separate session.
+	// When nil, the client picks ShareConsole if offered, else Own, else
+	// returns ErrSessionSelectionDenied.
+	ChooseSession func(req SessionRequest) (SessionAnswer, error)
+	// OnWaitingForApproval, when set, is called just before waiting on
+	// the console user to approve a ShareConsole request.
+	OnWaitingForApproval func(consoleUser string)
 	// HighPerformance, when set, negotiates ARD High Performance with an
 	// ARD server: the picture comes as HEVC/H.264 over SRTP; see
 	// HighPerformance. nil is Standard mode.
@@ -478,7 +490,7 @@ func (c *Client) readServerInit() error {
 	if c.rd.err != nil {
 		return c.rd.err
 	}
-	if c.appleARD && len(name) >= 22 && name[0] == 0 {
+	if c.appleARD && len(name) >= 22 && name[0] == 0 && name[1] == 0 {
 		c.ardFlags = uint32(name[2])<<24 | uint32(name[3])<<16 | uint32(name[4])<<8 | uint32(name[5])
 		copy(c.ardCommands[:], name[6:22])
 		c.log.Info("rfb: server commands", "bitmap", fmt.Sprintf("% x", c.ardCommands))
@@ -496,46 +508,143 @@ func (c *Client) readServerInit() error {
 	return nil
 }
 
+// SessionChoice is how a client answers an ARD session selection prompt.
+type SessionChoice int
+
+const (
+	SessionCancel SessionChoice = iota
+	SessionShareConsole
+	SessionOwn
+)
+
+// SessionRequest describes the choices a Mac offers during ARD session
+// selection (when another user is at the console, or after VNC auth).
+type SessionRequest struct {
+	ConsoleUser      string
+	CanShareConsole  bool
+	CanOwn           bool
+	ApprovalRequired bool // true when ShareConsole waits for console user approval
+}
+
+// SessionAnswer is the client's reply to a SessionRequest. Username and
+// Password are used only for SessionOwn and fall back to the handshake
+// credentials when empty.
+type SessionAnswer struct {
+	Choice   SessionChoice
+	Username string
+	Password string
+}
+
 // ErrSessionSelectionDenied is what an ARD server answers when it will not
 // hand over the selected session, as a Mac at its login window does: there
 // is no user session to choose, so the standard RFB handshake is the way
 // in (and shows the login window itself).
 var ErrSessionSelectionDenied = errors.New("rfb: session selection denied")
 
+// ErrSessionSelectionCanceled is returned when the user cancels ARD session
+// selection instead of picking a session.
+var ErrSessionSelectionCanceled = errors.New("rfb: session selection canceled")
+
 func (c *Client) sessionSelect() error {
-	for {
-		size := c.rd.u16()
-		if c.rd.err == nil && size < 10 {
-			return errors.New("rfb: invalid ARD session info")
-		}
-		c.rd.u16()
-		c.rd.u32()
-		c.rd.u32()
-		user := c.rd.bytes(int(size) - 10)
-		if c.rd.err != nil {
-			return c.rd.err
-		}
-		if err := c.write(ardSessionCommand(user)); err != nil {
+	size := c.rd.u16()
+	if c.rd.err == nil && size < 11 {
+		return errors.New("rfb: invalid ARD session info")
+	}
+	payload := c.rd.bytes(int(size))
+	if c.rd.err != nil {
+		return c.rd.err
+	}
+	flags := be.Uint32(payload[2:6])
+	consoleUser, _, _ := strings.Cut(string(payload[10:]), "\x00")
+	// Bit 1 (0x02) shares the console without asking; bit 0 (0x01) shares
+	// with console-user approval. Bit 2 (0x04) offers a separate virtual
+	// session, unless bit 3 (0x08) vetoes it.
+	req := SessionRequest{
+		ConsoleUser:      consoleUser,
+		CanShareConsole:  flags&3 != 0,
+		CanOwn:           flags&0xc == 4 && c.ardKey != nil,
+		ApprovalRequired: flags&2 == 0,
+	}
+	c.log.Info("rfb: ARD session selection", "console", consoleUser, "flags", fmt.Sprintf("%#x", flags),
+		"canShare", req.CanShareConsole, "canOwn", req.CanOwn, "approval", req.ApprovalRequired)
+
+	var ans SessionAnswer
+	if c.opt.ChooseSession != nil {
+		var err error
+		ans, err = c.opt.ChooseSession(req)
+		if err != nil {
 			return err
 		}
+	} else {
+		switch {
+		case req.CanShareConsole:
+			ans.Choice = SessionShareConsole
+		case req.CanOwn:
+			ans.Choice = SessionOwn
+		default:
+			return ErrSessionSelectionDenied
+		}
+	}
 
-		size = c.rd.u16()
-		if c.rd.err == nil && size < 6 {
-			return errors.New("rfb: invalid ARD session result")
+	clientName := c.opt.ClientName
+	if clientName == "" {
+		clientName = c.user
+	}
+	if clientName == "" {
+		clientName = "MyVNC"
+	}
+
+	var msg []byte
+	switch ans.Choice {
+	case SessionShareConsole:
+		if !req.CanShareConsole {
+			return ErrSessionSelectionDenied
 		}
-		c.rd.u16()
-		status := c.rd.u32()
-		c.rd.skip(int64(size) - 6)
-		if c.rd.err != nil {
-			return c.rd.err
+		if req.ApprovalRequired && c.opt.OnWaitingForApproval != nil {
+			c.opt.OnWaitingForApproval(consoleUser)
 		}
-		switch status {
-		case 2, 3:
-			continue
-		case 0, 4:
-			return nil
+		msg = ardSessionShare(clientName, !req.ApprovalRequired)
+	case SessionOwn:
+		if !req.CanOwn || c.ardKey == nil {
+			return ErrSessionSelectionDenied
 		}
+		user, pass := ans.Username, ans.Password
+		if user == "" {
+			user = c.user
+		}
+		if pass == "" {
+			pass = c.pass
+		}
+		if len(user) > 63 {
+			return errors.New("rfb: username is too long for ARD session selection")
+		}
+		if len(pass) > 63 {
+			return errors.New("rfb: password is too long for ARD session selection")
+		}
+		msg = ardSessionOwn(clientName, *c.ardKey, user, pass)
+	default:
+		return ErrSessionSelectionCanceled
+	}
+
+	if err := c.write(msg); err != nil {
+		return err
+	}
+
+	rsize := c.rd.u16()
+	if c.rd.err == nil && rsize < 3 {
+		return errors.New("rfb: invalid ARD session result")
+	}
+	res := c.rd.bytes(int(rsize))
+	if c.rd.err != nil {
+		return c.rd.err
+	}
+	switch res[2] {
+	case 0:
+		return nil
+	case 1:
 		return ErrSessionSelectionDenied
+	default:
+		return fmt.Errorf("%w (status %d)", ErrSessionSelectionDenied, res[2])
 	}
 }
 

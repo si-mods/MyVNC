@@ -1911,6 +1911,16 @@ func (msgs Messages) StepAuthenticating() string {
 	return Catalog.Format(msgs.locale, "stepAuthenticating", nil)
 }
 
+// StepWaitingApproval says "Waiting for approval…"
+// in the language the app shows.
+func StepWaitingApproval() string { return In(i18n.Locale()).StepWaitingApproval() }
+
+// StepWaitingApproval says "Waiting for approval…"
+// in the language of msgs.
+func (msgs Messages) StepWaitingApproval() string {
+	return Catalog.Format(msgs.locale, "stepWaitingApproval", nil)
+}
+
 // StepFirstFrame says "Waiting for the first frame…"
 // in the language the app shows.
 func StepFirstFrame() string { return In(i18n.Locale()).StepFirstFrame() }
@@ -2593,6 +2603,56 @@ func ErrCertRejected() string { return In(i18n.Locale()).ErrCertRejected() }
 // in the language of msgs.
 func (msgs Messages) ErrCertRejected() string {
 	return Catalog.Format(msgs.locale, "errCertRejected", nil)
+}
+
+// ErrSessionCanceled says "Session selection canceled."
+// in the language the app shows.
+func ErrSessionCanceled() string { return In(i18n.Locale()).ErrSessionCanceled() }
+
+// ErrSessionCanceled says "Session selection canceled."
+// in the language of msgs.
+func (msgs Messages) ErrSessionCanceled() string {
+	return Catalog.Format(msgs.locale, "errSessionCanceled", nil)
+}
+
+// SessionSelectTitle says "Select session"
+// in the language the app shows.
+func SessionSelectTitle() string { return In(i18n.Locale()).SessionSelectTitle() }
+
+// SessionSelectTitle says "Select session"
+// in the language of msgs.
+func (msgs Messages) SessionSelectTitle() string {
+	return Catalog.Format(msgs.locale, "sessionSelectTitle", nil)
+}
+
+// SessionSelectMessage says "{user} is currently signed in on this Mac. Share their display or sign in to your own session."
+// in the language the app shows.
+func SessionSelectMessage(user string) string { return In(i18n.Locale()).SessionSelectMessage(user) }
+
+// SessionSelectMessage says "{user} is currently signed in on this Mac. Share their display or sign in to your own session."
+// in the language of msgs.
+func (msgs Messages) SessionSelectMessage(user string) string {
+	return Catalog.Format(msgs.locale, "sessionSelectMessage", map[string]any{"user": user})
+}
+
+// SessionShareDisplay says "Share display"
+// in the language the app shows.
+func SessionShareDisplay() string { return In(i18n.Locale()).SessionShareDisplay() }
+
+// SessionShareDisplay says "Share display"
+// in the language of msgs.
+func (msgs Messages) SessionShareDisplay() string {
+	return Catalog.Format(msgs.locale, "sessionShareDisplay", nil)
+}
+
+// SessionOwn says "Own session"
+// in the language the app shows.
+func SessionOwn() string { return In(i18n.Locale()).SessionOwn() }
+
+// SessionOwn says "Own session"
+// in the language of msgs.
+func (msgs Messages) SessionOwn() string {
+	return Catalog.Format(msgs.locale, "sessionOwn", nil)
 }
 
 // WindowMinimize says "Minimize"
