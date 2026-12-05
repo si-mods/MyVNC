@@ -72,6 +72,7 @@ type tab struct {
 
 	// Prompts of the connection goroutine.
 	authOpen           bool
+	authUserNeeded     bool // the negotiated type authenticates an account
 	authUser, authPass string
 	authMsg            string // why the account name is wanted, if it is
 	authReply          chan creds
@@ -84,6 +85,9 @@ type tab struct {
 	certOpen           bool
 	certMsg            string
 	certReply          chan int
+	sessOpen           bool
+	sessMsg            string
+	sessReply          chan int
 
 	// ARD file transfer (#43).
 	dlOpen      bool
@@ -110,7 +114,7 @@ func (a *app) has(t *tab) bool { return slices.Contains(a.tabs, t) }
 // waiting reports whether t's connection waits for an answer the user
 // has not seen while t was in the background.
 func (t *tab) waiting() bool {
-	return t.authOpen || t.keyOpen || t.warnOpen || t.certOpen || t.xfers.Asking() != nil
+	return t.authOpen || t.keyOpen || t.warnOpen || t.certOpen || t.sessOpen || t.xfers.Asking() != nil
 }
 
 // failed reports whether t shows an error: no session, no attempt, no

@@ -80,14 +80,16 @@ func DHAuth(r io.Reader, w io.Writer, rand io.Reader,
 		return key, errors.New("ard: password is too long")
 	}
 	copy(cred[64:], pass+"\x00")
-	encryptECB(key, cred)
+	EncryptECB(key, cred)
 
 	out := append(cred, B.FillBytes(make([]byte, keyLength))...)
 	_, err = w.Write(out)
 	return key, err
 }
 
-func encryptECB(key [16]byte, buf []byte) {
+// EncryptECB encrypts buf in place with AES-128-ECB (16-byte blocks), used
+// for DH authentication credentials and ARD session selection credentials.
+func EncryptECB(key [16]byte, buf []byte) {
 	c, _ := aes.NewCipher(key[:])
 	for i := 0; i+16 <= len(buf); i += 16 {
 		c.Encrypt(buf[i:i+16], buf[i:i+16])

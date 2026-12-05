@@ -172,6 +172,16 @@ func connect(opt rfb.Options, dec mf.Mode, post func(func()), dial func(rfb.Opti
 		opt.HighPerformance = &hp
 	}
 	c, err := dial(opt, s)
+	if errors.Is(err, rfb.ErrSessionSelectionDenied) && !opt.PlainRFB {
+		// A Mac at its login window has no user session to hand over and
+		// refuses the ARD selection. The standard 3.8 handshake works and
+		// shows the login window, where the user can sign in.
+		if opt.Logger != nil {
+			opt.Logger.Info("rfb: the Mac refused ARD session selection; reconnecting as a plain RFB session")
+		}
+		opt.PlainRFB = true
+		c, err = dial(opt, s)
+	}
 	if err != nil {
 		if s.video != nil {
 			s.video.close()

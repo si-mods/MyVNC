@@ -278,11 +278,27 @@ func ardPasteboard(s string) []byte {
 	return ardPasteboardMessage(archive)
 }
 
-func ardSessionCommand(user []byte) []byte {
-	b := []byte{0, 72, 0, 1, 0, 0, 0, 0, 1, 0}
-	var name [64]byte
-	copy(name[:], user)
-	return append(b, name[:]...)
+func ardSessionShare(clientName string, noApproval bool) []byte {
+	body := make([]byte, 72)
+	be.PutUint16(body, 1)
+	if noApproval {
+		body[6] = 1
+	}
+	copy(body[8:71], clientName)
+	return append(be.AppendUint16(nil, uint16(len(body))), body...)
+}
+
+func ardSessionOwn(clientName string, key [16]byte, user, pass string) []byte {
+	body := make([]byte, 200)
+	be.PutUint16(body, 2)
+	body[6] = 2
+	copy(body[8:71], clientName)
+	var cred [128]byte
+	copy(cred[:63], user)
+	copy(cred[64:127], pass)
+	ard.EncryptECB(key, cred[:])
+	copy(body[0x48:], cred[:])
+	return append(be.AppendUint16(nil, uint16(len(body))), body...)
 }
 
 func ardSetEncryption(ack bool) []byte {

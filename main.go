@@ -46,6 +46,10 @@ type app struct {
 	secTypes []uint32 // nil for the default
 	mods     keymap.Modifier
 
+	// auth is the Add computer dialog's authentication choice, kept for
+	// the next computer added (viewer.AuthAuto, AuthARD or AuthVNC).
+	auth string
+
 	// The home and connecting views.
 	server, user, pass string
 	proto              viewer.Scheme // the Add computer dialog's protocol
@@ -141,7 +145,7 @@ func newApp(dir string) *app {
 		dir: dir, known: &viewer.KnownHosts{Path: filepath.Join(dir, "known_hosts.json")},
 		log: slog.New(slog.DiscardHandler), focused: true,
 		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{},
-		wheelNow: time.Now, proto: viewer.SchemeVNC,
+		wheelNow: time.Now, proto: viewer.SchemeVNC, auth: viewer.AuthAuto,
 		secrets: mygo.Secrets,
 	}
 	a.initTouch()
