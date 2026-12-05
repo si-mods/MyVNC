@@ -395,6 +395,70 @@ func (msgs Messages) ProtocolRDP() string {
 	return Catalog.Format(msgs.locale, "protocolRDP", nil)
 }
 
+// Authentication says "Authentication"
+// in the language the app shows.
+//
+// The Add computer and Edit dialogs' row that chooses how a VNC or Apple
+// Remote Desktop computer authenticates.
+func Authentication() string { return In(i18n.Locale()).Authentication() }
+
+// Authentication says "Authentication"
+// in the language of msgs.
+//
+// The Add computer and Edit dialogs' row that chooses how a VNC or Apple
+// Remote Desktop computer authenticates.
+func (msgs Messages) Authentication() string {
+	return Catalog.Format(msgs.locale, "authentication", nil)
+}
+
+// AuthAuto says "Follow the server"
+// in the language the app shows.
+//
+// Authentication choice: take the first security type the server offers,
+// which on a Mac is ARD before the VNC password.
+func AuthAuto() string { return In(i18n.Locale()).AuthAuto() }
+
+// AuthAuto says "Follow the server"
+// in the language of msgs.
+//
+// Authentication choice: take the first security type the server offers,
+// which on a Mac is ARD before the VNC password.
+func (msgs Messages) AuthAuto() string {
+	return Catalog.Format(msgs.locale, "authAuto", nil)
+}
+
+// AuthARD says "Apple Remote Management (ARD)"
+// in the language the app shows.
+//
+// Authentication choice: Apple's ARD DH exchange, which asks for the Mac's
+// account name and password.
+func AuthARD() string { return In(i18n.Locale()).AuthARD() }
+
+// AuthARD says "Apple Remote Management (ARD)"
+// in the language of msgs.
+//
+// Authentication choice: Apple's ARD DH exchange, which asks for the Mac's
+// account name and password.
+func (msgs Messages) AuthARD() string {
+	return Catalog.Format(msgs.locale, "authARD", nil)
+}
+
+// AuthVNC says "VNC password"
+// in the language the app shows.
+//
+// Authentication choice: the classic VNC password (security type 2), which
+// asks for a password only.
+func AuthVNC() string { return In(i18n.Locale()).AuthVNC() }
+
+// AuthVNC says "VNC password"
+// in the language of msgs.
+//
+// Authentication choice: the classic VNC password (security type 2), which
+// asks for a password only.
+func (msgs Messages) AuthVNC() string {
+	return Catalog.Format(msgs.locale, "authVNC", nil)
+}
+
 // Username says "Username"
 // in the language the app shows.
 func Username() string { return In(i18n.Locale()).Username() }
@@ -1847,6 +1911,16 @@ func (msgs Messages) StepAuthenticating() string {
 	return Catalog.Format(msgs.locale, "stepAuthenticating", nil)
 }
 
+// StepWaitingApproval says "Waiting for approval…"
+// in the language the app shows.
+func StepWaitingApproval() string { return In(i18n.Locale()).StepWaitingApproval() }
+
+// StepWaitingApproval says "Waiting for approval…"
+// in the language of msgs.
+func (msgs Messages) StepWaitingApproval() string {
+	return Catalog.Format(msgs.locale, "stepWaitingApproval", nil)
+}
+
 // StepFirstFrame says "Waiting for the first frame…"
 // in the language the app shows.
 func StepFirstFrame() string { return In(i18n.Locale()).StepFirstFrame() }
@@ -2529,6 +2603,56 @@ func ErrCertRejected() string { return In(i18n.Locale()).ErrCertRejected() }
 // in the language of msgs.
 func (msgs Messages) ErrCertRejected() string {
 	return Catalog.Format(msgs.locale, "errCertRejected", nil)
+}
+
+// ErrSessionCanceled says "Session selection canceled."
+// in the language the app shows.
+func ErrSessionCanceled() string { return In(i18n.Locale()).ErrSessionCanceled() }
+
+// ErrSessionCanceled says "Session selection canceled."
+// in the language of msgs.
+func (msgs Messages) ErrSessionCanceled() string {
+	return Catalog.Format(msgs.locale, "errSessionCanceled", nil)
+}
+
+// SessionSelectTitle says "Select session"
+// in the language the app shows.
+func SessionSelectTitle() string { return In(i18n.Locale()).SessionSelectTitle() }
+
+// SessionSelectTitle says "Select session"
+// in the language of msgs.
+func (msgs Messages) SessionSelectTitle() string {
+	return Catalog.Format(msgs.locale, "sessionSelectTitle", nil)
+}
+
+// SessionSelectMessage says "{user} is currently signed in on this Mac. Share their display or sign in to your own session."
+// in the language the app shows.
+func SessionSelectMessage(user string) string { return In(i18n.Locale()).SessionSelectMessage(user) }
+
+// SessionSelectMessage says "{user} is currently signed in on this Mac. Share their display or sign in to your own session."
+// in the language of msgs.
+func (msgs Messages) SessionSelectMessage(user string) string {
+	return Catalog.Format(msgs.locale, "sessionSelectMessage", map[string]any{"user": user})
+}
+
+// SessionShareDisplay says "Share display"
+// in the language the app shows.
+func SessionShareDisplay() string { return In(i18n.Locale()).SessionShareDisplay() }
+
+// SessionShareDisplay says "Share display"
+// in the language of msgs.
+func (msgs Messages) SessionShareDisplay() string {
+	return Catalog.Format(msgs.locale, "sessionShareDisplay", nil)
+}
+
+// SessionOwn says "Own session"
+// in the language the app shows.
+func SessionOwn() string { return In(i18n.Locale()).SessionOwn() }
+
+// SessionOwn says "Own session"
+// in the language of msgs.
+func (msgs Messages) SessionOwn() string {
+	return Catalog.Format(msgs.locale, "sessionOwn", nil)
 }
 
 // WindowMinimize says "Minimize"

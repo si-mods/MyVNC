@@ -58,7 +58,7 @@ func TestCredentialsPage(t *testing.T) {
 	a.cfg.Remember = true
 	a.cfg.Computers[server] = viewer.Computer{Name: "mac"}
 	addr, _ := viewer.Addr(server)
-	a.secrets.Set(secretKey(addr), []byte("secret")) // a pre-0.1.4 record
+	a.secrets.Set(secretKey(addr, credAccount), []byte("secret")) // a pre-0.1.4 record
 
 	for _, step := range []string{"Settings", "Credentials"} {
 		if err := a.tt.Click(step); err != nil {
@@ -85,7 +85,7 @@ func TestCredentialsPage(t *testing.T) {
 	if a.cfg.Computers[server].Username != "yibo" {
 		t.Errorf("username %q", a.cfg.Computers[server].Username)
 	}
-	c, ok := a.loadCredential(addr)
+	c, ok := a.loadCredential(addr, credAccount)
 	if !ok || c.User != "yibo" || c.Pass != "secret" {
 		t.Errorf("stored %+v, %v", c, ok)
 	}
@@ -101,7 +101,7 @@ func TestCredentialsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.tt.Frame()
-	if _, ok := a.loadCredential(addr); ok {
+	if _, ok := a.loadCredential(addr, credAccount); ok {
 		t.Error("the password survived Forget")
 	}
 	if a.cfg.Computers[server].Username != "" || !a.tt.HasText("No account name · No saved password") {
@@ -116,12 +116,12 @@ func TestRememberOffForgetsPasswords(t *testing.T) {
 	a.cfg.Remember = true
 	for _, s := range a.cfg.Servers {
 		addr, _ := viewer.Addr(s)
-		a.secrets.Set(secretKey(addr), []byte(`{"pass":"secret"}`))
+		a.secrets.Set(secretKey(addr, credAccount), []byte(`{"pass":"secret"}`))
 	}
 	a.forgetAllPasswords()
 	for _, s := range a.cfg.Servers {
 		addr, _ := viewer.Addr(s)
-		if _, ok := a.loadCredential(addr); ok {
+		if _, ok := a.loadCredential(addr, credAccount); ok {
 			t.Errorf("%s kept its password", s)
 		}
 	}

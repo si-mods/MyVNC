@@ -212,12 +212,24 @@ func (a *app) addView(c *ui.Context, k *colors) {
 		ui.Field(c, locales.Server(), func() {
 			submit = ui.TextInput(c, &a.server).Placeholder(locales.ServerPlaceholder()).AutoFocus().Submitted() || submit
 		})
-		ui.Field(c, locales.Username(), func() {
-			ui.TextInput(c, &a.user).Placeholder(locales.UsernamePlaceholder())
-		})
+		// The Username field only makes sense for an authentication that
+		// takes an account: VNC's password has none, and showing the field
+		// there reads as if the server wanted a name.
+		target, terr := viewer.ParseURL(addAddress(a.proto, a.server))
+		hideUser := terr == nil && target.Scheme != viewer.SchemeRDP && authKind(a.auth) == credVNC
+		if !hideUser {
+			ui.Field(c, locales.Username(), func() {
+				ui.TextInput(c, &a.user).Placeholder(locales.UsernamePlaceholder())
+			})
+		}
 		ui.Field(c, locales.Password(), func() {
 			submit = ui.TextInput(c, &a.pass).Password().Submitted() || submit
 		})
+		if hideUser || terr != nil || target.Scheme != viewer.SchemeRDP {
+			ui.Field(c, locales.Authentication(), func() {
+				selectValue(c, &a.auth, authChoices, authName)
+			})
+		}
 		if switchRow(c, k, locales.RememberPassword(), &a.cfg.Remember) {
 			a.applyRemember()
 		}
@@ -247,6 +259,17 @@ func (a *app) addView(c *ui.Context, k *colors) {
 				// forgets it, so no tab opened later sends it elsewhere.
 				pass := a.pass
 				a.addOpen, a.pass = false, ""
+				// Keep the authentication choice with the computer, so
+				// opening its card again uses the same one.
+				if t, err := viewer.ParseURL(server); err == nil && t.Scheme != viewer.SchemeRDP && a.auth != viewer.AuthAuto {
+					if a.cfg.Computers == nil {
+						a.cfg.Computers = map[string]viewer.Computer{}
+					}
+					c := a.cfg.Computers[server]
+					c.Auth = a.auth
+					a.cfg.Computers[server] = c
+					a.saveConfig()
+				}
 				a.openWith(server, pass)
 			}
 		})

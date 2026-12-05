@@ -115,7 +115,7 @@ func TestARDAsksForTheAccountName(t *testing.T) {
 	addr, _ := viewer.Addr(server)
 	a.cfg.Remember = true
 	a.cfg.Servers = []string{server}
-	a.secrets.Set(secretKey(addr), []byte(`{"pass":"secret"}`)) // password only
+	a.secrets.Set(secretKey(addr, credAccount), []byte(`{"pass":"secret"}`)) // password only
 	a.server = server
 	a.connect()
 
@@ -132,7 +132,7 @@ func TestARDAsksForTheAccountName(t *testing.T) {
 	if got := a.cfg.Computers[server].Username; got != "yibo" {
 		t.Errorf("username %q", got)
 	}
-	c, ok := a.loadCredential(addr)
+	c, ok := a.loadCredential(addr, credAccount)
 	if !ok || c.User != "yibo" || c.Pass != "secret" {
 		t.Errorf("stored %+v, %v", c, ok)
 	}
@@ -147,7 +147,7 @@ func TestARDRetriesRejectedPassword(t *testing.T) {
 	a.cfg.Remember = true
 	a.cfg.Servers = []string{server}
 	a.cfg.Computers[server] = viewer.Computer{Username: "yibo"}
-	a.secrets.Set(secretKey(addr), []byte(`{"user":"yibo","pass":"old"}`))
+	a.secrets.Set(secretKey(addr, credAccount), []byte(`{"user":"yibo","pass":"old"}`))
 	a.server = server
 	a.connect()
 
@@ -158,7 +158,7 @@ func TestARDRetriesRejectedPassword(t *testing.T) {
 	}
 	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
 
-	c, ok := a.loadCredential(addr)
+	c, ok := a.loadCredential(addr, credAccount)
 	if !ok || c.User != "yibo" || c.Pass != "secret" {
 		t.Errorf("stored %+v, %v", c, ok)
 	}

@@ -427,7 +427,7 @@ func (a *app) credentialRow(c *ui.Context, k *colors, r credRow) {
 			a.editCredential(r)
 		}
 		if ui.Button(c, locales.Forget()).Clicked() {
-			a.forgetCredential(r.addr)
+			a.forgetAllCredentials(r.addr)
 			comp := a.cfg.Computers[r.server]
 			comp.Username = ""
 			a.cfg.Computers[r.server] = comp

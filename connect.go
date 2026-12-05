@@ -189,6 +189,7 @@ func errorText(err error) string {
 		{errUnencryptedCanceled, locales.ErrUnencryptedCanceled},
 		{errHostKeyRejected, locales.ErrHostKeyRejected},
 		{errCertRejected, locales.ErrCertRejected},
+		{rfb.ErrSessionSelectionCanceled, locales.ErrSessionCanceled},
 	} {
 		if errors.Is(err, e.err) {
 			return e.say()
@@ -196,8 +197,6 @@ func errorText(err error) string {
 	}
 	return err.Error()
 }
-
-func secretKey(addr string) string { return "password " + addr }
 
 func (a *app) connect() { a.open(strings.TrimSpace(a.server)) }
 
@@ -258,17 +257,9 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 	}
 	// An explicit vnc://, ard:// or rdp:// scheme pins the protocol; a bare
 	// address stays VNC and Apple's dialect is still detected on the wire.
-	pinned := target.Scheme.SecurityTypes()
-	secTypes := a.secTypes
-	switch {
-	case a.cfg.SecureOnly:
-		secTypes = slices.DeleteFunc(slices.Clone(viewer.SecTypesSecure), func(st uint32) bool {
-			return (a.secTypes != nil && !slices.Contains(a.secTypes, st)) ||
-				(pinned != nil && !slices.Contains(pinned, st))
-		})
-	case pinned != nil:
-		secTypes = pinned
-	}
+	// The computer's own authentication choice outranks the scheme and
+	// loses only to the command line's -SecurityTypes.
+	secTypes := a.cfg.SecurityAllowList(server, a.secTypes, target.Scheme.SecurityTypes())
 	cfg, user, pass := a.cfg, a.user, t.pass
 	if t.user != "" {
 		user = t.user
@@ -289,14 +280,26 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 		var fromStore, typed, warned bool
 		useStore := cfg.Remember
 		var secType atomic.Uint32
+		clientName, _ := os.Hostname()
 		opt := rfb.Options{
 			Username:      user,
+			ClientName:    clientName,
 			Shared:        cfg.Shared,
 			Encodings:     cfg.EncodingList(),
 			AutoSelect:    cfg.AutoSelect(),
 			Logger:        lg,
 			MaxClipboard:  cfg.ClipboardKiB << 10,
 			SecurityTypes: secTypes,
+			OnWaitingForApproval: func(string) {
+				a.post(func() {
+					if t.connecting {
+						t.step = locales.StepWaitingApproval
+					}
+				})
+			},
+			ChooseSession: func(req rfb.SessionRequest) (rfb.SessionAnswer, error) {
+				return a.chooseSession(ctx, t, req)
+			},
 			OnSecurityType: func(st uint32) {
 				secType.Store(st)
 				a.post(func() {
@@ -313,8 +316,10 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 						return "", "", err
 					}
 				}
+				kind := kindOf(st)
+				t.authUserNeeded = viewer.NeedsUsername(st)
 				if pass == "" && useStore {
-					if c, ok := a.loadCredential(addr); ok {
+					if c, ok := a.loadCredential(addr, kind); ok {
 						if c.User != "" {
 							user = c.User
 						}
@@ -374,7 +379,7 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 			s, err = viewer.Connect(ctx, addr, opt, cfg.DecoderMode(), a.post)
 		}
 		if err == nil && used != "" && cfg.Remember {
-			a.saveCredential(addr, credential{User: usedUser, Pass: used})
+			a.saveCredential(addr, kindOf(s.SecurityType()), credential{User: usedUser, Pass: used})
 		}
 		if ctx.Err() != nil && err != nil {
 			err = nil // canceled
@@ -454,6 +459,35 @@ func (a *app) verifyHostKey(ctx context.Context, t *tab, addr string, key []byte
 		return errHostKeyRejected
 	}
 	return a.known.Add(addr, key)
+}
+
+// chooseSession answers a Mac's ARD session selection prompt. When only one
+// choice is available it is taken directly; when both sharing the console
+// and opening a separate session are offered, the user chooses.
+func (a *app) chooseSession(ctx context.Context, t *tab, req rfb.SessionRequest) (rfb.SessionAnswer, error) {
+	switch {
+	case req.CanShareConsole && !req.CanOwn:
+		return rfb.SessionAnswer{Choice: rfb.SessionShareConsole}, nil
+	case !req.CanShareConsole && req.CanOwn:
+		return rfb.SessionAnswer{Choice: rfb.SessionOwn}, nil
+	case !req.CanShareConsole && !req.CanOwn:
+		return rfb.SessionAnswer{}, rfb.ErrSessionSelectionDenied
+	}
+	i, err := ask(a, ctx, func() {
+		t.sessOpen = true
+		t.sessMsg = locales.SessionSelectMessage(req.ConsoleUser)
+	}, &t.sessReply)
+	if err != nil {
+		return rfb.SessionAnswer{}, err
+	}
+	switch i {
+	case 1:
+		return rfb.SessionAnswer{Choice: rfb.SessionShareConsole}, nil
+	case 2:
+		return rfb.SessionAnswer{Choice: rfb.SessionOwn}, nil
+	default:
+		return rfb.SessionAnswer{Choice: rfb.SessionCancel}, nil
+	}
 }
 
 // verifyCert asks about a certificate that failed verification, unless
@@ -602,7 +636,7 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 		user = c.Username
 	}
 	if pass == "" && a.cfg.Remember {
-		if c, ok := a.loadCredential(addr); ok {
+		if c, ok := a.loadCredential(addr, credAccount); ok {
 			if c.User != "" {
 				user = c.User
 			}
@@ -655,7 +689,7 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 				// The control authenticates by itself; once it says it is
 				// in, the account it was given is the one that worked.
 				if connected && a.cfg.Remember && pass != "" && slices.Contains(a.cfg.Servers, server) {
-					a.saveCredential(addr, credential{User: account, Pass: pass})
+					a.saveCredential(addr, credAccount, credential{User: account, Pass: pass})
 					c := a.cfg.Computers[server]
 					c.Username, c.Last = account, time.Now()
 					a.cfg.Computers[server] = c

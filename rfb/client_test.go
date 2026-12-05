@@ -7,6 +7,7 @@ import (
 	"crypto/aes"
 	"crypto/md5"
 	"encoding/binary"
+	"errors"
 	"image"
 	"io"
 	"math/big"
@@ -332,12 +333,12 @@ func TestARDSession(t *testing.T) {
 		name[5] = 0x04 // session select
 		name = append(name, "\x00Mac"...)
 		s.send(serverInit(8, 4, name))
-		s.send(uint16(15), uint16(1), uint32(0), uint32(0), "alice")
-		s.expect(ardSessionCommand([]byte("alice")))
-		s.send(uint16(6), uint16(1), uint32(2)) // pending; asks again
-		s.send(uint16(15), uint16(1), uint32(0), uint32(0), "alice")
-		s.expect(ardSessionCommand([]byte("alice")))
-		s.send(uint16(6), uint16(1), uint32(0))
+		s.send(uint16(15), uint16(1), uint32(0x02), uint32(0), "alice")
+		s.expect(ardSessionShare("alice", true))
+		res := make([]byte, 80)
+		res[1] = 1
+		res[2] = 0 // ok
+		s.send(uint16(len(res)), res)
 
 		s.expect(ardViewerInfo())
 		s.expect(ardSetMode(1))
@@ -401,5 +402,206 @@ func TestARDSession(t *testing.T) {
 	s.expect([]byte{msgPointerEvent, 0x04, 0, 7, 0, 0})
 	if err := <-keyErr; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A Mac at its login window refuses ARD session selection; PlainRFB sends
+// the standard 3.8 handshake instead, which asks nothing about sessions and
+// shows the login window itself.
+func TestPlainRFBSkipsAppleSessionSelection(t *testing.T) {
+	h := &testHandler{ev: make(chan event, 16)}
+	opt := Options{
+		PlainRFB:      true,
+		SecurityTypes: []uint32{SecTypeNone},
+		Decoders:      map[int32]pixel.Decoder{EncodingRaw: rawDecoder{}},
+	}
+	dialPipe(t, opt, h, func(s *fakeServer) {
+		s.send("RFB 003.889\n")
+		s.expect([]byte("RFB 003.008\n")) // not 3.889, so no Apple metadata
+		s.send([]byte{1, byte(SecTypeNone)})
+		s.expect([]byte{byte(SecTypeNone)})
+		s.send(uint32(0))   // SecurityResult
+		s.expect([]byte{0}) // not shared, no 0xc1
+		s.send(serverInit(4, 2, []byte("loginwindow")))
+		s.recvInit()
+		s.expect(framebufferUpdateRequest(false, 4, 2))
+	})
+}
+
+func ardSessionPrompt(flags uint32, consoleUser string) []byte {
+	b := make([]byte, 74)
+	binary.BigEndian.PutUint16(b[0:2], 1)
+	binary.BigEndian.PutUint32(b[2:6], flags)
+	copy(b[10:], consoleUser)
+	return append(binary.BigEndian.AppendUint16(nil, uint16(len(b))), b...)
+}
+
+func ardSessionResult(code byte) []byte {
+	b := make([]byte, 80)
+	b[1] = 1
+	b[2] = code
+	return append(binary.BigEndian.AppendUint16(nil, uint16(len(b))), b...)
+}
+
+func TestARDSessionSelectShareNeedsApproval(t *testing.T) {
+	h := &testHandler{ev: make(chan event, 16)}
+	var gotReq SessionRequest
+	var waitedFor string
+	opt := Options{
+		SecurityTypes: []uint32{SecTypeNone},
+		ClientName:    "viewer-host",
+		Decoders:      map[int32]pixel.Decoder{EncodingRaw: rawDecoder{}},
+		ChooseSession: func(req SessionRequest) (SessionAnswer, error) {
+			gotReq = req
+			return SessionAnswer{Choice: SessionShareConsole}, nil
+		},
+		OnWaitingForApproval: func(u string) { waitedFor = u },
+	}
+	dialPipe(t, opt, h, func(s *fakeServer) {
+		s.send("RFB 003.889\n")
+		s.expect([]byte("RFB 003.889\n"))
+		s.send([]byte{1, byte(SecTypeNone)})
+		s.expect([]byte{byte(SecTypeNone)})
+		s.send(uint32(0))
+		s.expect([]byte{0xc1})
+
+		name := make([]byte, 22)
+		name[5] = 0x04 // session select
+		name = append(name, "\x00Mac"...)
+		s.send(serverInit(8, 4, name))
+		// 0x0d: bit 0 (share with approval), bit 2 + bit 3 (own vetoed)
+		s.send(ardSessionPrompt(0x0d, "bob"))
+		// ApprovalRequired -> body[6] must be 0, not 1.
+		s.expect(ardSessionShare("viewer-host", false))
+		s.send(ardSessionResult(0))
+
+		s.expect(ardViewerInfo())
+		s.expect(ardSetMode(1))
+		s.expect(ardSetDisplay())
+		s.expect(ardAutoPasteboard(true))
+		s.recvInit()
+		s.expect(framebufferUpdateRequest(false, 8, 4))
+	})
+	if gotReq.ConsoleUser != "bob" || !gotReq.CanShareConsole || gotReq.CanOwn || !gotReq.ApprovalRequired {
+		t.Fatalf("unexpected SessionRequest: %+v", gotReq)
+	}
+	if waitedFor != "bob" {
+		t.Fatalf("OnWaitingForApproval = %q, want bob", waitedFor)
+	}
+}
+
+func TestARDSessionSelectOwnEncryptsCredentials(t *testing.T) {
+	h := &testHandler{ev: make(chan event, 16)}
+	var gotReq SessionRequest
+	var key [16]byte
+	opt := Options{
+		SecurityTypes: []uint32{SecTypeDH},
+		ClientName:    "alice-laptop",
+		Password:      func() (string, string, error) { return "alice", "secret", nil },
+		Decoders:      map[int32]pixel.Decoder{EncodingRaw: rawDecoder{}},
+		ChooseSession: func(req SessionRequest) (SessionAnswer, error) {
+			gotReq = req
+			return SessionAnswer{Choice: SessionOwn}, nil
+		},
+	}
+	dialPipe(t, opt, h, func(s *fakeServer) {
+		s.send("RFB 003.889\n")
+		s.expect([]byte("RFB 003.889\n"))
+		s.send([]byte{1, byte(SecTypeDH)})
+		s.expect([]byte{byte(SecTypeDH)})
+		p := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 1024), big.NewInt(1))
+		a := big.NewInt(0x123456789)
+		A := new(big.Int).Exp(big.NewInt(2), a, p)
+		s.send(uint16(2), uint16(128), p.FillBytes(make([]byte, 128)), A.FillBytes(make([]byte, 128)))
+		s.recv(128)
+		B := new(big.Int).SetBytes(s.recv(128))
+		key = md5.Sum(new(big.Int).Exp(B, a, p).FillBytes(make([]byte, 128)))
+		s.send(uint32(0))
+		s.expect([]byte{0xc1})
+
+		name := make([]byte, 22)
+		name[5] = 0x04
+		name = append(name, "\x00Mac"...)
+		s.send(serverInit(8, 4, name))
+		// 0x05: bit 0 (share with approval) + bit 2 (own, not vetoed)
+		s.send(ardSessionPrompt(0x05, "bob"))
+
+		reply := s.recv(202)
+		if binary.BigEndian.Uint16(reply[0:2]) != 200 || binary.BigEndian.Uint16(reply[2:4]) != 2 || reply[8] != 2 {
+			t.Fatalf("bad own-session header: %x", reply[:10])
+		}
+		if got := string(bytes.TrimRight(reply[10:74], "\x00")); got != "alice-laptop" {
+			t.Errorf("client name = %q, want alice-laptop", got)
+		}
+		cred := append([]byte(nil), reply[2+0x48:]...)
+		blk, _ := aes.NewCipher(key[:])
+		for i := 0; i < 128; i += 16 {
+			blk.Decrypt(cred[i:i+16], cred[i:i+16])
+		}
+		if string(cred[:6]) != "alice\x00" || string(cred[64:71]) != "secret\x00" {
+			t.Errorf("decrypted own-session creds = %q / %q", cred[:6], cred[64:71])
+		}
+		s.send(ardSessionResult(0))
+
+		s.expect(ardViewerInfo())
+		s.expect(ardSetMode(1))
+		s.expect(ardSetDisplay())
+		s.expect(ardAutoPasteboard(true))
+		s.expect(ardSetEncryption(false))
+		s.recvInit()
+		s.expect(framebufferUpdateRequest(false, 8, 4))
+	})
+	if !gotReq.CanShareConsole || !gotReq.CanOwn || !gotReq.ApprovalRequired {
+		t.Fatalf("unexpected SessionRequest: %+v", gotReq)
+	}
+}
+
+func TestARDSessionSelectDeniedAndCanceled(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		choice SessionChoice
+		code   byte
+		want   error
+	}{
+		{"denied", SessionShareConsole, 1, ErrSessionSelectionDenied},
+		{"failed", SessionShareConsole, 2, ErrSessionSelectionDenied},
+		{"canceled", SessionCancel, 0, ErrSessionSelectionCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cConn, sConn := net.Pipe()
+			defer cConn.Close()
+			defer sConn.Close()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				s := &fakeServer{t: t, r: sConn, w: sConn}
+				s.send("RFB 003.889\n")
+				s.expect([]byte("RFB 003.889\n"))
+				s.send([]byte{1, byte(SecTypeNone)})
+				s.expect([]byte{byte(SecTypeNone)})
+				s.send(uint32(0))
+				s.expect([]byte{0xc1})
+				name := make([]byte, 22)
+				name[5] = 0x04
+				name = append(name, "\x00Mac"...)
+				s.send(serverInit(8, 4, name))
+				s.send(ardSessionPrompt(0x02, "bob"))
+				if tc.choice != SessionCancel {
+					s.expect(ardSessionShare("MyVNC", true))
+					s.send(ardSessionResult(tc.code))
+				}
+			}()
+			_, err := NewClient(context.Background(), cConn, "test", Options{
+				SecurityTypes: []uint32{SecTypeNone},
+				ChooseSession: func(SessionRequest) (SessionAnswer, error) {
+					return SessionAnswer{Choice: tc.choice}, nil
+				},
+			}, &testHandler{ev: make(chan event, 4)})
+			cConn.Close()
+			<-done
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }

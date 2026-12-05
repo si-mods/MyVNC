@@ -107,6 +107,33 @@ type Computer struct {
 	// LocalScale makes the desktop smaller by the scale and has this PC
 	// scale the picture up, for servers that ignore the desktop scale.
 	LocalScale bool `json:",omitempty"`
+	// Auth pins the authentication: AuthAuto follows the server's order,
+	// AuthARD asks for the Mac's account, AuthVNC for the VNC password.
+	Auth string `json:",omitempty"`
+}
+
+// SecurityAllowList is the rfb security allow-list for server: the command
+// line's SecurityTypes (cli) first, then the computer's own Auth, then the
+// scheme's pin (pinned); nil when none is set, so the server's advertised
+// order decides. SecureOnly keeps only SecTypesSecure whichever lists are
+// set, so a weak type can never come back through a pin.
+func (c *Config) SecurityAllowList(server string, cli, pinned []uint32) []uint32 {
+	lists := [][]uint32{cli, AuthSecTypes(c.Computers[server].Auth), pinned}
+	if c.SecureOnly {
+		out := slices.Clone(SecTypesSecure)
+		for _, l := range lists {
+			if l != nil {
+				out = slices.DeleteFunc(out, func(st uint32) bool { return !slices.Contains(l, st) })
+			}
+		}
+		return out
+	}
+	for _, l := range lists {
+		if l != nil {
+			return l
+		}
+	}
+	return nil
 }
 
 // DisplayName is the name shown for c: the user's friendly name if set,
