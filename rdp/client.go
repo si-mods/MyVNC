@@ -1,0 +1,1202 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package rdp
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"log/slog"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// ErrNoDynamicResize is returned by SetDesktopSize when the server does not
+// support the MS-RDPEDISP display control channel.
+var ErrNoDynamicResize = errors.New("rdp: server does not support dynamic display resize")
+
+// Handler receives decoded desktop updates and session events on Run's goroutine.
+type Handler interface {
+	Resize(w, h int)
+	Updated(r image.Rectangle)
+	UpdateDone()
+	Cursor(img *image.RGBA, hotspot image.Point)
+	Bell()
+	Clipboard(text string)
+	Name(name string)
+}
+
+// Options configures a pure-Go RDP connection.
+type Options struct {
+	Host               string
+	Username           string
+	Password           string
+	PasswordFunc       func() (user, pass string, err error)
+	ClientName         string
+	DesktopWidth       int
+	DesktopHeight      int
+	DesktopScaleFactor int
+	KeyboardLayout     uint32
+	Clipboard          bool
+	Logger             *slog.Logger
+	VerifyCertificate  func(certs []*x509.Certificate, err error) error
+	OnPhase            func(phase string)
+	DialContext        func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+type clientConfig struct {
+	host               string
+	username           string
+	password           string
+	clientName         string
+	desktopWidth       int
+	desktopHeight      int
+	desktopScaleFactor int
+	deviceScaleFactor  int
+	keyboardLayout     uint32
+	clipboard          bool
+}
+
+type sessionState uint8
+
+const (
+	stateLicensing sessionState = iota
+	stateWaitingDemandActive
+	stateFinalizing
+	stateActive
+)
+
+// Client is a pure-Go RDP client session.
+type Client struct {
+	cfg     clientConfig
+	log     *slog.Logger
+	handler Handler
+
+	conn    net.Conn
+	inbound []byte
+
+	selectedProto SecurityProtocol
+	serverName    string
+	srvData       serverData
+	userChannel   uint16
+	channelIDs    map[string]uint16
+	shareID       uint32
+	srvCaps       serverCapabilities
+
+	state sessionState
+
+	fb                *image.RGBA
+	palette           []uint32
+	fastPath          fastPathReader
+	pointerCache      map[int]PointerImage
+	framesToAck       []uint32
+	insideFrame       bool
+	dirtyCount        int
+	lastErrorInfo     uint32
+	channelChunks     map[uint16][]byte
+
+	writeMu   sync.Mutex
+	kbd       rdpKeyboard
+	mouse     rdpMouse
+	clipboard *clipboardChannel
+	dynvc     *dynamicChannels
+	closed    atomic.Bool
+
+	bytesRecv atomic.Int64
+	decodeNs  atomic.Int64
+}
+
+// Dial connects to addr, negotiates TLS/CredSSP, completes MCS and capability
+// exchange, and returns an active Client ready for Run().
+func Dial(ctx context.Context, addr string, opt Options, h Handler) (*Client, error) {
+	if opt.Logger == nil {
+		opt.Logger = slog.New(slog.DiscardHandler)
+	}
+	host := opt.Host
+	if host == "" {
+		if h, _, err := net.SplitHostPort(addr); err == nil {
+			host = h
+		} else {
+			host = addr
+		}
+	}
+	clientName := opt.ClientName
+	if clientName == "" {
+		clientName = "MyVNC"
+	}
+	w, hgt := opt.DesktopWidth, opt.DesktopHeight
+	if w <= 0 {
+		w = 1280
+	}
+	if hgt <= 0 {
+		hgt = 800
+	}
+	w, hgt = UsableSize(w, hgt)
+	scale := opt.DesktopScaleFactor
+	if scale <= 0 {
+		scale = 100
+	}
+	layout := opt.KeyboardLayout
+	if layout == 0 {
+		layout = 0x0409
+	}
+
+	c := &Client{
+		cfg: clientConfig{
+			host:               host,
+			username:           opt.Username,
+			password:           opt.Password,
+			clientName:         clientName,
+			desktopWidth:       w,
+			desktopHeight:      hgt,
+			desktopScaleFactor: scale,
+			deviceScaleFactor:  DeviceScaleFactor(scale),
+			keyboardLayout:     layout,
+			clipboard:          opt.Clipboard,
+		},
+		log:           opt.Logger,
+		handler:       h,
+		channelIDs:    map[string]uint16{},
+		pointerCache:  map[int]PointerImage{},
+		channelChunks: map[uint16][]byte{},
+		kbd:           newRDPKeyboard(),
+	}
+
+	dialFn := opt.DialContext
+	if dialFn == nil {
+		var d net.Dialer
+		dialFn = d.DialContext
+	}
+
+	if err := c.negotiateAndAuth(ctx, addr, opt, dialFn); err != nil {
+		c.closeConn()
+		return nil, err
+	}
+	if err := c.connectMCS(opt.OnPhase); err != nil {
+		c.closeConn()
+		return nil, err
+	}
+	if err := c.sendIO(clientInfoPDU(c.cfg, true)); err != nil {
+		c.closeConn()
+		return nil, err
+	}
+
+	// Drive the activation handshake (Licensing -> DemandActive -> ConfirmActive -> FontMap).
+	for c.state != stateActive {
+		if err := ctx.Err(); err != nil {
+			c.closeConn()
+			return nil, err
+		}
+		if err := c.readAndDispatchOne(); err != nil {
+			c.closeConn()
+			return nil, err
+		}
+	}
+	if c.serverName != "" && c.handler != nil {
+		c.handler.Name(c.serverName)
+	}
+	return c, nil
+}
+
+func (c *Client) negotiateAndAuth(
+	ctx context.Context,
+	addr string,
+	opt Options,
+	dialFn func(context.Context, string, string) (net.Conn, error),
+) error {
+	// Attempt modern TLS first; retry with RSA key transport if needed, and
+	// prompt for credentials once if the server demands NLA.
+	rsaOnly := false
+	prompted := false
+
+	for {
+		c.closeConn()
+		c.inbound = nil
+		rawConn, err := dialFn(ctx, "tcp", addr)
+		if err != nil {
+			return err
+		}
+		c.conn = rawConn
+
+		if opt.OnPhase != nil {
+			opt.OnPhase("negotiating")
+		}
+		hasPass := c.cfg.password != ""
+		protos := ProtoSSL
+		if hasPass {
+			protos = ProtoSSL | ProtoHybrid | ProtoHybridEx
+		}
+		_, user := splitAccount(c.cfg.username)
+		cookie := sanitizeCookie(user)
+		if err := c.writeRaw(x224ConnectionRequest(cookie, protos)); err != nil {
+			return err
+		}
+		frame, err := c.readFrame()
+		if err != nil {
+			return err
+		}
+		if frame.kind != frameTPKT {
+			return errMalformed("fast-path PDU in response to X.224 Connection Request")
+		}
+		confirm, err := parseX224ConnectionConfirm(frame.body)
+		if err != nil {
+			return err
+		}
+		switch confirm.kind {
+		case x224ConfirmFailed:
+			if !hasPass && !prompted && opt.PasswordFunc != nil &&
+				(confirm.failCode == NegHybridRequired || confirm.failCode == NegSSLWithUserAuthRequired) {
+				prompted = true
+				u, p, perr := opt.PasswordFunc()
+				if perr != nil {
+					return perr
+				}
+				if u != "" {
+					c.cfg.username = u
+				}
+				c.cfg.password = p
+				continue
+			}
+			if !hasPass && (confirm.failCode == NegHybridRequired || confirm.failCode == NegSSLWithUserAuthRequired) {
+				return &AuthError{}
+			}
+			return &NegotiationError{Reason: confirm.failCode}
+		case x224ConfirmNoNegotiation:
+			return &NegotiationError{Reason: NegSSLNotAllowed}
+		}
+		if confirm.selected == ProtoRDP {
+			return &NegotiationError{Reason: NegSSLNotAllowed}
+		}
+		c.selectedProto = confirm.selected
+
+		if opt.OnPhase != nil {
+			opt.OnPhase("securing")
+		}
+		tlsCfg := buildTLSConfig(c.cfg.host, rsaOnly)
+		tlsConn := tls.Client(rawConn, tlsCfg)
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			if !rsaOnly && isTLSKeyUsageError(err) {
+				rsaOnly = true
+				continue
+			}
+			return fmt.Errorf("%w: %v", ErrTLSFailed, err)
+		}
+		state := tlsConn.ConnectionState()
+		if len(state.PeerCertificates) == 0 {
+			return fmt.Errorf("%w: server sent no certificate", ErrTLSFailed)
+		}
+		if opt.VerifyCertificate != nil {
+			verr := verifyCertChain(state.PeerCertificates, c.cfg.host)
+			if err := opt.VerifyCertificate(state.PeerCertificates, verr); err != nil {
+				return fmt.Errorf("%w: %v", ErrCertificateRejected, err)
+			}
+		}
+		c.conn = tlsConn
+		c.inbound = nil
+
+		if c.selectedProto&(ProtoHybrid|ProtoHybridEx) != 0 {
+			if opt.OnPhase != nil {
+				opt.OnPhase("authenticating")
+			}
+			if err := c.authenticateCredSSP(state.PeerCertificates[0].Raw); err != nil {
+				return err
+			}
+			if c.selectedProto&ProtoHybridEx != 0 {
+				res, err := c.readExactly(4)
+				if err != nil {
+					return err
+				}
+				if binary.LittleEndian.Uint32(res) != 0 {
+					return ErrAccessDenied
+				}
+			}
+		}
+		return nil
+	}
+}
+
+func buildTLSConfig(host string, rsaOnly bool) *tls.Config {
+	cfg := &tls.Config{
+		InsecureSkipVerify: true, // Verified via VerifyCertificate callback.
+		MinVersion:         tls.VersionTLS12,
+		MaxVersion:         tls.VersionTLS12, // Windows TermService/CredSSP resets TLS 1.3 connections.
+	}
+	if sni := sniHostName(host); sni != "" {
+		cfg.ServerName = sni
+	}
+	if rsaOnly {
+		cfg.MaxVersion = tls.VersionTLS12
+		cfg.CipherSuites = []uint16{
+			tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+			tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+			tls.TLS_RSA_WITH_AES_256_CBC_SHA,
+			tls.TLS_RSA_WITH_AES_128_CBC_SHA,
+		}
+	}
+	return cfg
+}
+
+func sniHostName(host string) string {
+	trimmed := strings.Trim(strings.TrimSpace(host), "[]")
+	if trimmed == "" || net.ParseIP(trimmed) != nil {
+		return ""
+	}
+	return trimmed
+}
+
+func isTLSKeyUsageError(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "key usage") || strings.Contains(s, "handshake failure")
+}
+
+func verifyCertChain(certs []*x509.Certificate, host string) error {
+	if len(certs) == 0 {
+		return errors.New("no certificate")
+	}
+	inter := x509.NewCertPool()
+	for _, c := range certs[1:] {
+		inter.AddCert(c)
+	}
+	_, err := certs[0].Verify(x509.VerifyOptions{
+		DNSName:       sniHostName(host),
+		Intermediates: inter,
+	})
+	return err
+}
+
+func sanitizeCookie(user string) string {
+	var b strings.Builder
+	for i := 0; i < len(user) && b.Len() < 9; i++ {
+		ch := user[i]
+		if ch > 0x20 && ch < 0x7F {
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
+}
+
+func (c *Client) authenticateCredSSP(certDER []byte) error {
+	domain, user := splitAccount(c.cfg.username)
+	ntlm := newNTLMClient(user, domain, c.cfg.password, c.cfg.clientName)
+
+	pubKey, err := certSubjectPublicKey(certDER)
+	if err != nil {
+		return err
+	}
+	bindings, _ := certChannelBindingsHash(certDER)
+
+	// Step 1: Send NTLM Negotiate.
+	if err := c.sendCredSSP(credSSPRequest{
+		version:   credSSPVersion,
+		negoToken: ntlm.negotiate(),
+	}); err != nil {
+		return err
+	}
+
+	// Step 2: Receive NTLM Challenge.
+	chalReq, err := c.readCredSSP()
+	if err != nil {
+		return err
+	}
+	if chalReq.hasErrorCode && chalReq.errorCode != 0 {
+		return &AuthError{Status: chalReq.errorCode, HasStatus: true}
+	}
+	if len(chalReq.negoToken) == 0 {
+		return errMalformed("server CredSSP reply has no NTLM challenge")
+	}
+	version := min(credSSPVersion, max(2, chalReq.version))
+	authToken, err := ntlm.authenticate(chalReq.negoToken, bindings, "TERMSRV/"+c.cfg.host)
+	if err != nil {
+		return err
+	}
+	if name := ntlm.serverNames[avDNSComputerName]; name != "" {
+		c.serverName = name
+	} else if name := ntlm.serverNames[avNBComputerName]; name != "" {
+		c.serverName = name
+	}
+
+	// Step 3: Send NTLM Authenticate + sealed pubKeyAuth.
+	nonce, err := randomBytes(32)
+	if err != nil {
+		return err
+	}
+	binding := credSSPClientKeyBinding(pubKey, nonce, version)
+	sealedBinding, err := ntlm.seal(binding)
+	if err != nil {
+		return err
+	}
+	req3 := credSSPRequest{
+		version:    version,
+		negoToken:  authToken,
+		pubKeyAuth: sealedBinding,
+	}
+	if version >= 5 {
+		req3.clientNonce = nonce
+	}
+	if err := c.sendCredSSP(req3); err != nil {
+		return err
+	}
+
+	// Step 4: Verify server's pubKeyAuth.
+	reply, err := c.readCredSSP()
+	if err != nil {
+		if errors.Is(err, ErrConnectionClosed) || errors.Is(err, io.EOF) {
+			return &AuthError{}
+		}
+		return err
+	}
+	if reply.hasErrorCode && reply.errorCode != 0 {
+		return &AuthError{Status: reply.errorCode, HasStatus: true}
+	}
+	if len(reply.pubKeyAuth) == 0 {
+		return &AuthError{}
+	}
+	opened, err := ntlm.unseal(reply.pubKeyAuth)
+	if err != nil {
+		return err
+	}
+	expected := credSSPExpectedServerKeyBinding(pubKey, nonce, version)
+	if !bytes.Equal(opened, expected) {
+		return ErrServerIdentityMismatch
+	}
+
+	// Step 5: Send sealed TSPasswordCreds.
+	creds := credSSPPasswordCredentials(domain, user, c.cfg.password)
+	sealedCreds, err := ntlm.seal(creds)
+	if err != nil {
+		return err
+	}
+	return c.sendCredSSP(credSSPRequest{
+		version:  version,
+		authInfo: sealedCreds,
+	})
+}
+
+func (c *Client) connectMCS(onPhase func(string)) error {
+	if onPhase != nil {
+		onPhase("starting")
+	}
+	var channels []staticChannelDef
+	if c.cfg.clipboard {
+		channels = append(channels, channelCliprdr)
+	}
+	channels = append(channels, channelDrdynvc)
+
+	blocks := clientDataBlocks(c.cfg, c.selectedProto, channels)
+	gcc := mcsConferenceCreateRequest(blocks)
+	if err := c.sendX224(mcsConnectInitial(gcc)); err != nil {
+		return err
+	}
+	respData, err := c.readX224()
+	if err != nil {
+		return err
+	}
+	srvBlocks, err := parseMCSConnectResponse(respData)
+	if err != nil {
+		return err
+	}
+	sd, err := parseServerData(srvBlocks)
+	if err != nil {
+		return err
+	}
+	if sd.encryptionMethod != 0 {
+		return errUnsupported("Standard RDP Security encryption")
+	}
+	c.srvData = sd
+	for i, ch := range channels {
+		if i < len(sd.channelIDs) && sd.channelIDs[i] != 0 {
+			c.channelIDs[ch.name] = sd.channelIDs[i]
+		}
+	}
+
+	if err := c.sendX224(mcsErectDomainRequest); err != nil {
+		return err
+	}
+	if err := c.sendX224(mcsAttachUserRequest); err != nil {
+		return err
+	}
+	attachData, err := c.readX224()
+	if err != nil {
+		return err
+	}
+	attachPDU, err := parseMCSDomainPDU(attachData)
+	if err != nil {
+		return err
+	}
+	if attachPDU.kind != mcsAttachUserConfirm || attachPDU.result != 0 || !attachPDU.hasUser {
+		return errMalformed("server did not confirm MCS AttachUser")
+	}
+	c.userChannel = attachPDU.user
+
+	if !sd.skipsChannelJoin() {
+		joins := make([]uint16, 0, 2+len(sd.channelIDs))
+		joins = append(joins, c.userChannel, sd.ioChannel)
+		for _, id := range sd.channelIDs {
+			if id != 0 {
+				joins = append(joins, id)
+			}
+		}
+		for _, ch := range joins {
+			if err := c.sendX224(mcsChannelJoinRequest(c.userChannel, ch)); err != nil {
+				return err
+			}
+			joinData, err := c.readX224()
+			if err != nil {
+				return err
+			}
+			joinPDU, err := parseMCSDomainPDU(joinData)
+			if err != nil {
+				return err
+			}
+			if joinPDU.kind != mcsChannelJoinConfirm || joinPDU.result != 0 {
+				return errMalformed(fmt.Sprintf("server refused MCS channel join %d", ch))
+			}
+		}
+	}
+
+	c.writeMu.Lock()
+	if id, ok := c.channelIDs["cliprdr"]; ok {
+		c.clipboard = newClipboardChannel(id)
+	}
+	if id, ok := c.channelIDs["drdynvc"]; ok {
+		c.dynvc = newDynamicChannels(id)
+	}
+	c.writeMu.Unlock()
+	return nil
+}
+
+// Run reads and dispatches server updates until Close is called or an error occurs.
+func (c *Client) Run() error {
+	for {
+		if err := c.readAndDispatchOne(); err != nil {
+			if c.closed.Load() {
+				return nil
+			}
+			if errors.Is(err, ErrConnectionClosed) && c.lastErrorInfo != 0 {
+				return &EndedError{Reason: c.lastErrorInfo}
+			}
+			return err
+		}
+	}
+}
+
+func (c *Client) readAndDispatchOne() error {
+	frame, err := c.readFrame()
+	if err != nil {
+		return err
+	}
+	switch frame.kind {
+	case frameFastPath:
+		if frame.header&0x80 != 0 {
+			return errUnsupported("encrypted fast-path output")
+		}
+		updates, err := c.fastPath.read(frame.body)
+		if err != nil {
+			return err
+		}
+		for _, u := range updates {
+			if err := c.applyUpdate(u); err != nil {
+				return err
+			}
+		}
+		if c.state == stateActive && !c.insideFrame && c.dirtyCount > 0 {
+			c.flushUpdates()
+		}
+	case frameTPKT:
+		payload, err := parseX224Data(frame.body)
+		if err != nil {
+			return err
+		}
+		pdu, err := parseMCSDomainPDU(payload)
+		if err != nil {
+			return err
+		}
+		return c.handleDomainPDU(pdu)
+	}
+	return nil
+}
+
+func (c *Client) handleDomainPDU(pdu mcsDomainPDU) error {
+	switch pdu.kind {
+	case mcsSendDataIndication:
+		if pdu.channel == c.srvData.ioChannel {
+			return c.handleIO(pdu.data)
+		}
+		return c.handleVirtualChannel(pdu.channel, pdu.data)
+	case mcsDisconnectUltimatum:
+		if c.lastErrorInfo != 0 {
+			return &EndedError{Reason: c.lastErrorInfo}
+		}
+		return ErrConnectionClosed
+	default:
+		return nil
+	}
+}
+
+func (c *Client) handleIO(data []byte) error {
+	if c.state == stateLicensing && isLicensingPDU(data) {
+		done, err := parseLicensingPDU(data)
+		if err != nil {
+			return err
+		}
+		if !done {
+			return ErrLicensingRequired
+		}
+		c.state = stateWaitingDemandActive
+		return nil
+	}
+	pdus, err := parseSharePDUs(data)
+	if err != nil {
+		return err
+	}
+	for _, p := range pdus {
+		switch p.kind {
+		case shareInDemandActive:
+			if err := c.confirmActive(p.shareID, p.caps); err != nil {
+				return err
+			}
+		case shareInDeactivateAll:
+			c.state = stateWaitingDemandActive
+		case shareInData:
+			if err := c.handleShareData(p.dataType, p.body); err != nil {
+				return err
+			}
+		case shareInRedirect:
+			return ErrRedirected
+		}
+	}
+	return nil
+}
+
+func (c *Client) confirmActive(shareID uint32, caps serverCapabilities) error {
+	c.writeMu.Lock()
+	c.shareID = shareID
+	c.srvCaps = caps
+	c.kbd.takesUnicode = caps.takesUnicode()
+	c.writeMu.Unlock()
+
+	w := max(1, caps.desktopWidth)
+	h := max(1, caps.desktopHeight)
+	capCount, capBytes := clientCapabilities(w, h, c.cfg.keyboardLayout)
+
+	if err := c.sendIO(shareConfirmActivePDU(shareID, c.userChannel, capCount, capBytes)); err != nil {
+		return err
+	}
+	if err := c.sendIO(shareSynchronizePDU(shareID, c.userChannel)); err != nil {
+		return err
+	}
+	if err := c.sendIO(shareControlActionPDU(shareCtrlCooperate, shareID, c.userChannel)); err != nil {
+		return err
+	}
+	if err := c.sendIO(shareControlActionPDU(shareCtrlRequestCtrl, shareID, c.userChannel)); err != nil {
+		return err
+	}
+	if err := c.sendIO(shareFontListPDU(shareID, c.userChannel)); err != nil {
+		return err
+	}
+
+	if c.fb == nil || c.fb.Rect.Dx() != w || c.fb.Rect.Dy() != h {
+		c.fb = image.NewRGBA(image.Rect(0, 0, w, h))
+		if c.handler != nil {
+			c.handler.Resize(w, h)
+		}
+	}
+	c.state = stateFinalizing
+	return nil
+}
+
+func (c *Client) handleShareData(dataType byte, body []byte) error {
+	switch dataType {
+	case shareDataFontMap:
+		if c.state != stateActive {
+			c.state = stateActive
+			_ = c.sendInputEvents([]inputEvent{{kind: inputSynchronize, toggles: toggleNumLock}})
+		}
+	case shareDataUpdate:
+		u, err := parseSlowPathUpdate(body)
+		if err != nil {
+			return err
+		}
+		if err := c.applyUpdate(u); err != nil {
+			return err
+		}
+		if c.state == stateActive && !c.insideFrame && c.dirtyCount > 0 {
+			c.flushUpdates()
+		}
+	case shareDataPointer:
+		u, err := parseSlowPathPointer(body)
+		if err != nil {
+			return err
+		}
+		return c.applyUpdate(u)
+	case shareDataSetErrorInfo:
+		r := newWireReader(body)
+		if info, err := r.u32le("errorInfo"); err == nil && info != 0 {
+			c.lastErrorInfo = info
+		}
+	case shareDataPlaySound:
+		if c.handler != nil {
+			c.handler.Bell()
+		}
+	}
+	return nil
+}
+
+func (c *Client) applyUpdate(u outputUpdate) error {
+	switch u.kind {
+	case updBitmaps:
+		if c.fb == nil {
+			return nil
+		}
+		for _, bm := range u.bitmaps {
+			start := time.Now()
+			rgba, err := c.decodeBitmap(bm)
+			c.decodeNs.Add(int64(time.Since(start)))
+			if err != nil {
+				return err
+			}
+			dst := image.Rect(
+				bm.dest.Min.X, bm.dest.Min.Y,
+				bm.dest.Min.X+min(bm.dest.Dx(), bm.width),
+				bm.dest.Min.Y+min(bm.dest.Dy(), bm.height),
+			)
+			blitRGBA(c.fb, rgba, bm.width, dst)
+			clipped := dst.Intersect(c.fb.Rect)
+			if !clipped.Empty() {
+				c.dirtyCount++
+				if c.handler != nil {
+					c.handler.Updated(clipped)
+				}
+			}
+		}
+	case updPalette:
+		c.palette = u.palette
+	case updSurfaceBits:
+		if c.fb == nil || u.codec != 0 || u.bpp != 32 || len(u.data) < u.width*u.height*4 {
+			return nil
+		}
+		// Uncompressed 32-bit surface bits arrive as top-down BGRA.
+		rgba := bgraToRGBA(u.data, u.width, u.height)
+		dst := image.Rect(
+			u.dest.Min.X, u.dest.Min.Y,
+			u.dest.Min.X+min(u.dest.Dx(), u.width),
+			u.dest.Min.Y+min(u.dest.Dy(), u.height),
+		)
+		blitRGBA(c.fb, rgba, u.width, dst)
+		clipped := dst.Intersect(c.fb.Rect)
+		if !clipped.Empty() {
+			c.dirtyCount++
+			if c.handler != nil {
+				c.handler.Updated(clipped)
+			}
+		}
+	case updFrameMarker:
+		c.insideFrame = u.frameBegin
+		if !u.frameBegin {
+			c.framesToAck = append(c.framesToAck, u.frameID)
+			c.flushUpdates()
+		}
+	case updPointerHidden:
+		if c.handler != nil {
+			c.handler.Cursor(image.NewRGBA(image.Rect(0, 0, 1, 1)), image.Point{})
+		}
+	case updPointerDefault:
+		// Clear custom cursor by sending nil or empty; MyVNC keeps dot/system cursor.
+	case updPointerShape:
+		c.pointerCache[u.cacheIndex] = u.pointer
+		if c.handler != nil && u.pointer.Image != nil {
+			c.handler.Cursor(u.pointer.Image, u.pointer.Hotspot)
+		}
+	case updCachedPointer:
+		if ptr, ok := c.pointerCache[u.cacheIndex]; ok && c.handler != nil && ptr.Image != nil {
+			c.handler.Cursor(ptr.Image, ptr.Hotspot)
+		}
+	}
+	return nil
+}
+
+func (c *Client) flushUpdates() {
+	if c.dirtyCount > 0 && c.handler != nil {
+		c.handler.UpdateDone()
+	}
+	c.dirtyCount = 0
+	if len(c.framesToAck) > 0 {
+		last := c.framesToAck[len(c.framesToAck)-1]
+		c.framesToAck = c.framesToAck[:0]
+		c.writeMu.Lock()
+		supportsAck := c.srvCaps.supportsFrameAcknowledge
+		sid := c.shareID
+		c.writeMu.Unlock()
+		if supportsAck && c.state == stateActive {
+			_ = c.sendIO(shareFrameAckPDU(sid, c.userChannel, last))
+		}
+	}
+}
+
+func (c *Client) decodeBitmap(bm bitmapUpdateItem) ([]byte, error) {
+	if bm.compressed {
+		if bm.bpp == 32 {
+			return decodePlanarRGBA(bm.data, bm.width, bm.height, true)
+		}
+		return decodeInterleavedRGBA(bm.data, bm.width, bm.height, bm.bpp, c.palette)
+	}
+	return decodeUncompressedRGBA(bm.data, bm.width, bm.height, bm.bpp, c.palette)
+}
+
+func bgraToRGBA(bgra []byte, w, h int) []byte {
+	n := w * h * 4
+	out := make([]byte, n)
+	for i := 0; i < n; i += 4 {
+		out[i] = bgra[i+2]
+		out[i+1] = bgra[i+1]
+		out[i+2] = bgra[i]
+		out[i+3] = 0xFF
+	}
+	return out
+}
+
+func blitRGBA(dst *image.RGBA, src []byte, srcWidth int, rect image.Rectangle) {
+	clipped := rect.Intersect(dst.Rect)
+	if clipped.Empty() {
+		return
+	}
+	rowBytes := clipped.Dx() * 4
+	for y := clipped.Min.Y; y < clipped.Max.Y; y++ {
+		sy := y - rect.Min.Y
+		sx := clipped.Min.X - rect.Min.X
+		sOff := (sy*srcWidth + sx) * 4
+		dOff := dst.PixOffset(clipped.Min.X, y)
+		if sOff+rowBytes <= len(src) {
+			copy(dst.Pix[dOff:dOff+rowBytes], src[sOff:sOff+rowBytes])
+		}
+	}
+}
+
+func (c *Client) handleVirtualChannel(channel uint16, data []byte) error {
+	r := newWireReader(data)
+	totalLen, err := r.u32le("vc totalLength")
+	if err != nil {
+		return err
+	}
+	flags, err := r.u32le("vc flags")
+	if err != nil {
+		return err
+	}
+	chunk := r.rest()
+	if flags&0x01 != 0 {
+		c.channelChunks[channel] = make([]byte, 0, min(int(totalLen), 1<<20))
+	}
+	c.channelChunks[channel] = append(c.channelChunks[channel], chunk...)
+	if flags&0x02 == 0 {
+		return nil
+	}
+	msg := c.channelChunks[channel]
+	delete(c.channelChunks, channel)
+
+	c.writeMu.Lock()
+	clip := c.clipboard
+	dyn := c.dynvc
+	c.writeMu.Unlock()
+
+	if clip != nil && channel == clip.channel {
+		c.writeMu.Lock()
+		replies, text, hasText, err := clip.receive(msg)
+		c.writeMu.Unlock()
+		if err != nil {
+			return err
+		}
+		for _, rep := range replies {
+			if err := c.sendChannel(channel, rep, true); err != nil {
+				return err
+			}
+		}
+		if hasText && c.handler != nil {
+			c.handler.Clipboard(text)
+		}
+		return nil
+	}
+
+	if dyn != nil && channel == dyn.channel {
+		c.writeMu.Lock()
+		replies, err := dyn.receive(msg)
+		var layoutMsgs [][]byte
+		if err == nil {
+			layoutMsgs = dyn.takeLayoutMessages()
+		}
+		c.writeMu.Unlock()
+		if err != nil {
+			return err
+		}
+		for _, rep := range replies {
+			if err := c.sendChannel(channel, rep, false); err != nil {
+				return err
+			}
+		}
+		for _, lm := range layoutMsgs {
+			if err := c.sendChannel(channel, lm, false); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Client) sendChannel(channel uint16, message []byte, showProtocol bool) error {
+	c.writeMu.Lock()
+	chunkSize := max(1, int(c.srvCaps.virtualChannelChunkSize))
+	c.writeMu.Unlock()
+
+	for off := 0; off < len(message) || (len(message) == 0 && off == 0); {
+		end := min(len(message), off+chunkSize)
+		var flags uint32
+		if off == 0 {
+			flags |= 0x01
+		}
+		if end == len(message) {
+			flags |= 0x02
+		}
+		if showProtocol {
+			flags |= 0x10
+		}
+		w := newWireWriter(end - off + 8)
+		w.u32le(uint32(len(message)))
+		w.u32le(flags)
+		w.bytes(message[off:end])
+		if err := c.sendX224(mcsSendDataRequest(c.userChannel, channel, w.data)); err != nil {
+			return err
+		}
+		if len(message) == 0 {
+			break
+		}
+		off = end
+	}
+	return nil
+}
+
+// Public session API (safe to call from writer/UI goroutines).
+
+func (c *Client) Framebuffer() *image.RGBA      { return c.fb }
+func (c *Client) Encrypted() bool               { return true }
+func (c *Client) Protocol() SecurityProtocol    { return c.selectedProto }
+func (c *Client) BytesReceived() int64          { return c.bytesRecv.Load() }
+func (c *Client) DecodeNs() int64               { return c.decodeNs.Load() }
+func (c *Client) Flush() error                  { return nil }
+
+func (c *Client) KeyEventCode(code, keysym uint32, down bool) error {
+	c.writeMu.Lock()
+	evs := c.kbd.key(code, keysym, down)
+	c.writeMu.Unlock()
+	return c.sendInputEvents(evs)
+}
+
+func (c *Client) PointerEvent(mask uint16, x, y int) error {
+	c.writeMu.Lock()
+	var evs []inputEvent
+	if mask != c.mouse.buttons {
+		evs = append(evs, c.kbd.sendHeldBackModifiers()...)
+	}
+	evs = append(evs, c.mouse.pointer(mask, x, y)...)
+	c.writeMu.Unlock()
+	return c.sendInputEvents(evs)
+}
+
+func (c *Client) WheelEvent(vertical, horizontal, x, y int) error {
+	c.writeMu.Lock()
+	evs := append(c.kbd.sendHeldBackModifiers(), c.mouse.wheel(vertical, horizontal, x, y)...)
+	c.writeMu.Unlock()
+	return c.sendInputEvents(evs)
+}
+
+func (c *Client) SetDesktopSize(w, h, scalePercent int) error {
+	if scalePercent <= 0 {
+		scalePercent = 100
+	}
+	c.writeMu.Lock()
+	dyn := c.dynvc
+	if dyn == nil || !dyn.displayControlOpen() {
+		c.writeMu.Unlock()
+		return ErrNoDynamicResize
+	}
+	dyn.wantLayout(w, h, scalePercent, DeviceScaleFactor(scalePercent))
+	msgs := dyn.takeLayoutMessages()
+	ch := dyn.channel
+	c.writeMu.Unlock()
+	for _, m := range msgs {
+		if err := c.sendChannel(ch, m, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Client) ClipboardText(text string) error {
+	c.writeMu.Lock()
+	clip := c.clipboard
+	if clip == nil {
+		c.writeMu.Unlock()
+		return nil
+	}
+	msgs := clip.offer(text)
+	ch := clip.channel
+	c.writeMu.Unlock()
+	for _, m := range msgs {
+		if err := c.sendChannel(ch, m, true); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Client) Close() error {
+	if c.closed.Swap(true) {
+		return nil
+	}
+	c.writeMu.Lock()
+	evs := append(c.kbd.releaseAll(), c.mouse.releaseAll()...)
+	c.writeMu.Unlock()
+	if len(evs) > 0 {
+		_ = c.sendInputEvents(evs)
+	}
+	// MCS DisconnectProviderUltimatum (user-requested).
+	_ = c.sendX224([]byte{0x21, 0x80})
+	return c.closeConn()
+}
+
+func (c *Client) closeConn() error {
+	c.writeMu.Lock()
+	conn := c.conn
+	c.conn = nil
+	c.writeMu.Unlock()
+	if conn != nil {
+		return conn.Close()
+	}
+	return nil
+}
+
+func (c *Client) sendInputEvents(events []inputEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	c.writeMu.Lock()
+	fast := c.srvCaps.takesFastPathInput()
+	sid := c.shareID
+	c.writeMu.Unlock()
+
+	if fast {
+		return c.writeRaw(encodeFastPathInput(events))
+	}
+	return c.sendIO(shareDataPDU(shareDataInput, sid, c.userChannel, encodeSlowPathInputBody(events)))
+}
+
+// Low-level framing I/O.
+
+func (c *Client) writeRaw(b []byte) error {
+	c.writeMu.Lock()
+	conn := c.conn
+	if conn == nil {
+		c.writeMu.Unlock()
+		return ErrConnectionClosed
+	}
+	_, err := conn.Write(b)
+	c.writeMu.Unlock()
+	return err
+}
+
+func (c *Client) sendCredSSP(req credSSPRequest) error {
+	return c.writeRaw(req.encode())
+}
+
+func (c *Client) sendX224(payload []byte) error {
+	return c.writeRaw(x224Data(payload))
+}
+
+func (c *Client) sendIO(payload []byte) error {
+	return c.sendX224(mcsSendDataRequest(c.userChannel, c.srvData.ioChannel, payload))
+}
+
+func (c *Client) readMore(bufSize int) error {
+	c.writeMu.Lock()
+	conn := c.conn
+	c.writeMu.Unlock()
+	if conn == nil {
+		return ErrConnectionClosed
+	}
+	tmp := make([]byte, bufSize)
+	n, err := conn.Read(tmp)
+	if n > 0 {
+		c.bytesRecv.Add(int64(n))
+		c.inbound = append(c.inbound, tmp[:n]...)
+		return nil
+	}
+	if err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+			return ErrConnectionClosed
+		}
+		return err
+	}
+	return ErrConnectionClosed
+}
+
+func (c *Client) readFrame() (pduFrame, error) {
+	for {
+		f, ok, err := nextPDUFrame(&c.inbound)
+		if err != nil {
+			return pduFrame{}, err
+		}
+		if ok {
+			return f, nil
+		}
+		if err := c.readMore(64 * 1024); err != nil {
+			return pduFrame{}, err
+		}
+	}
+}
+
+func (c *Client) readExactly(n int) ([]byte, error) {
+	for len(c.inbound) < n {
+		if err := c.readMore(max(4096, n-len(c.inbound))); err != nil {
+			return nil, err
+		}
+	}
+	out := bytes.Clone(c.inbound[:n])
+	c.inbound = c.inbound[n:]
+	return out, nil
+}
+
+func (c *Client) readX224() ([]byte, error) {
+	f, err := c.readFrame()
+	if err != nil {
+		return nil, err
+	}
+	if f.kind != frameTPKT {
+		return nil, errMalformed("fast-path PDU during MCS connection sequence")
+	}
+	return parseX224Data(f.body)
+}
+
+func (c *Client) readCredSSP() (credSSPRequest, error) {
+	for {
+		raw, ok, err := nextDERFrame(&c.inbound)
+		if err != nil {
+			return credSSPRequest{}, err
+		}
+		if ok {
+			return decodeCredSSPRequest(raw)
+		}
+		if err := c.readMore(16 * 1024); err != nil {
+			return credSSPRequest{}, err
+		}
+	}
+}

@@ -1,9 +1,18 @@
 # RDP sessions
 
 MyVNC can open a Microsoft Remote Desktop (RDP) session next to its VNC
-sessions. It embeds the system `mstscax.dll` control (the same ActiveX used
-by Remote Desktop Web Access) in a child window of the app, so NLA/CredSSP,
-RemoteFX/H.264, audio and clipboard are handled by Windows itself.
+sessions.
+
+- **Windows**: embeds the system `mstscax.dll` ActiveX control in a child
+  window of the app, so NLA/CredSSP, RemoteFX/H.264, audio and clipboard
+  are handled by Windows itself.
+- **macOS / Linux (non-Windows)**: uses MyVNC's built-in pure-Go RDP
+  protocol stack (`rdp/`), supporting TLS & CredSSP (NLA/NTLMv2),
+  Fast-Path output, RDP 6.0 Planar and Interleaved RLE bitmaps, remote
+  cursors, keyboard & mouse/wheel input, text clipboard (`cliprdr`), and
+  dynamic display resize (`drdynvc` / `MS-RDPEDISP`), rendered directly on
+  MyVNC's standard session canvas with full tab, scaling, and shortcut
+  support.
 
 ## Use
 

@@ -5,11 +5,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -100,6 +102,9 @@ type app struct {
 	win           *mygo.Window
 	kb            *keymap.Keyboard
 	sc            *keymap.Shortcuts
+	winHooked     bool // true when the Win32 keyboard hook is active
+	forcePureRDP  bool // forces pure-Go RDP even on Windows (for tests)
+	rdpDial       func(ctx context.Context, network, addr string) (net.Conn, error)
 	setFullScreen func(bool)
 	grab          func(on bool) // the keyboard grab of Win, Alt+Tab…
 	beep          func()
