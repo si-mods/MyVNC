@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/internal/mf"
+	"github.com/si-mods/MyVNC/rdp"
 	"github.com/si-mods/MyVNC/rfb"
 	"github.com/si-mods/MyVNC/rfb/ard/media"
 	"github.com/si-mods/MyVNC/rfb/decode"
@@ -65,8 +66,10 @@ type Session struct {
 	clip    string // last clipboard text either side sent
 	ptrMask uint16 // of the last pointer event
 
-	client atomic.Pointer[rfb.Client]
-	post   func(func())
+	client    atomic.Pointer[rfb.Client]
+	rdpClient atomic.Pointer[rdp.Client]
+	rdpScale  int // requested desktop scale percent for pure-Go RDP, 0 for follow density
+	post      func(func())
 
 	// High Performance, when the session negotiates it.
 	video      *videoPipe
@@ -227,7 +230,12 @@ func (s *Session) mediaStream() *media.Stream {
 // Run reads from the server until the connection ends: nil after Close,
 // else the reason.
 func (s *Session) Run() error {
-	err := s.client.Load().Run()
+	var err error
+	if rc := s.rdpClient.Load(); rc != nil {
+		err = rc.Run()
+	} else {
+		err = s.client.Load().Run()
+	}
 	s.Close()
 	s.AudioEnd()
 	s.mu.Lock()
@@ -244,6 +252,9 @@ func (s *Session) Close() {
 		close(s.done)
 		if c := s.client.Load(); c != nil {
 			c.Close()
+		}
+		if rc := s.rdpClient.Load(); rc != nil {
+			rc.Close()
 		}
 		if s.video != nil {
 			s.video.close()
@@ -273,6 +284,7 @@ type input struct {
 	mask uint16
 	x, y int
 	f    func(*rfb.Client) error
+	rf   func(*rdp.Client) error
 }
 
 // maxQueue is how many messages may wait for a stalled network before the
@@ -327,15 +339,26 @@ func (s *Session) writer() {
 			s.queue[0] = input{}
 			s.queue = s.queue[1:]
 			s.mu.Unlock()
-			c := s.client.Load()
 			var err error
-			if in.ptr {
-				err = c.PointerEvent(in.mask, in.x, in.y)
+			if rc := s.rdpClient.Load(); rc != nil {
+				if in.ptr {
+					err = rc.PointerEvent(in.mask, in.x, in.y)
+				} else if in.rf != nil {
+					err = in.rf(rc)
+				}
+				if err == nil {
+					err = rc.Flush()
+				}
 			} else {
-				err = in.f(c)
-			}
-			if err == nil {
-				err = c.Flush() // a stalled link keeps the rest here
+				c := s.client.Load()
+				if in.ptr {
+					err = c.PointerEvent(in.mask, in.x, in.y)
+				} else if in.f != nil {
+					err = in.f(c)
+				}
+				if err == nil {
+					err = c.Flush() // a stalled link keeps the rest here
+				}
 			}
 			if err != nil {
 				s.fail(err)
@@ -348,7 +371,25 @@ func (s *Session) writer() {
 // Key sends a key press or release: code is the RFB key code
 // (keymap.Event.Code), used where the server takes QEMU key events.
 func (s *Session) Key(code, keysym uint32, down bool) {
+	if s.rdpClient.Load() != nil {
+		s.send(input{rf: func(c *rdp.Client) error { return c.KeyEventCode(code, keysym, down) }})
+		return
+	}
 	s.send(input{f: func(c *rfb.Client) error { return c.KeyEventCode(code, keysym, down) }})
+}
+
+// Wheel sends a native scroll wheel delta (in 1/120th-notch units) when backed
+// by a protocol that supports native wheel events (pure-Go RDP). Returns false
+// if the caller should fall back to RFB wheel button clicks.
+func (s *Session) Wheel(vertical, horizontal, x, y int) bool {
+	if s.rdpClient.Load() == nil {
+		return false
+	}
+	if deg := int(s.rotation.Load()); deg != 0 {
+		x, y = unrotatePoint(x, y, s.w, s.h, deg)
+	}
+	s.send(input{rf: func(c *rdp.Client) error { return c.WheelEvent(vertical, horizontal, x, y) }})
+	return true
 }
 
 // Pointer sends the button mask (1 left, 2 middle, 4 right, 8/16 wheel
@@ -411,6 +452,21 @@ var ErrNoAppleWheel = rfb.ErrNoAppleWheel
 // at density (1 or 2) pixels a point, any other server for one screen
 // keeping its id and flags. One that cannot is told OnResizeRefused.
 func (s *Session) SetDesktopSize(w, h, density int) {
+	if s.rdpClient.Load() != nil {
+		scale := s.rdpScale
+		if scale <= 0 {
+			scale = max(100, density*100)
+		}
+		s.send(input{rf: func(c *rdp.Client) error {
+			err := c.SetDesktopSize(w, h, scale)
+			if errors.Is(err, rdp.ErrNoDynamicResize) {
+				s.refused()
+				return nil
+			}
+			return err
+		}})
+		return
+	}
 	s.send(input{f: func(c *rfb.Client) error {
 		err := c.SetDisplayConfiguration(w/density, h/density, density)
 		if errors.Is(err, rfb.ErrNoDisplayConfiguration) {
@@ -456,6 +512,10 @@ func (s *Session) SendClipboard(text string) {
 		return
 	}
 	s.clip = text
+	if s.rdpClient.Load() != nil {
+		s.send(input{rf: func(c *rdp.Client) error { return c.ClipboardText(text) }})
+		return
+	}
 	s.send(input{f: func(c *rfb.Client) error { return c.ClipboardText(text) }})
 }
 
@@ -470,6 +530,9 @@ func (s *Session) FileCopyAvailable() bool {
 // through OnClipboard, if the server announced text that has not come
 // yet; else it does nothing.
 func (s *Session) RequestClipboard() {
+	if s.rdpClient.Load() != nil {
+		return // RDP cliprdr fetches announced text automatically
+	}
 	s.send(input{f: func(c *rfb.Client) error { return c.RequestClipboard() }})
 }
 
@@ -595,17 +658,29 @@ func (s *Session) Updated(r image.Rectangle) {
 
 func (s *Session) UpdateDone() {
 	s.n.updates.Add(1)
-	c := s.client.Load()
-	// ARD session encryption starts after the handshake.
-	if enc := c.Encrypted(); s.encrypted.Swap(enc) != enc {
-		s.post(func() {
-			if s.OnEncrypted != nil {
-				s.OnEncrypted(enc)
-			}
-		})
+	var fb *image.RGBA
+	if rc := s.rdpClient.Load(); rc != nil {
+		s.n.bytes.Store(rc.BytesReceived())
+		s.n.decodeNs.Store(rc.DecodeNs())
+		fb = rc.Framebuffer()
+	} else {
+		c := s.client.Load()
+		// ARD session encryption starts after the handshake.
+		if enc := c.Encrypted(); s.encrypted.Swap(enc) != enc {
+			s.post(func() {
+				if s.OnEncrypted != nil {
+					s.OnEncrypted(enc)
+				}
+			})
+		}
+		fb = c.Framebuffer()
+	}
+	if fb == nil {
+		s.dirty, s.resized = s.dirty[:0], false
+		return
 	}
 	if s.OnFrame != nil {
-		s.OnFrame(c.Framebuffer(), s.dirty)
+		s.OnFrame(fb, s.dirty)
 		s.dirty, s.resized = s.dirty[:0], false
 		return
 	}
@@ -614,7 +689,7 @@ func (s *Session) UpdateDone() {
 		s.dirty, s.resized = s.dirty[:0], false
 		return
 	}
-	if len(s.dirty) == 0 && !s.resized || s.cover.waits(c.Framebuffer().Rect) {
+	if len(s.dirty) == 0 && !s.resized || s.cover.waits(fb.Rect) {
 		return
 	}
 	select {
@@ -622,7 +697,6 @@ func (s *Session) UpdateDone() {
 	case <-s.done:
 		return
 	}
-	fb := c.Framebuffer()
 	for i := range s.pending {
 		s.pending[i] = append(s.pending[i], s.dirty...)
 	}

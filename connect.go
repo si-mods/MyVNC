@@ -22,6 +22,7 @@ import (
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/internal/win32"
 	"github.com/si-mods/MyVNC/locales"
+	"github.com/si-mods/MyVNC/rdp"
 	"github.com/si-mods/MyVNC/rfb"
 	"github.com/si-mods/MyVNC/rfb/ard/media"
 	"github.com/si-mods/MyVNC/viewer"
@@ -42,6 +43,9 @@ type reconnect struct {
 
 // security is the session panel's word on the connection's protection.
 func (t *tab) security() (level, kind string) {
+	if t.sess != nil && t.sess.IsRDP() {
+		return viewer.LevelSecure, t.sess.SecurityKind()
+	}
 	return viewer.SecurityLevel(t.secType, t.sess.Encrypted()), viewer.SecTypeName(t.secType)
 }
 
@@ -62,6 +66,9 @@ func (a *app) scaling() string {
 // monitor's density.
 func (a *app) followWindow(t *tab, p *ui.Painter, r ui.Rect) {
 	if !a.cfg.DynamicResolution || t.dynRefused || a.cfg.ViewOnly || a.cfg.Orientation != 0 {
+		return
+	}
+	if t.sess != nil && t.sess.IsRDP() && t.rdpFixW > 0 && t.rdpFixH > 0 {
 		return
 	}
 	t.dyn.Want(viewer.DesktopSize(r.W, r.H, p.Scale()), p.Now(), t.dynUrgent)
@@ -160,7 +167,11 @@ func (a *app) setTitle(t *tab, encrypted bool) {
 		if encrypted {
 			enc = "yes"
 		}
-		title = locales.TitleSession(t.name, appName, viewer.SecTypeName(t.secType), enc)
+		kind := viewer.SecTypeName(t.secType)
+		if t.sess.IsRDP() {
+			kind = t.sess.SecurityKind()
+		}
+		title = locales.TitleSession(t.name, appName, kind, enc)
 	}
 	if title != t.title {
 		t.title = title
@@ -239,7 +250,11 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 	}
 	a.proto = target.Scheme // the Add computer dialog starts there next time
 	if target.Scheme == viewer.SchemeRDP {
-		a.connectRDP(t, target, server)
+		if a.useNativeRDP() {
+			a.connectRDP(t, target, server)
+		} else {
+			a.connectPureRDP(t, target, server, again)
+		}
 		return
 	}
 	a.disconnectRDP(t)
@@ -534,10 +549,11 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		}
 		t.errText = errorText(err)
 		var ae *rfb.AuthError
-		if errors.As(err, &ae) {
+		authFail := errors.As(err, &ae) || rdp.IsCredentialProblem(err)
+		if authFail {
 			t.pass = "" // Retry asks again
 		}
-		if t.rc.active && ae == nil {
+		if t.rc.active && !authFail {
 			a.scheduleReconnect(t)
 		} else {
 			t.cancelReconnect() // the tab shows the error; its transfers wait for Retry

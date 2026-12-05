@@ -79,8 +79,8 @@ func TestArchLayerBoundaries(t *testing.T) {
 
 	walkProdGo(t, func(dir, rel string, f *ast.File) {
 		for _, imp := range importPaths(f) {
-			// Protocol layer (rfb/...) must never depend on viewer, win32, mcpserver, or mygo UI.
-			if dir == "rfb" || strings.HasPrefix(dir, "rfb/") {
+			// Protocol layers (rfb/..., rdp/...) must never depend on viewer, win32, mcpserver, or mygo UI.
+			if dir == "rfb" || strings.HasPrefix(dir, "rfb/") || dir == "rdp" || strings.HasPrefix(dir, "rdp/") {
 				for _, forbidden := range []string{
 					modulePrefix + "/viewer",
 					modulePrefix + "/internal/win32",
@@ -88,7 +88,7 @@ func TestArchLayerBoundaries(t *testing.T) {
 					"github.com/egoist/mygo",
 				} {
 					if hasPrefixOrEq(imp, forbidden) {
-						t.Errorf("%s: rfb layer must not import %q", rel, imp)
+						t.Errorf("%s: protocol layer must not import %q", rel, imp)
 					}
 				}
 			}
