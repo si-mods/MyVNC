@@ -92,7 +92,7 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 		useStore := cfg.Remember
 
 		if pass == "" && useStore {
-			if c, ok := a.loadCredential(addr); ok {
+			if c, ok := a.loadCredential(addr, credAccount); ok {
 				if c.User != "" {
 					user = c.User
 				}
@@ -160,7 +160,7 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 			}
 		}
 		if err == nil && used != "" && cfg.Remember {
-			a.saveCredential(addr, credential{User: usedUser, Pass: used})
+			a.saveCredential(addr, credAccount, credential{User: usedUser, Pass: used})
 		}
 		if ctx.Err() != nil && err != nil {
 			err = nil // canceled
