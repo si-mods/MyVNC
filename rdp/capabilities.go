@@ -152,12 +152,12 @@ func clientCapabilities(width, height int, keyboardLayout uint32) (count int, ra
 		w.u16le(uint16(width))
 		w.u16le(uint16(height))
 		w.u16le(0)
-		w.u16le(1)    // desktopResizeFlag
-		w.u16le(1)    // bitmapCompressionFlag
-		w.u8(0)       // highColorFlags
-		w.u8(0x08)    // DRAW_ALLOW_SKIP_ALPHA
-		w.u16le(1)    // multipleRectangleSupport
-		w.u16le(0)    // pad
+		w.u16le(1) // desktopResizeFlag
+		w.u16le(1) // bitmapCompressionFlag
+		w.u8(0)    // highColorFlags
+		w.u8(0x08) // DRAW_ALLOW_SKIP_ALPHA
+		w.u16le(1) // multipleRectangleSupport
+		w.u16le(0) // pad
 	})
 	add(0x0003, func(w *wireWriter) { // order: none, so everything arrives as bitmaps
 		w.zeros(16)

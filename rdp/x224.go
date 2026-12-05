@@ -79,10 +79,10 @@ const (
 )
 
 type x224Confirm struct {
-	kind      x224ConfirmKind
-	selected  SecurityProtocol
-	flags     byte
-	failCode  NegotiationFailure
+	kind     x224ConfirmKind
+	selected SecurityProtocol
+	flags    byte
+	failCode NegotiationFailure
 }
 
 func parseX224ConnectionConfirm(packet []byte) (x224Confirm, error) {

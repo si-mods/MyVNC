@@ -186,7 +186,7 @@ func decodePlanarRLEPlane(src []byte, start, width, height int) ([]byte, int, er
 
 // encodePlanarRGBA encodes top-down RGBA as lossless RLE planar without alpha (for tests).
 func encodePlanarRGBA(rgba []byte, width, height int, bottomUp bool) []byte {
-	out := []byte{0x10 | 0x20} // RLE | NO_ALPHA
+	out := []byte{0x10 | 0x20}          // RLE | NO_ALPHA
 	for _, ch := range []int{0, 1, 2} { // R, G, B
 		plane := make([]byte, width*height)
 		for storedRow := range height {

@@ -19,13 +19,13 @@ import (
 )
 
 type testHandler struct {
-	mu       sync.Mutex
-	w, h     int
-	updates  int
-	clip     string
-	updated  chan struct{}
-	clipCh   chan string
-	resized  chan image.Point
+	mu      sync.Mutex
+	w, h    int
+	updates int
+	clip    string
+	updated chan struct{}
+	clipCh  chan string
+	resized chan image.Point
 }
 
 func newTestHandler() *testHandler {
@@ -225,13 +225,13 @@ func TestClientEndToEndSession(t *testing.T) {
 	defer serverPipe.Close()
 
 	const (
-		desktopW  = 32
-		desktopH  = 16
-		ioCh      = 1003
-		clipCh    = 1004
-		dynCh     = 1005
-		userCh    = 1007
-		shareID   = 0x000103EA
+		desktopW = 32
+		desktopH = 16
+		ioCh     = 1003
+		clipCh   = 1004
+		dynCh    = 1005
+		userCh   = 1007
+		shareID  = 0x000103EA
 	)
 
 	inputReceived := make(chan []byte, 1)

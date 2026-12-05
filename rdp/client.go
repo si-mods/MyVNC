@@ -94,15 +94,15 @@ type Client struct {
 
 	state sessionState
 
-	fb                *image.RGBA
-	palette           []uint32
-	fastPath          fastPathReader
-	pointerCache      map[int]PointerImage
-	framesToAck       []uint32
-	insideFrame       bool
-	dirtyCount        int
-	lastErrorInfo     uint32
-	channelChunks     map[uint16][]byte
+	fb            *image.RGBA
+	palette       []uint32
+	fastPath      fastPathReader
+	pointerCache  map[int]PointerImage
+	framesToAck   []uint32
+	insideFrame   bool
+	dirtyCount    int
+	lastErrorInfo uint32
+	channelChunks map[uint16][]byte
 
 	writeMu   sync.Mutex
 	kbd       rdpKeyboard
@@ -987,12 +987,12 @@ func (c *Client) sendChannel(channel uint16, message []byte, showProtocol bool) 
 
 // Public session API (safe to call from writer/UI goroutines).
 
-func (c *Client) Framebuffer() *image.RGBA      { return c.fb }
-func (c *Client) Encrypted() bool               { return true }
-func (c *Client) Protocol() SecurityProtocol    { return c.selectedProto }
-func (c *Client) BytesReceived() int64          { return c.bytesRecv.Load() }
-func (c *Client) DecodeNs() int64               { return c.decodeNs.Load() }
-func (c *Client) Flush() error                  { return nil }
+func (c *Client) Framebuffer() *image.RGBA   { return c.fb }
+func (c *Client) Encrypted() bool            { return true }
+func (c *Client) Protocol() SecurityProtocol { return c.selectedProto }
+func (c *Client) BytesReceived() int64       { return c.bytesRecv.Load() }
+func (c *Client) DecodeNs() int64            { return c.decodeNs.Load() }
+func (c *Client) Flush() error               { return nil }
 
 func (c *Client) KeyEventCode(code, keysym uint32, down bool) error {
 	c.writeMu.Lock()

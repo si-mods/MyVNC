@@ -31,13 +31,13 @@ var (
 type NegotiationFailure uint32
 
 const (
-	NegUnknown                     NegotiationFailure = 0
-	NegSSLRequired                 NegotiationFailure = 1
-	NegSSLNotAllowed               NegotiationFailure = 2
-	NegSSLCertNotOnServer          NegotiationFailure = 3
-	NegInconsistentFlags           NegotiationFailure = 4
-	NegHybridRequired              NegotiationFailure = 5
-	NegSSLWithUserAuthRequired     NegotiationFailure = 6
+	NegUnknown                 NegotiationFailure = 0
+	NegSSLRequired             NegotiationFailure = 1
+	NegSSLNotAllowed           NegotiationFailure = 2
+	NegSSLCertNotOnServer      NegotiationFailure = 3
+	NegInconsistentFlags       NegotiationFailure = 4
+	NegHybridRequired          NegotiationFailure = 5
+	NegSSLWithUserAuthRequired NegotiationFailure = 6
 )
 
 func (f NegotiationFailure) String() string {
@@ -103,19 +103,19 @@ func IsCredentialProblem(err error) bool {
 
 // Common NTSTATUS values returned in CredSSP TSRequest.errorCode.
 const (
-	NTStatusNoSuchUser               uint32 = 0xC0000064
-	NTStatusWrongPassword            uint32 = 0xC000006A
-	NTStatusLogonFailure             uint32 = 0xC000006D
-	NTStatusAccountRestriction       uint32 = 0xC000006E
-	NTStatusInvalidLogonHours        uint32 = 0xC000006F
-	NTStatusInvalidWorkstation       uint32 = 0xC0000070
-	NTStatusPasswordExpired          uint32 = 0xC0000071
-	NTStatusAccountDisabled          uint32 = 0xC0000072
-	NTStatusLogonTypeNotGranted      uint32 = 0xC000015B
-	NTStatusTrustedRelationshipFail  uint32 = 0xC000018D
-	NTStatusAccountExpired           uint32 = 0xC0000193
-	NTStatusPasswordMustChange       uint32 = 0xC0000224
-	NTStatusAccountLockedOut         uint32 = 0xC0000234
+	NTStatusNoSuchUser              uint32 = 0xC0000064
+	NTStatusWrongPassword           uint32 = 0xC000006A
+	NTStatusLogonFailure            uint32 = 0xC000006D
+	NTStatusAccountRestriction      uint32 = 0xC000006E
+	NTStatusInvalidLogonHours       uint32 = 0xC000006F
+	NTStatusInvalidWorkstation      uint32 = 0xC0000070
+	NTStatusPasswordExpired         uint32 = 0xC0000071
+	NTStatusAccountDisabled         uint32 = 0xC0000072
+	NTStatusLogonTypeNotGranted     uint32 = 0xC000015B
+	NTStatusTrustedRelationshipFail uint32 = 0xC000018D
+	NTStatusAccountExpired          uint32 = 0xC0000193
+	NTStatusPasswordMustChange      uint32 = 0xC0000224
+	NTStatusAccountLockedOut        uint32 = 0xC0000234
 )
 
 func errTruncated(what string) error   { return fmt.Errorf("%w: %s", ErrTruncated, what) }

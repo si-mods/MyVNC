@@ -5,12 +5,12 @@ package rdp
 import "strings"
 
 const (
-	clipMsgMonitorReady       uint16 = 0x0001
-	clipMsgFormatList         uint16 = 0x0002
-	clipMsgFormatListResp     uint16 = 0x0003
-	clipMsgFormatDataReq      uint16 = 0x0004
-	clipMsgFormatDataResp     uint16 = 0x0005
-	clipMsgCapabilities       uint16 = 0x0007
+	clipMsgMonitorReady   uint16 = 0x0001
+	clipMsgFormatList     uint16 = 0x0002
+	clipMsgFormatListResp uint16 = 0x0003
+	clipMsgFormatDataReq  uint16 = 0x0004
+	clipMsgFormatDataResp uint16 = 0x0005
+	clipMsgCapabilities   uint16 = 0x0007
 
 	clipFormatText        uint32 = 1
 	clipFormatUnicodeText uint32 = 13
