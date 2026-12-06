@@ -773,6 +773,9 @@ func (a *app) screenView(c *ui.Context, t *tab) {
 	if showCursor && hovered && t.overImage(viewer.Place(scaling, a.cfg.Zoom, a.pxScale, a.screenRect.W, a.screenRect.H, w, h)) {
 		box.Cursor(ui.CursorNone)
 	}
+	if !a.winHooked {
+		box.Focusable()
+	}
 	box.HandleInput(func(ev ui.InputEvent) bool { return a.pointer(t, c, ev) })
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
 		if p.Scale() != a.pxScale {

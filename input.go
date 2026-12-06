@@ -91,6 +91,15 @@ func (a *app) pointer(t *tab, c *ui.Context, ev ui.InputEvent) bool {
 		t.ptrMove = true
 		return true
 	case ui.InputScroll:
+		if s.IsRDP() {
+			x, y := a.toFramebuffer(t, t.screen.Bounds(c), ev.X, ev.Y)
+			vert := int(math.Round(-float64(ev.DY) / scrollLineDIP * 120))
+			horiz := int(math.Round(float64(ev.DX) / scrollLineDIP * 120))
+			if vert != 0 || horiz != 0 {
+				s.Wheel(vert, horiz, x, y)
+			}
+			return true
+		}
 		// Apple's 0x17 wheel and gesture events parse cleanly on macOS
 		// 27.2 but screensharingd scrolls nothing for them (verified
 		// live 2026-10-20: discrete and phase-paired continuous both
@@ -125,6 +134,15 @@ func (a *app) pointer(t *tab, c *ui.Context, ev ui.InputEvent) bool {
 			t.wheelPend = append(t.wheelPend, a.wheel(t, ev)...)
 		}
 		return true
+	case ui.InputKeyDown, ui.InputKeyUp, ui.InputText:
+		if a.winHooked || a.modal() {
+			return false
+		}
+		if evs := uiKeyToEvents(ev); len(evs) > 0 {
+			a.keys(evs)
+			return true
+		}
+		return false
 	default:
 		return false
 	}
@@ -427,6 +445,7 @@ func wireKeyboard(a *app, win *mygo.Window) {
 		a.log.Warn("keyboard hook", "err", err)
 		return
 	}
+	a.winHooked = true
 	// Only while connected, so that Alt+Tab works in the connect view.
 	var release func()
 	failed := false
