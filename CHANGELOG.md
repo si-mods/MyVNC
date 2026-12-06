@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.3.0
+
+- Pure-Go cross-platform Remote Desktop (RDP) client: `rdp://` sessions now work natively on macOS and Linux in addition to Windows, with X.224, TLS 1.2 (with RSA key-transport fallback), CredSSP v6 / NTLMv2, Interleaved and Planar bitmap decoding, alpha cursors, keyboard and pointer input, clipboard (`CLIPRDR`), and dynamic display resize (`DISP`). Windows keeps the system `mstscax` control by default.
+- Per-computer authentication and per-kind credentials: choose an authentication mode per saved computer, keep account credentials separate from VNC-only passwords for the same address, and support ARD session selection.
+
 ## 0.2.2
 
 - Edit full host connection settings: right-click any saved VNC, ARD, or Remote Desktop computer
