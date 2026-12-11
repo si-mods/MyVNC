@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.3.1
+
+- RSA-AES no-authentication support: handle RSA-AES subtype `0` (`subtypeNone`) for `RA2`, `RA2ne`, `RA2_256`, and `RAne256` servers configured with encryption and no password, skipping credential prompts and proceeding straight to `SecurityResult` (#109).
+- Remote Desktop reliability and empty-password fixes: attach `IMsTscAxEvents` on Windows so failed or disconnected sessions close the embedded control and display the error reason with Retry instead of a stuck white screen; fix `VARIANT` struct alignment, `IMsRdpClientNonScriptable3` dialog parenting, initial viewport desktop sizing, per-computer username precedence, empty-password login recording, and pure-Go RDP empty-password NLA retry (#110).
+
 ## 0.3.0
 
 - Pure-Go cross-platform Remote Desktop (RDP) client: `rdp://` sessions now work natively on macOS and Linux in addition to Windows, with X.224, TLS 1.2 (with RSA key-transport fallback), CredSSP v6 / NTLMv2, Interleaved and Planar bitmap decoding, alpha cursors, keyboard and pointer input, clipboard (`CLIPRDR`), and dynamic display resize (`DISP`). Windows keeps the system `mstscax` control by default.
