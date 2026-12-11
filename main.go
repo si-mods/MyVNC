@@ -109,6 +109,8 @@ type app struct {
 	winHooked     bool // true when the Win32 keyboard hook is active
 	forcePureRDP  bool // forces pure-Go RDP even on Windows (for tests)
 	rdpDial       func(ctx context.Context, network, addr string) (net.Conn, error)
+	newRDP        func() (*win32.RDP, error)
+	rdpConnect    func(r *win32.RDP, host string, port int, user, pass, domain string) error
 	setFullScreen func(bool)
 	grab          func(on bool) // the keyboard grab of Win, Alt+Tab…
 	beep          func()

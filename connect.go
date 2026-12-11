@@ -218,6 +218,12 @@ func (a *app) open(server string) { a.openWith(server, "") }
 // computer dialog. Only that computer's new tab gets it; a tab already
 // open keeps its own.
 func (a *app) openWith(server, pass string) {
+	a.openWithUser(server, "", pass)
+}
+
+// openWithUser is open with the username and password typed for server in the
+// Add computer dialog.
+func (a *app) openWithUser(server, user, pass string) {
 	if _, err := viewer.ParseURL(server); err != nil {
 		a.errText = err.Error()
 		return
@@ -230,7 +236,7 @@ func (a *app) openWith(server, pass string) {
 		}
 	}
 	t := a.newTab()
-	t.target, t.server, t.pass = server, server, pass
+	t.target, t.server, t.user, t.pass = server, server, user, pass
 	if n := a.cfg.Computers[server].DisplayName(); n != "" {
 		t.name = n
 	}
@@ -631,12 +637,19 @@ func (a *app) disconnect() {
 // system ActiveX control brings NLA, codecs, audio and clipboard.
 func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 	host, port := target.Host, target.Port
-	if a.win == nil {
+	if a.newRDP == nil && a.win == nil {
 		return
 	}
+	a.disconnectRDP(t)
 	t.connecting = false
 	t.errText = ""
-	r, err := win32.NewRDP(a.win.NativeHandle())
+	var r *win32.RDP
+	var err error
+	if a.newRDP != nil {
+		r, err = a.newRDP()
+	} else {
+		r, err = win32.NewRDP(a.win.NativeHandle())
+	}
 	if err != nil {
 		t.errText = err.Error()
 		a.log.Warn("RDP control", "err", err)
@@ -647,9 +660,13 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 	a.cfg.Username = a.user
 	a.saveConfig()
 	addr := target.Addr()
-	user, pass := a.user, t.pass // what was typed for this computer only
-	if c := a.cfg.Computers[server]; user == "" && c.Username != "" {
+	user, pass := "", t.pass // what was typed for this computer only
+	if t.user != "" {
+		user = t.user
+	} else if c, ok := a.cfg.Computers[server]; ok {
 		user = c.Username
+	} else {
+		user = a.user
 	}
 	if pass == "" && a.cfg.Remember {
 		if c, ok := a.loadCredential(addr, credAccount); ok {
@@ -661,12 +678,20 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 	}
 	t.name = rdpTabName(server, a.cfg.Computers[server])
 	t.title = t.name + " - " + appName
-	if t == a.active {
+	if t == a.active && a.win != nil {
 		a.win.SetTitle(t.title)
 	}
+	if a.winScale <= 0 {
+		a.winScale = float32(r.DPIPercent()) / 100
+	}
 	// Below the title bar; rdpView fits it again each frame.
-	w, h := win32.ClientRect(a.win.NativeHandle())
-	top := a.rdpTop(a.win.IsFullScreen())
+	var w, h int32
+	full := false
+	if a.win != nil {
+		full = a.win.IsFullScreen()
+		w, h = win32.ClientRect(a.win.NativeHandle())
+	}
+	top := a.rdpTop(full)
 	r.Fit(0, top, w, h-top)
 	r.Show(true)
 	account := user // with the domain, as the user gave it
@@ -686,35 +711,71 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 	} else {
 		r.SetDesktop(t.rdpFixW, t.rdpFixH)
 	}
-	if err := r.Connect(host, port, user, pass, domain); err != nil {
+	if r.AdviseErr != nil {
+		a.log.Warn("RDP events", "err", r.AdviseErr)
+	}
+	r.OnEvent = func(name string, arg int32) {
+		a.log.Info("RDP event", "event", name, "arg", arg)
+	}
+	r.OnLogonError = func(code int32) {
+		a.log.Info("RDP logon error", "code", code)
+	}
+	r.OnLoginComplete = func() {
+		if a.post != nil {
+			a.post(func() { a.rdpLoginComplete(t, r, server, addr, account, pass) })
+		}
+	}
+	r.OnDisconnected = func(reason int32) {
+		if a.post != nil {
+			a.post(func() { a.rdpDisconnected(t, r, reason) })
+		}
+	}
+	connectFn := (*win32.RDP).Connect
+	if a.rdpConnect != nil {
+		connectFn = a.rdpConnect
+	}
+	if err := connectFn(r, host, port, user, pass, domain); err != nil {
 		a.log.Warn("RDP connect", "err", err)
 		t.errText = err.Error()
 		a.disconnectRDP(t)
 		return
 	}
 	a.updateGrab()
-	time.AfterFunc(5*time.Second, func() {
-		if a.post == nil {
-			return
+}
+
+func (a *app) rdpLoginComplete(t *tab, r *win32.RDP, server, addr, account, pass string) {
+	if !a.has(t) || t.rdp != r {
+		return
+	}
+	if slices.Contains(a.cfg.Servers, server) {
+		c := a.cfg.Computers[server]
+		c.Last = time.Now()
+		if account != "" {
+			c.Username = account
 		}
-		a.post(func() {
-			if t.rdp == r {
-				w, h := r.RemoteSize()
-				connected := r.Connected()
-				a.log.Info("RDP state", "connected", connected, "width", w, "height", h)
-				// The control authenticates by itself; once it says it is
-				// in, the account it was given is the one that worked.
-				if connected && a.cfg.Remember && pass != "" && slices.Contains(a.cfg.Servers, server) {
-					a.saveCredential(addr, credAccount, credential{User: account, Pass: pass})
-					c := a.cfg.Computers[server]
-					c.Username, c.Last = account, time.Now()
-					a.cfg.Computers[server] = c
-					a.saveConfig()
-					a.credRows = nil
-				}
-			}
-		})
-	})
+		if a.cfg.Computers == nil {
+			a.cfg.Computers = map[string]viewer.Computer{}
+		}
+		a.cfg.Computers[server] = c
+		a.saveConfig()
+		if a.cfg.Remember && pass != "" {
+			a.saveCredential(addr, credAccount, credential{User: account, Pass: pass})
+		}
+		a.credRows = nil
+	}
+}
+
+func (a *app) rdpDisconnected(t *tab, r *win32.RDP, reason int32) {
+	if !a.has(t) || t.rdp != r {
+		return
+	}
+	msg := r.ErrorDescription(reason)
+	if msg == "" {
+		msg = locales.Disconnected(fmt.Sprintf("code %d", reason))
+	}
+	a.log.Info("RDP disconnected", "reason", reason, "text", msg)
+	a.disconnectRDP(t)
+	t.errText = msg
 }
 
 // scheduleRDPResize changes the remote desktop once the window size has

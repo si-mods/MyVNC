@@ -258,6 +258,10 @@ func (a *app) addView(c *ui.Context, k *colors) {
 				// The password goes to this computer only: the form
 				// forgets it, so no tab opened later sends it elsewhere.
 				pass := a.pass
+				user := strings.TrimSpace(a.user)
+				if hideUser {
+					user = ""
+				}
 				a.addOpen, a.pass = false, ""
 				// Keep the authentication choice with the computer, so
 				// opening its card again uses the same one.
@@ -270,7 +274,7 @@ func (a *app) addView(c *ui.Context, k *colors) {
 					a.cfg.Computers[server] = c
 					a.saveConfig()
 				}
-				a.openWith(server, pass)
+				a.openWithUser(server, user, pass)
 			}
 		})
 	})

@@ -51,6 +51,8 @@ var (
 	iidRDPInPlaceObj  = rdpGUID{0x00000117, 0, 0, [8]byte{0xC0, 0, 0, 0, 0, 0, 0, 0x46}}
 	// IMsRdpExtendedSettings, which holds ZoomLevel.
 	iidRDPExtSettings = rdpGUID{0x302D8188, 0x0052, 0x4807, [8]byte{0x80, 0x6A, 0x36, 0x2B, 0x62, 0x8F, 0x9A, 0xC5}}
+	// IMsRdpClientNonScriptable3, which holds UIParentWindowHandle and PromptForCredentials.
+	iidRDPNonScriptable3 = rdpGUID{0xB3378D90, 0x0728, 0x45C7, [8]byte{0x8E, 0xD7, 0xB6, 0x15, 0x9F, 0xB9, 0x22, 0x19}}
 )
 
 // CLSIDs of the Microsoft RDP Client Control, newest first. The v12 one
@@ -103,8 +105,7 @@ type rdpVariant struct {
 	vt         uint16
 	r1, r2, r3 uint16
 	val        uintptr
-	_          uint64
-	_          uint64
+	_          uintptr
 }
 
 type rdpExcepInfo struct {
@@ -391,6 +392,20 @@ type RDP struct {
 	appliedScale       int32 // the scale asked for last; 0 follows the window's DPI
 	scale              int32 // desktop scale factor last sent, percent
 	fixedW, fixedH     int32 // desktop size for Connect; 0 takes the window's
+
+	// Events of the control, on the UI thread. OnEvent gets each one, with
+	// its name (or "dispid N") and its first argument, for the log.
+	OnEvent         func(name string, arg int32)
+	OnLoginComplete func()
+	OnLogonError    func(code int32)
+	OnDisconnected  func(reason int32)
+	// AdviseErr says why the events are not connected, nil when they are.
+	AdviseErr error
+
+	events map[int32]string // dispid to event name, from the type information
+	sink   *rdpSink
+	cp     uintptr // IConnectionPoint of the events
+	cookie uint32
 }
 
 // NewRDP creates the control in a child window of parent, at the given
@@ -507,7 +522,30 @@ func NewRDP(parent uintptr) (*RDP, error) {
 		r.inPlace = ip
 	}
 	r.Fit(0, 0, 640, 480)
+	r.AdviseErr = r.advise(created)
 	return r, nil
+}
+
+// configureNonScriptable sets IMsRdpClientNonScriptable2/3 properties that are
+// not exposed through IDispatch: parent window for CredUI dialogs and keeping
+// PromptForCredentials off so CredSSP only prompts when NLA needs credentials.
+func (r *RDP) configureNonScriptable() (hrParent, hrPrompt uintptr, ok bool) {
+	if r.disp == 0 {
+		return 0, 0, false
+	}
+	var ns3 uintptr
+	vt := (*[3]uintptr)(native(*(*uintptr)(native(r.disp))))
+	hr, _, _ := syscall.SyscallN(vt[0], r.disp, uintptr(unsafe.Pointer(&iidRDPNonScriptable3)), uintptr(unsafe.Pointer(&ns3)))
+	if int32(hr) < 0 || ns3 == 0 {
+		return 0, 0, false
+	}
+	defer rdpRelease(ns3)
+	nsvt := (*[32]uintptr)(native(*(*uintptr)(native(ns3))))
+	if r.parent != 0 {
+		hrParent, _, _ = syscall.SyscallN(nsvt[15], ns3, r.parent) // put_UIParentWindowHandle
+	}
+	hrPrompt, _, _ = syscall.SyscallN(nsvt[19], ns3, 0) // put_PromptForCredentials
+	return hrParent, hrPrompt, true
 }
 
 // SetDesktop fixes the desktop size Connect asks for. Without it, or with
@@ -536,29 +574,42 @@ func (r *RDP) Connect(host string, port int, user, password, domain string) erro
 		_ = rdpPutInt(adv, "AuthenticationLevel", 0) // no certificate prompt
 		_ = rdpPutBool(adv, "EnableCredSspSupport", true)
 		_ = rdpPutBool(adv, "SmartSizing", true)
-		_ = rdpPutBool(adv, "PromptForCredentials", false)
 		if password != "" {
 			_ = rdpPutStr(adv, "ClearTextPassword", password)
 		}
 	}
+	_, _, _ = r.configureNonScriptable()
 	// DesktopWidth and DesktopHeight are the control's own properties, not
 	// AdvancedSettings': set there, they were ignored and the control took
 	// its window's size.
-	var cr [4]int32
-	procGetClientRect.Call(r.parent, uintptr(unsafe.Pointer(&cr)))
-	if r.fixedW > 0 && r.fixedH > 0 {
-		cr[2], cr[3] = r.fixedW, r.fixedH
-	}
-	if cr[2] > 0 && cr[3] > 0 {
-		_ = rdpPutInt(r.disp, "DesktopWidth", cr[2])
-		_ = rdpPutInt(r.disp, "DesktopHeight", cr[3])
+	if w, h := r.initialDesktopSize(); w > 0 && h > 0 {
+		_ = rdpPutInt(r.disp, "DesktopWidth", w)
+		_ = rdpPutInt(r.disp, "DesktopHeight", h)
 		// The session starts at this size and 100%: a resize to the same
 		// sends nothing.
-		r.appliedW, r.appliedH, r.appliedScale = cr[2], cr[3], 100
+		r.appliedW, r.appliedH, r.appliedScale = w, h, 100
 	}
 	procShowWindow.Call(r.host, 5) // SW_SHOW
 	r.visible = true
 	return rdpMethod(r.disp, "Connect")
+}
+
+func (r *RDP) initialDesktopSize() (int32, int32) {
+	var cr [4]int32
+	if r.fixedW > 0 && r.fixedH > 0 {
+		cr[2], cr[3] = r.fixedW, r.fixedH
+	} else {
+		if r.host != 0 {
+			procGetClientRect.Call(r.host, uintptr(unsafe.Pointer(&cr)))
+		}
+		if (cr[2] <= 0 || cr[3] <= 0) && r.parent != 0 {
+			procGetClientRect.Call(r.parent, uintptr(unsafe.Pointer(&cr)))
+		}
+	}
+	if cr[2] <= 0 || cr[3] <= 0 {
+		return 0, 0
+	}
+	return min(max(cr[2]&^1, 200), 8192), min(max(cr[3], 200), 8192)
 }
 
 // Connected reports the control's Connected property (false on error).
@@ -779,6 +830,8 @@ func (r *RDP) Focus() {
 
 // Close disconnects, releases the control and destroys the host window.
 func (r *RDP) Close() {
+	r.unadvise() // no events while it closes
+	r.Show(false)
 	if r.disp != 0 {
 		_ = rdpMethod(r.disp, "Disconnect")
 	}

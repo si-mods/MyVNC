@@ -230,9 +230,9 @@ func (c *Client) negotiateAndAuth(
 		if opt.OnPhase != nil {
 			opt.OnPhase("negotiating")
 		}
-		hasPass := c.cfg.password != ""
+		tryHybrid := c.cfg.password != "" || prompted
 		protos := ProtoSSL
-		if hasPass {
+		if tryHybrid {
 			protos = ProtoSSL | ProtoHybrid | ProtoHybridEx
 		}
 		_, user := splitAccount(c.cfg.username)
@@ -253,7 +253,7 @@ func (c *Client) negotiateAndAuth(
 		}
 		switch confirm.kind {
 		case x224ConfirmFailed:
-			if !hasPass && !prompted && opt.PasswordFunc != nil &&
+			if !tryHybrid && !prompted && opt.PasswordFunc != nil &&
 				(confirm.failCode == NegHybridRequired || confirm.failCode == NegSSLWithUserAuthRequired) {
 				prompted = true
 				u, p, perr := opt.PasswordFunc()
@@ -266,7 +266,7 @@ func (c *Client) negotiateAndAuth(
 				c.cfg.password = p
 				continue
 			}
-			if !hasPass && (confirm.failCode == NegHybridRequired || confirm.failCode == NegSSLWithUserAuthRequired) {
+			if !tryHybrid && (confirm.failCode == NegHybridRequired || confirm.failCode == NegSSLWithUserAuthRequired) {
 				return &AuthError{}
 			}
 			return &NegotiationError{Reason: confirm.failCode}
