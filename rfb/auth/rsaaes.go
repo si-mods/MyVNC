@@ -20,6 +20,7 @@ const (
 	minRSAKeyLength = 1024
 	maxRSAKeyLength = 8192
 
+	subtypeNone     = 0
 	subtypeUserPass = 1
 	subtypePass     = 2
 )
@@ -163,8 +164,12 @@ func (a *RSAAES) Auth(r io.Reader, w io.Writer, creds Credentials) (io.Reader, i
 	if _, err := io.ReadFull(rais, st[:]); err != nil {
 		return nil, nil, err
 	}
-	if st[0] != subtypeUserPass && st[0] != subtypePass {
-		return nil, nil, errors.New("auth: unknown RSA-AES subtype")
+	switch st[0] {
+	case subtypeNone:
+		return rais, raos, nil
+	case subtypeUserPass, subtypePass:
+	default:
+		return nil, nil, fmt.Errorf("auth: unknown RSA-AES subtype %d", st[0])
 	}
 	user, pass, err := creds()
 	if err != nil {

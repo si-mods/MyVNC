@@ -12,6 +12,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -165,18 +166,27 @@ func fakeRSAAESServer(conn io.ReadWriter, keySize int, priv *rsa.PrivateKey, sub
 	w.Write(sum(serverBlob, clientBlob))
 	w.Write([]byte{subtype})
 
-	var l [1]byte
-	io.ReadFull(r, l[:])
-	u := make([]byte, l[0])
-	io.ReadFull(r, u)
-	io.ReadFull(r, l[:])
-	p := make([]byte, l[0])
-	if _, err = io.ReadFull(r, p); err != nil {
-		return
+	switch subtype {
+	case subtypeNone:
+		// The stream stays encrypted afterwards.
+		w.Write([]byte("ok"))
+		return "", "", nil
+	case subtypeUserPass, subtypePass:
+		var l [1]byte
+		io.ReadFull(r, l[:])
+		u := make([]byte, l[0])
+		io.ReadFull(r, u)
+		io.ReadFull(r, l[:])
+		p := make([]byte, l[0])
+		if _, err = io.ReadFull(r, p); err != nil {
+			return
+		}
+		// The stream stays encrypted afterwards.
+		w.Write([]byte("ok"))
+		return string(u), string(p), nil
+	default:
+		return "", "", nil
 	}
-	// The stream stays encrypted afterwards.
-	w.Write([]byte("ok"))
-	return string(u), string(p), nil
 }
 
 func TestRSAAESHandshake(t *testing.T) {
@@ -184,37 +194,87 @@ func TestRSAAESHandshake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ks := range []int{128, 256} {
-		cli, srv := net.Pipe()
-		type res struct {
-			u, p string
-			err  error
-		}
-		done := make(chan res, 1)
-		go func() {
-			u, p, err := fakeRSAAESServer(srv, ks, priv, subtypeUserPass)
-			done <- res{u, p, err}
-		}()
+	cases := []struct {
+		name        string
+		keySize     int
+		subtype     byte
+		credsUser   string
+		credsPass   string
+		wantCreds   bool
+		wantSrvUser string
+		wantSrvPass string
+		wantErrSub  string
+	}{
+		{"userpass-128", 128, subtypeUserPass, "user", "secret", true, "user", "secret", ""},
+		{"userpass-256", 256, subtypeUserPass, "user", "secret", true, "user", "secret", ""},
+		{"none-128", 128, subtypeNone, "user", "secret", false, "", "", ""},
+		{"none-256", 256, subtypeNone, "user", "secret", false, "", "", ""},
+		{"pass-128", 128, subtypePass, "user", "secret", true, "", "secret", ""},
+		{"pass-256", 256, subtypePass, "user", "secret", true, "", "secret", ""},
+		{"unknown-128", 128, 3, "user", "secret", false, "", "", "auth: unknown RSA-AES subtype"},
+		{"unknown-256", 256, 3, "user", "secret", false, "", "", "auth: unknown RSA-AES subtype"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cli, srv := net.Pipe()
+			defer cli.Close()
+			defer srv.Close()
+			type res struct {
+				u, p string
+				err  error
+			}
+			done := make(chan res, 1)
+			go func() {
+				u, p, err := fakeRSAAESServer(srv, tc.keySize, priv, tc.subtype)
+				done <- res{u, p, err}
+			}()
 
-		var fp string
-		a := RSAAES{KeySize: ks, Rand: rand.Reader,
-			VerifyHostKey: func(_ []byte, f string) error { fp = f; return nil }}
-		r, _, err := a.Auth(cli, cli, func() (string, string, error) { return "user", "secret", nil })
-		if err != nil {
-			t.Fatalf("keysize %d: %v", ks, err)
-		}
-		tail := make([]byte, 2)
-		if _, err := io.ReadFull(r, tail); err != nil || string(tail) != "ok" {
-			t.Errorf("keysize %d: encrypted tail = %q, %v", ks, tail, err)
-		}
-		got := <-done
-		if got.err != nil || got.u != "user" || got.p != "secret" {
-			t.Errorf("keysize %d: server got %+v", ks, got)
-		}
-		if len(fp) != 23 {
-			t.Errorf("fingerprint %q", fp)
-		}
-		cli.Close()
-		srv.Close()
+			var fp string
+			credsCalled := false
+			a := RSAAES{
+				KeySize: tc.keySize,
+				Rand:    rand.Reader,
+				VerifyHostKey: func(_ []byte, f string) error {
+					fp = f
+					return nil
+				},
+			}
+			r, w, err := a.Auth(cli, cli, func() (string, string, error) {
+				credsCalled = true
+				return tc.credsUser, tc.credsPass, nil
+			})
+			if tc.wantErrSub != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErrSub) {
+					t.Fatalf("err = %v, want substring %q", err, tc.wantErrSub)
+				}
+				if credsCalled {
+					t.Error("creds was called on unknown subtype")
+				}
+				if got := <-done; got.err != nil {
+					t.Errorf("server err = %v", got.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("%v", err)
+			}
+			if w == nil {
+				t.Fatal("nil EAX writer")
+			}
+			if credsCalled != tc.wantCreds {
+				t.Errorf("credsCalled = %v, want %v", credsCalled, tc.wantCreds)
+			}
+			tail := make([]byte, 2)
+			if _, err := io.ReadFull(r, tail); err != nil || string(tail) != "ok" {
+				t.Errorf("encrypted tail = %q, %v", tail, err)
+			}
+			got := <-done
+			if got.err != nil || got.u != tc.wantSrvUser || got.p != tc.wantSrvPass {
+				t.Errorf("server got %+v, want (%q, %q, nil)", got, tc.wantSrvUser, tc.wantSrvPass)
+			}
+			if len(fp) != 23 {
+				t.Errorf("fingerprint %q", fp)
+			}
+		})
 	}
 }
