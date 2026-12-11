@@ -6,6 +6,10 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/md5"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"image"
@@ -601,6 +605,159 @@ func TestARDSessionSelectDeniedAndCanceled(t *testing.T) {
 			<-done
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func fakeServerRSAAES(s *fakeServer, keySize int, priv *rsa.PrivateKey, subtype byte) (io.Reader, io.Writer) {
+	s.t.Helper()
+	size := (priv.N.BitLen() + 7) / 8
+	serverBlob := binary.BigEndian.AppendUint32(nil, uint32(priv.N.BitLen()))
+	serverBlob = append(serverBlob, priv.N.FillBytes(make([]byte, size))...)
+	serverBlob = append(serverBlob, big.NewInt(int64(priv.E)).FillBytes(make([]byte, size))...)
+	s.send(serverBlob)
+
+	hdr := s.recv(4)
+	csize := (int(binary.BigEndian.Uint32(hdr)) + 7) / 8
+	clientBlob := append(hdr, s.recv(csize*2)...)
+	clientPub := &rsa.PublicKey{
+		N: new(big.Int).SetBytes(clientBlob[4 : 4+csize]),
+		E: int(new(big.Int).SetBytes(clientBlob[4+csize:]).Int64()),
+	}
+
+	lb := s.recv(2)
+	enc := s.recv(int(binary.BigEndian.Uint16(lb)))
+	clientRandom, err := rsa.DecryptPKCS1v15(nil, priv, enc)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	n := keySize / 8
+	serverRandom := make([]byte, n)
+	for i := range serverRandom {
+		serverRandom[i] = byte(i*3 + 1)
+	}
+	encServer, err := rsa.EncryptPKCS1v15(rand.Reader, clientPub, serverRandom)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.send(uint16(len(encServer)), encServer)
+
+	newHash := sha1.New
+	if keySize == 256 {
+		newHash = sha256.New
+	}
+	sum := func(a, b []byte) []byte {
+		h := newHash()
+		h.Write(a)
+		h.Write(b)
+		return h.Sum(nil)
+	}
+	eaxR, err := auth.NewEAXReader(s.r, sum(serverRandom, clientRandom)[:n])
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	eaxW, err := auth.NewEAXWriter(s.w, sum(clientRandom, serverRandom)[:n])
+	if err != nil {
+		s.t.Fatal(err)
+	}
+
+	got := make([]byte, newHash().Size())
+	if _, err := io.ReadFull(eaxR, got); err != nil {
+		s.t.Fatal(err)
+	}
+	if !bytes.Equal(got, sum(clientBlob, serverBlob)) {
+		s.t.Fatalf("RSA-AES key hash mismatch")
+	}
+	if _, err := eaxW.Write(sum(serverBlob, clientBlob)); err != nil {
+		s.t.Fatal(err)
+	}
+	if _, err := eaxW.Write([]byte{subtype}); err != nil {
+		s.t.Fatal(err)
+	}
+	return eaxR, eaxW
+}
+
+func TestRSAAESSubtypeNone(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		secType   uint32
+		keySize   int
+		encrypted bool
+	}{
+		{SecTypeRA2, 128, true},
+		{SecTypeRA2ne, 128, false},
+		{SecTypeRA256, 256, true},
+		{SecTypeRAne256, 256, false},
+	} {
+		t.Run(secTypeName(tc.secType), func(t *testing.T) {
+			h := &testHandler{ev: make(chan event, 8)}
+			passwordCalled := false
+			hostKeyCalled := false
+			opt := Options{
+				SecurityTypes: []uint32{tc.secType},
+				Decoders:      map[int32]pixel.Decoder{EncodingRaw: rawDecoder{}},
+				VerifyHostKey: func([]byte, string) error {
+					hostKeyCalled = true
+					return nil
+				},
+				Password: func() (string, string, error) {
+					passwordCalled = true
+					return "", "", errors.New("Password must not be called")
+				},
+			}
+			var s *fakeServer
+			c := dialPipe(t, opt, h, func(fs *fakeServer) {
+				s = fs
+				s.send("RFB 003.008\n")
+				s.expect([]byte("RFB 003.008\n"))
+				s.send([]byte{1, byte(tc.secType)})
+				s.expect([]byte{byte(tc.secType)})
+
+				eaxR, eaxW := fakeServerRSAAES(s, tc.keySize, priv, 0)
+				if tc.encrypted {
+					// RA2/RA2_256 encrypt everything after auth, starting with SecurityResult.
+					s.r = eaxR
+					s.w = eaxW
+				}
+				s.send(uint32(0))   // SecurityResult: OK
+				s.expect([]byte{0}) // ClientInit: not shared
+				s.send(serverInit(8, 6, []byte("desk")))
+				s.recvInit()
+				s.expect(framebufferUpdateRequest(false, 8, 6))
+			})
+			if passwordCalled {
+				t.Fatal("Password callback was invoked for subtypeNone")
+			}
+			if !hostKeyCalled {
+				t.Fatal("VerifyHostKey was not called")
+			}
+			if c.SecurityType() != tc.secType {
+				t.Errorf("SecurityType = %d, want %d", c.SecurityType(), tc.secType)
+			}
+			if c.Encrypted() != tc.encrypted {
+				t.Errorf("Encrypted = %v, want %v", c.Encrypted(), tc.encrypted)
+			}
+			if b := c.Framebuffer().Bounds(); b != image.Rect(0, 0, 8, 6) {
+				t.Errorf("framebuffer bounds = %v, want (0,0)-(8,6)", b)
+			}
+
+			runErr := make(chan error, 1)
+			go func() { runErr <- c.Run() }()
+			if e := h.next(t, "name"); e.text != "desk" {
+				t.Errorf("name = %q, want %q", e.text, "desk")
+			}
+			if e := h.next(t, "resize"); e.rect != image.Rect(0, 0, 8, 6) {
+				t.Errorf("resize = %v, want (0,0)-(8,6)", e.rect)
+			}
+			s.send([]byte{msgBell})
+			h.next(t, "bell")
+			c.Close()
+			if err := <-runErr; err != nil {
+				t.Errorf("Run after Close: %v", err)
 			}
 		})
 	}
