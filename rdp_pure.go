@@ -21,7 +21,7 @@ import (
 // useNativeRDP reports whether this platform uses the embedded Windows
 // mstscax ActiveX control instead of the pure-Go RDP stack.
 func (a *app) useNativeRDP() bool {
-	return runtime.GOOS == "windows" && !a.forcePureRDP
+	return (runtime.GOOS == "windows" || a.newRDP != nil) && !a.forcePureRDP
 }
 
 // connectPureRDP connects t to an RDP server using the pure-Go protocol stack,
@@ -42,11 +42,13 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 		t.errText = ""
 	}
 
-	cfg, user, pass := a.cfg, a.user, t.pass
+	cfg, user, pass := a.cfg, "", t.pass
 	if t.user != "" {
 		user = t.user
-	} else if c := cfg.Computers[server]; c.Username != "" {
+	} else if c, ok := cfg.Computers[server]; ok {
 		user = c.Username
+	} else {
+		user = a.user
 	}
 
 	comp := cfg.Computers[server]
@@ -107,6 +109,7 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 				msg = locales.AuthNeedsAccount()
 			}
 			r, err := ask(a, ctx, func() {
+				t.authUserNeeded = true
 				t.authOpen, t.authUser, t.authPass, t.authMsg = true, user, "", msg
 			}, &t.authReply)
 			if err != nil {

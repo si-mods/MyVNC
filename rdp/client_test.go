@@ -3,6 +3,7 @@
 package rdp
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -10,7 +11,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"image"
+	"io"
 	"math/big"
 	"net"
 	"sync"
@@ -407,4 +410,269 @@ func TestClientEndToEndSession(t *testing.T) {
 	if err := <-runErr; err != nil {
 		t.Fatalf("Run after Close: %v", err)
 	}
+}
+
+func readDERCredSSP(t *testing.T, conn net.Conn) credSSPRequest {
+	t.Helper()
+	var buf []byte
+	tmp := make([]byte, 4096)
+	for {
+		msg, ok, err := nextDERFrame(&buf)
+		if err != nil {
+			t.Fatalf("nextDERFrame: %v", err)
+		}
+		if ok {
+			req, err := decodeCredSSPRequest(msg)
+			if err != nil {
+				t.Fatalf("decodeCredSSPRequest: %v", err)
+			}
+			return req
+		}
+		n, err := conn.Read(tmp)
+		if err != nil {
+			t.Fatalf("read CredSSP: %v", err)
+		}
+		buf = append(buf, tmp[:n]...)
+	}
+}
+
+func buildMockNTLMChallenge(srvChal []byte, computer string, flags ntlmFlags) []byte {
+	av := newWireWriter(64)
+	compUTF16 := encodeUTF16LE(computer)
+	av.u16le(uint16(avNBComputerName))
+	av.u16le(uint16(len(compUTF16)))
+	av.bytes(compUTF16)
+	var ft [8]byte
+	binary.LittleEndian.PutUint64(ft[:], windowsFileTime(time.Unix(1700000000, 0)))
+	av.u16le(uint16(avTimestamp))
+	av.u16le(8)
+	av.bytes(ft[:])
+	av.u32le(0) // MsvAvEOL
+
+	const headerLen = 56
+	w := newWireWriter(headerLen + av.len())
+	w.bytes(ntlmSignature)
+	w.u32le(2)
+	w.u16le(0)
+	w.u16le(0)
+	w.u32le(headerLen)
+	w.u32le(uint32(flags))
+	w.bytes(srvChal)
+	w.zeros(8)
+	w.u16le(uint16(av.len()))
+	w.u16le(uint16(av.len()))
+	w.u32le(headerLen)
+	w.bytes(ntlmVersion)
+	w.bytes(av.data)
+	return w.data
+}
+
+func ntlmField(msg []byte, off int) []byte {
+	ln := int(binary.LittleEndian.Uint16(msg[off : off+2]))
+	ptr := int(binary.LittleEndian.Uint32(msg[off+4 : off+8]))
+	return msg[ptr : ptr+ln]
+}
+
+func TestClientEmptyPasswordNLAAfterPrompt(t *testing.T) {
+	cert := makeSelfSignedCert(t)
+	pubKey, err := certSubjectPublicKey(cert.Certificate[0])
+	if err != nil {
+		t.Fatalf("certSubjectPublicKey: %v", err)
+	}
+
+	const (
+		desktopW = 32
+		desktopH = 16
+		ioCh     = 1003
+		dynCh    = 1005
+		userCh   = 1007
+		shareID  = 0x000103EC
+	)
+
+	var dialCount int
+	var gotProtocols []uint32
+	var mu sync.Mutex
+	serverDone := make(chan struct{}, 2)
+
+	dialFn := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		cPipe, sPipe := net.Pipe()
+		mu.Lock()
+		dialCount++
+		attempt := dialCount
+		mu.Unlock()
+
+		go func() {
+			defer func() {
+				_ = sPipe.Close()
+				serverDone <- struct{}{}
+			}()
+
+			// Read X.224 Connection Request and extract RDP_NEG_REQ requestedProtocols.
+			body := readTPKTServer(t, sPipe)
+			if len(body) < 8 {
+				t.Errorf("attempt %d: short X.224 body %d", attempt, len(body))
+				return
+			}
+			reqProtos := binary.LittleEndian.Uint32(body[len(body)-4:])
+			mu.Lock()
+			gotProtocols = append(gotProtocols, reqProtos)
+			mu.Unlock()
+
+			if attempt == 1 {
+				// First dial had empty password and no prompt yet -> demand CredSSP (NLA).
+				fail := []byte{14, 0xD0, 0, 0, 0, 0, 0, 0x03, 0x00, 8, 0, byte(NegHybridRequired), 0, 0, 0}
+				_, _ = sPipe.Write(tpktWrap(fail))
+				return
+			}
+
+			// Second dial must offer ProtoHybrid | ProtoHybridEx after PasswordFunc returned ("PC", "", nil).
+			if SecurityProtocol(reqProtos)&(ProtoHybrid|ProtoHybridEx) == 0 {
+				t.Errorf("attempt %d: requested protocols %#x did not offer NLA", attempt, reqProtos)
+				return
+			}
+			confirm := []byte{14, 0xD0, 0, 0, 0, 0, 0, 0x02, 0x00, 8, 0, byte(ProtoHybridEx), 0, 0, 0}
+			_, _ = sPipe.Write(tpktWrap(confirm))
+
+			tlsSrv := tls.Server(sPipe, &tls.Config{Certificates: []tls.Certificate{cert}})
+			if err := tlsSrv.Handshake(); err != nil {
+				t.Errorf("server TLS handshake: %v", err)
+				return
+			}
+			defer tlsSrv.Close()
+
+			// CredSSP Step 1 -> Step 2
+			req1 := readDERCredSSP(t, tlsSrv)
+			if len(req1.negoToken) == 0 {
+				t.Errorf("step 1 missing negoToken")
+				return
+			}
+			flags := ntlmFlagUnicode | ntlmFlagNTLM | ntlmFlagExtendedSessionSecurity |
+				ntlmFlagKey128 | ntlmFlagKeyExchange | ntlmFlagSign | ntlmFlagSeal | ntlmFlagTargetInfo
+			srvChal := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+			chalMsg := buildMockNTLMChallenge(srvChal, "PC", flags)
+			_, _ = tlsSrv.Write(credSSPRequest{version: credSSPVersion, negoToken: chalMsg}.encode())
+
+			// CredSSP Step 3: verify NTLMv2 empty-password key derivation + pubKeyAuth
+			req3 := readDERCredSSP(t, tlsSrv)
+			authMsg := req3.negoToken
+			gotUser := decodeUTF16LE(ntlmField(authMsg, 36))
+			if gotUser != "PC" {
+				t.Errorf("NTLM user = %q, want PC", gotUser)
+				return
+			}
+			ntResp := ntlmField(authMsg, 20)
+			encSessKey := ntlmField(authMsg, 52)
+			responseKey := ntowfv2("", "PC", "")
+			keyExchKey := hmacMD5(responseKey, ntResp[:16])
+			exportedKey := newRC4(keyExchKey).process(encSessKey)
+
+			srvNTLM := newNTLMClient("PC", "", "", "")
+			srvNTLM.deriveKeys(exportedKey, flags)
+			srvNTLM.serverSigningKey, srvNTLM.clientSigningKey = srvNTLM.clientSigningKey, srvNTLM.serverSigningKey
+			srvNTLM.serverSealing, srvNTLM.clientSealing = srvNTLM.clientSealing, srvNTLM.serverSealing
+
+			opened, err := srvNTLM.unseal(req3.pubKeyAuth)
+			if err != nil {
+				t.Errorf("unseal pubKeyAuth: %v", err)
+				return
+			}
+			wantBinding := credSSPClientKeyBinding(pubKey, req3.clientNonce, req3.version)
+			if !bytes.Equal(opened, wantBinding) {
+				t.Errorf("pubKeyAuth binding mismatch")
+				return
+			}
+
+			// CredSSP Step 4: send sealed server binding
+			srvBinding, err := srvNTLM.seal(credSSPExpectedServerKeyBinding(pubKey, req3.clientNonce, req3.version))
+			if err != nil {
+				t.Errorf("seal server binding: %v", err)
+				return
+			}
+			_, _ = tlsSrv.Write(credSSPRequest{version: req3.version, pubKeyAuth: srvBinding}.encode())
+
+			// CredSSP Step 5: verify empty-password TSPasswordCreds
+			req5 := readDERCredSSP(t, tlsSrv)
+			creds, err := srvNTLM.unseal(req5.authInfo)
+			if err != nil {
+				t.Errorf("unseal authInfo: %v", err)
+				return
+			}
+			if !bytes.Equal(creds, credSSPPasswordCredentials("", "PC", "")) {
+				t.Errorf("authInfo did not carry empty-password credentials for PC")
+				return
+			}
+
+			// ProtoHybridEx EarlyUserAuthResult = 0 (success)
+			_, _ = tlsSrv.Write([]byte{0, 0, 0, 0})
+
+			// MCS + activation handshake so Dial returns a live session.
+			_ = readTPKTServer(t, tlsSrv)
+			_, _ = tlsSrv.Write(x224Data(buildMockMCSConnectResponse(ioCh, []uint16{dynCh})))
+			_ = readTPKTServer(t, tlsSrv)
+			_ = readTPKTServer(t, tlsSrv)
+			attachConfirm := append([]byte{(11 << 2) | 0x02, 0x00}, perInteger16(userCh, mcsUserIDBase)...)
+			_, _ = tlsSrv.Write(x224Data(attachConfirm))
+			for _, ch := range []uint16{userCh, ioCh, dynCh} {
+				_ = readTPKTServer(t, tlsSrv)
+				joinConf := newWireWriter(8)
+				joinConf.u8((15 << 2) | 0x02)
+				joinConf.u8(0)
+				joinConf.u16be(userCh - mcsUserIDBase)
+				joinConf.u16be(ch)
+				joinConf.u16be(ch)
+				_, _ = tlsSrv.Write(x224Data(joinConf.data))
+			}
+			_ = readTPKTServer(t, tlsSrv)
+			lic := newWireWriter(16)
+			lic.u16le(0x0080)
+			lic.u16le(0)
+			lic.u8(0xFF)
+			lic.u8(0)
+			lic.u16le(8)
+			lic.u32le(0x00000007)
+			_, _ = tlsSrv.Write(x224Data(mcsSendDataIndicationPDU(ioCh, lic.data)))
+			_, _ = tlsSrv.Write(x224Data(mcsSendDataIndicationPDU(ioCh, buildMockDemandActive(shareID, desktopW, desktopH))))
+			for range 5 {
+				_ = readTPKTServer(t, tlsSrv)
+			}
+			fontMap := shareDataPDU(shareDataFontMap, shareID, shareServerChannel, make([]byte, 8))
+			_, _ = tlsSrv.Write(x224Data(mcsSendDataIndicationPDU(ioCh, fontMap)))
+			_, _ = io.Copy(io.Discard, tlsSrv)
+		}()
+		return cPipe, nil
+	}
+
+	prompted := 0
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	client, err := Dial(ctx, "mock-rdp:3389", Options{
+		Host:          "mock-rdp",
+		DesktopWidth:  desktopW,
+		DesktopHeight: desktopH,
+		DialContext:   dialFn,
+		PasswordFunc: func() (string, string, error) {
+			prompted++
+			return "PC", "", nil
+		},
+		VerifyCertificate: func([]*x509.Certificate, error) error { return nil },
+	}, newTestHandler())
+	if err != nil {
+		t.Fatalf("Dial with empty-password NLA failed: %v", err)
+	}
+	if prompted != 1 {
+		t.Errorf("PasswordFunc called %d times, want 1", prompted)
+	}
+	if client.Protocol() != ProtoHybridEx {
+		t.Errorf("Protocol = %v, want ProtoHybridEx", client.Protocol())
+	}
+	mu.Lock()
+	protos := append([]uint32(nil), gotProtocols...)
+	mu.Unlock()
+	if len(protos) != 2 || SecurityProtocol(protos[0]) != ProtoSSL || SecurityProtocol(protos[1])&(ProtoHybrid|ProtoHybridEx) == 0 {
+		t.Errorf("negotiated protocols per dial = %#x, want [ProtoSSL, NLA]", protos)
+	}
+	_ = client.Close()
+	<-serverDone
+	<-serverDone
 }
