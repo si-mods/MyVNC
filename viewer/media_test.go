@@ -142,6 +142,27 @@ func TestVideoPipe(t *testing.T) {
 	}
 }
 
+func TestMediaMode(t *testing.T) {
+	r := image.Rect(0, 0, 1920, 1080)
+	for _, tc := range []struct {
+		codec  media.Codec
+		output string
+		want   string
+	}{
+		{media.HEVC, "AYUV", "HEVC 4:4:4 1920×1080"},
+		{media.HEVC, "444f", "HEVC 4:4:4 1920×1080"},
+		{media.HEVC, "444v", "HEVC 4:4:4 1920×1080"},
+		{media.H264, "NV12", "H.264 4:2:0 1920×1080"},
+		{media.H264, "420v", "H.264 4:2:0 1920×1080"},
+		{media.HEVC, "420f", "HEVC 4:2:0 1920×1080"},
+		{media.HEVC, "BGRA", "HEVC 1920×1080"},
+	} {
+		if got := mediaMode(tc.codec, tc.output, r); got != tc.want {
+			t.Errorf("mediaMode(%v, %q) = %q, want %q", tc.codec, tc.output, got, tc.want)
+		}
+	}
+}
+
 // scripted is a decoder whose Decode results come from a list; the last
 // repeats.
 type scripted struct {

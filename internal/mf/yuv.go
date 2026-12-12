@@ -92,3 +92,147 @@ func ayuvRows(dst *image.RGBA, src []byte, pitch int, off image.Point, m yuv, y0
 		}
 	}
 }
+
+// parallelRows runs fn over horizontal bands covering [0, h).
+func parallelRows(h int, fn func(y0, y1 int)) {
+	bands := min(runtime.GOMAXPROCS(0), 8, max(h/64, 1))
+	if bands <= 1 {
+		fn(0, h)
+		return
+	}
+	var wg sync.WaitGroup
+	for i := range bands {
+		y0, y1 := h*i/bands, h*(i+1)/bands
+		wg.Go(func() { fn(y0, y1) })
+	}
+	wg.Wait()
+}
+
+// nv12PlanesToRGBA converts a bi-planar 4:2:0 YCbCr picture with separate
+// plane pitches (CoreVideo '420v'/'420f') into dst.
+func nv12PlanesToRGBA(dst *image.RGBA, yp []byte, yPitch int, uv []byte, uvPitch int, m yuv) {
+	w, h := dst.Rect.Dx(), dst.Rect.Dy()
+	if w <= 0 || h <= 0 {
+		return
+	}
+	yOff, yMul, cMul := m.yOff, m.yMul, m.cMul
+	crR, cbG, crG, cbB := m.crR, m.cbG, m.crG, m.cbB
+	cw := (w + 1) &^ 1
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			row := yp[y*yPitch : y*yPitch+w]
+			crow := uv[(y/2)*uvPitch : (y/2)*uvPitch+cw]
+			out := dst.Pix[y*dst.Stride : y*dst.Stride+4*w]
+			for x := range w {
+				c := x &^ 1
+				Y := (int32(row[x]) - yOff) * yMul
+				b := (int32(crow[c]) - 128) * cMul >> 16
+				r := (int32(crow[c+1]) - 128) * cMul >> 16
+				rr := (Y + crR*r + 1<<15) >> 16
+				if uint32(rr) > 255 {
+					if rr < 0 {
+						rr = 0
+					} else {
+						rr = 255
+					}
+				}
+				gg := (Y - cbG*b - crG*r + 1<<15) >> 16
+				if uint32(gg) > 255 {
+					if gg < 0 {
+						gg = 0
+					} else {
+						gg = 255
+					}
+				}
+				bb := (Y + cbB*b + 1<<15) >> 16
+				if uint32(bb) > 255 {
+					if bb < 0 {
+						bb = 0
+					} else {
+						bb = 255
+					}
+				}
+				o := out[4*x : 4*x+4 : 4*x+4]
+				o[0], o[1], o[2], o[3] = uint8(rr), uint8(gg), uint8(bb), 0xff
+			}
+		}
+	})
+}
+
+// ycbcr444BiPlanarToRGBA converts a bi-planar 4:4:4 YCbCr picture
+// (CoreVideo '444v'/'444f': Y plane + interleaved CbCr plane at full
+// resolution) into dst.
+func ycbcr444BiPlanarToRGBA(dst *image.RGBA, yp []byte, yPitch int, uv []byte, uvPitch int, m yuv) {
+	w, h := dst.Rect.Dx(), dst.Rect.Dy()
+	if w <= 0 || h <= 0 {
+		return
+	}
+	yOff, yMul, cMul := m.yOff, m.yMul, m.cMul
+	crR, cbG, crG, cbB := m.crR, m.cbG, m.crG, m.cbB
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			row := yp[y*yPitch : y*yPitch+w]
+			crow := uv[y*uvPitch : y*uvPitch+2*w]
+			out := dst.Pix[y*dst.Stride : y*dst.Stride+4*w]
+			for x := range w {
+				Y := (int32(row[x]) - yOff) * yMul
+				b := (int32(crow[2*x]) - 128) * cMul >> 16
+				r := (int32(crow[2*x+1]) - 128) * cMul >> 16
+				rr := (Y + crR*r + 1<<15) >> 16
+				if uint32(rr) > 255 {
+					if rr < 0 {
+						rr = 0
+					} else {
+						rr = 255
+					}
+				}
+				gg := (Y - cbG*b - crG*r + 1<<15) >> 16
+				if uint32(gg) > 255 {
+					if gg < 0 {
+						gg = 0
+					} else {
+						gg = 255
+					}
+				}
+				bb := (Y + cbB*b + 1<<15) >> 16
+				if uint32(bb) > 255 {
+					if bb < 0 {
+						bb = 0
+					} else {
+						bb = 255
+					}
+				}
+				o := out[4*x : 4*x+4 : 4*x+4]
+				o[0], o[1], o[2], o[3] = uint8(rr), uint8(gg), uint8(bb), 0xff
+			}
+		}
+	})
+}
+
+// bgraToRGBA converts packed 32-bit BGRA (CoreVideo 'BGRA') into dst.
+func bgraToRGBA(dst *image.RGBA, src []byte, pitch int) {
+	w, h := dst.Rect.Dx(), dst.Rect.Dy()
+	if w <= 0 || h <= 0 {
+		return
+	}
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			row := src[y*pitch : y*pitch+4*w]
+			out := dst.Pix[y*dst.Stride : y*dst.Stride+4*w]
+			for x := range w {
+				p := row[4*x : 4*x+4 : 4*x+4]
+				o := out[4*x : 4*x+4 : 4*x+4]
+				o[0], o[1], o[2], o[3] = p[2], p[1], p[0], 0xff
+			}
+		}
+	})
+}
+
+// rgbaToRGBA copies packed 32-bit RGBA (CoreVideo 'RGBA') into dst.
+func rgbaToRGBA(dst *image.RGBA, src []byte, pitch int) {
+	w, h := dst.Rect.Dx(), dst.Rect.Dy()
+	rowBytes := w * 4
+	for y := range h {
+		copy(dst.Pix[y*dst.Stride:y*dst.Stride+rowBytes], src[y*pitch:y*pitch+rowBytes])
+	}
+}

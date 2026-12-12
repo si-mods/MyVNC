@@ -418,9 +418,9 @@ func (p *videoPipe) showFrame(img *image.RGBA, codec media.Codec, info mf.Info) 
 func mediaMode(c media.Codec, output string, r image.Rectangle) string {
 	chroma := ""
 	switch output {
-	case "NV12":
+	case "NV12", "420v", "420f":
 		chroma = " 4:2:0"
-	case "AYUV":
+	case "AYUV", "444v", "444f":
 		chroma = " 4:4:4"
 	}
 	return fmt.Sprintf("%v%s %d×%d", c, chroma, r.Dx(), r.Dy())
