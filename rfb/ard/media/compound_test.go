@@ -378,5 +378,3 @@ func TestCompoundResyncAndResumesAtRefresh(t *testing.T) {
 		t.Fatalf("multi-band P after resync: %+v, want nil", u)
 	}
 }
-
-func binaryBE(v uint16) []byte { return []byte{byte(v >> 8), byte(v)} }

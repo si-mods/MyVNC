@@ -377,6 +377,26 @@ func (c *Client) stopSend() {
 // Framebuffer returns the framebuffer; see the package comment.
 func (c *Client) Framebuffer() *image.RGBA { return c.fb }
 
+// SwapFramebuffer replaces the client's framebuffer with next when their bounds
+// match and returns the previous framebuffer. It must only be called on Run's
+// goroutine when no rectangle decoders are running (e.g. from Handler.UpdateDone).
+func (c *Client) SwapFramebuffer(next *image.RGBA) *image.RGBA {
+	if next == nil || c.fb == nil || next.Rect != c.fb.Rect {
+		return nil
+	}
+	old := c.fb
+	c.fb = next
+	return old
+}
+
+// FrameSyncHandler is an optional Handler interface for callers that swap the
+// client's framebuffer via SwapFramebuffer. SyncFramebuffer is called on Run's
+// goroutine before any operation that reads existing pixels from the
+// framebuffer (CopyRect or desktop resize).
+type FrameSyncHandler interface {
+	SyncFramebuffer(fb *image.RGBA)
+}
+
 // SecurityType is the negotiated security type: the VeNCrypt subtype
 // (>= 256) when VeNCrypt was used, else the RFB type.
 func (c *Client) SecurityType() uint32 { return c.secType }

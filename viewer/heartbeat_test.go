@@ -18,6 +18,7 @@ func TestHeartbeat(t *testing.T) {
 	var buf bytes.Buffer
 	p := newVideoPipe(mf.Hardware, 0, func() {},
 		func(*image.RGBA, string, mf.Info) {}, func(error) {}, func(int) {}, nil, &counters{})
+	p.close() // stop the background run goroutine before driving tick synchronously
 	p.log = slog.New(slog.NewTextHandler(&buf, nil))
 	st := media.Stats{Video: media.LegStats{Datagrams: 100, SRTPOK: 98}, SinceKey: 3, TargetKbps: 4000, Lost: 2}
 	p.streamStats = func() *media.Stats { return &st }

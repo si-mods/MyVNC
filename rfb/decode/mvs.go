@@ -141,6 +141,10 @@ var huffValues = [162]uint8{
 
 var huffMax, huffMin, huffPtr [17]int
 
+// huffFast decodes 1..10 bit JPEG AC Huffman symbols in one table lookup:
+// high byte is bit length (1..10), low byte is symbol; 0 means >10 bits.
+var huffFast [1024]uint16
+
 func init() {
 	code, vi := 0, 0
 	for n := 1; n <= 16; n++ {
@@ -148,6 +152,17 @@ func init() {
 		c := huffLengths[n-1]
 		if c != 0 {
 			huffMin[n], huffPtr[n] = code, vi
+			if n <= 10 {
+				shift := 10 - n
+				for i := 0; i < c; i++ {
+					sym := uint16(huffValues[vi+i])
+					entry := uint16(n)<<8 | sym
+					base := (code + i) << shift
+					for k := 0; k < 1<<shift; k++ {
+						huffFast[base+k] = entry
+					}
+				}
+			}
 			vi += c
 			huffMax[n] = code + c - 1
 		}
@@ -156,6 +171,22 @@ func init() {
 }
 
 func huffSymbol(b *mvsBits) int {
+	rem := b.len*8 - b.pos
+	if rem >= 10 {
+		// Peek 10 bits from b.d without advancing.
+		byteOff := b.off + b.pos>>3
+		bitOff := uint(b.pos & 7)
+		// Read up to 3 bytes (at most 17 bits needed for bitOff<=7 + 10 bits).
+		v := uint32(b.d[byteOff])<<16 | uint32(b.d[byteOff+1])<<8
+		if byteOff+2 < len(b.d) {
+			v |= uint32(b.d[byteOff+2])
+		}
+		idx := (v >> (14 - bitOff)) & 0x3ff
+		if e := huffFast[idx]; e != 0 {
+			b.pos += int(e >> 8)
+			return int(e & 0xff)
+		}
+	}
 	code := 0
 	for n := 1; n <= 16; n++ {
 		code = code<<1 | b.bit()
@@ -310,13 +341,45 @@ type MVS struct {
 	tile                          [8 * 8 * 4]uint8
 	ys, cbs, crs                  [64]uint8
 	solid, twoA, twoB             [3]uint8
+	inBuf                         []byte
 }
 
-// NewMVS returns an MVS decoder.
+// NewMVS returns an MVS decoder. Cache storage grows dynamically on demand
+// instead of eagerly allocating 23 MiB for sessions that never use MVS tiles.
 func NewMVS() *MVS {
-	m := &MVS{quantGen: 1, lq: lumaQ, cq: chromaQ}
-	m.cache = make([]int8, (mvsCacheSize+1)*mvsEntrySize)
-	return m
+	return &MVS{quantGen: 1, lq: lumaQ, cq: chromaQ}
+}
+
+func mvsGrowCap(need int) int {
+	n := 64
+	for n < need {
+		n <<= 1
+	}
+	return min(n, mvsCacheSize+1)
+}
+
+func (m *MVS) ensureCache(idx int) {
+	need := (idx + 1) * mvsEntrySize
+	if len(m.cache) >= need {
+		return
+	}
+	n := mvsGrowCap(idx + 1)
+	next := make([]int8, n*mvsEntrySize)
+	copy(next, m.cache)
+	m.cache = next
+}
+
+func (m *MVS) ensureCachePixels(idx int) {
+	if len(m.cachePixelGen) > idx {
+		return
+	}
+	n := mvsGrowCap(idx + 1)
+	nextPix := make([]byte, n*256)
+	copy(nextPix, m.cachePixels)
+	m.cachePixels = nextPix
+	nextGen := make([]uint32, n)
+	copy(nextGen, m.cachePixelGen)
+	m.cachePixelGen = nextGen
 }
 
 func (m *MVS) ensure(w, h int) {
@@ -519,6 +582,7 @@ func (m *MVS) decodePartial(b *mvsBits, si, crLim, cbLim int) {
 		m.cacheWrite = 1
 	}
 	m.cacheN++
+	m.ensureCache(m.cacheWrite)
 	e := m.cache[m.cacheWrite*mvsEntrySize:]
 	for i := 0; i < 64; i++ {
 		e[i] = int8(m.coeff[i])
@@ -529,7 +593,7 @@ func (m *MVS) decodePartial(b *mvsBits, si, crLim, cbLim int) {
 	for i := 0; i < 20; i++ {
 		e[79+i] = int8(m.coeff[64+i])
 	}
-	if m.cachePixelGen != nil {
+	if m.cacheWrite < len(m.cachePixelGen) {
 		m.cachePixelGen[m.cacheWrite] = 0
 	}
 }
@@ -538,10 +602,7 @@ func (m *MVS) loadCache(idx int) {
 	if idx == 0 || idx > mvsCacheSize || idx > m.cacheN {
 		panic(errors.New("MVS cache index out of range"))
 	}
-	if m.cachePixelGen == nil {
-		m.cachePixels = make([]byte, (mvsCacheSize+1)*64*4)
-		m.cachePixelGen = make([]uint32, mvsCacheSize+1)
-	}
+	m.ensureCachePixels(idx)
 	if m.cachePixelGen[idx] == m.quantGen {
 		copy(m.tile[:], m.cachePixels[idx*256:idx*256+256])
 		m.cacheLast = idx
@@ -828,10 +889,11 @@ func (m *MVS) Decode(r io.Reader, rect image.Rectangle, _ *pixel.Format, fb *ima
 	if n > 64<<20 {
 		return badFmt("MVS frame too large")
 	}
-	d := make([]byte, n)
-	if _, err := io.ReadFull(r, d); err != nil {
+	m.inBuf, err = readChunk(r, int(n), m.inBuf)
+	if err != nil {
 		return err
 	}
+	d := m.inBuf
 	m.ensure(fb.Rect.Dx(), fb.Rect.Dy())
 	m.org = fb.Rect.Min
 	rel := rect.Sub(m.org)

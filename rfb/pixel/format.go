@@ -3,20 +3,42 @@
 package pixel
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/bits"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Pixel is one pixel value in a Format, as TigerVNC's rfb::Pixel.
 type Pixel = uint32
+
+// upTab[bits][v] = v * 255 / ((1<<bits)-1) for bits in 1..8.
+// downTab[bits][v] = (v*((1<<bits)-1) + 128) / 255 for bits in 1..8.
+var (
+	upTab   [9][256]uint8
+	downTab [9][256]uint8
+)
+
+func init() {
+	for b := 1; b <= 8; b++ {
+		m := (1 << b) - 1
+		for v := 0; v <= m; v++ {
+			upTab[b][v] = uint8(v * 255 / m)
+		}
+		for v := 0; v < 256; v++ {
+			downTab[b][v] = uint8((v*m + 128) / 255)
+		}
+	}
+}
 
 // chanBits is TigerVNC's bits(): the number of significant bits of max.
 func chanBits(max uint16) int { return bits.Len16(max) }
 
 // IsValid reports whether f is a format TigerVNC accepts
 // (PixelFormat::isSane): 8, 16 or 32 bpp, depth <= bpp, colour maps only
-// at depth 8, and true-colour channels of at most 8 bits each that are
+// at depth 8, and true-colour channels of 1 to 8 bits each that are
 // contiguous (max = 2^n-1), fit in bpp and do not overlap.
 func (f Format) IsValid() bool {
 	if f.BPP != 8 && f.BPP != 16 && f.BPP != 32 {
@@ -25,16 +47,19 @@ func (f Format) IsValid() bool {
 	if f.Depth > f.BPP {
 		return false
 	}
-	if !f.TrueColor && f.Depth != 8 {
-		return false
+	if !f.TrueColor {
+		if f.Depth != 8 {
+			return false
+		}
+		return true
 	}
 	maxes := [3]uint16{f.RedMax, f.GreenMax, f.BlueMax}
 	shifts := [3]uint8{f.RedShift, f.GreenShift, f.BlueShift}
 	total := 0
 	var masks [3]uint64
 	for i, m := range maxes {
-		// We don't allow channels > 8 bits, to keep conversions simple.
-		if m&(m+1) != 0 || m >= 1<<8 {
+		// True-colour channels must be 1..8 contiguous bits (m = 2^n-1).
+		if m == 0 || m&(m+1) != 0 || m >= 1<<8 {
 			return false
 		}
 		total += chanBits(m)
@@ -180,11 +205,17 @@ func upconv(v Pixel, max uint16) uint8 {
 	if max == 0 {
 		return 0
 	}
+	if max&(max+1) == 0 && max < 256 {
+		return upTab[bits.Len16(max)][v&Pixel(max)]
+	}
 	return uint8((v & Pixel(max)) * 255 / Pixel(max))
 }
 
 // downconv scales an 8-bit value to 0..max, rounding (downconvTable).
 func downconv(v uint8, max uint16) Pixel {
+	if max&(max+1) == 0 && max < 256 {
+		return Pixel(downTab[bits.Len16(max)][v])
+	}
 	return (Pixel(v)*Pixel(max) + 128) / 255
 }
 
@@ -214,35 +245,396 @@ func (f *Format) PixelFromPixel(src *Format, p Pixel) Pixel {
 	return f.PixelFromRGB16(src.RGB16FromPixel(p))
 }
 
+// wireByteOffset returns the byte index (0..3) of an 8-bit channel inside a
+// 32-bit wire pixel for an Is888() format.
+func (f Format) wireByteOffset(shift uint8) int {
+	b := int(shift >> 3)
+	if f.BigEndian {
+		return 3 - b
+	}
+	return b
+}
+
+// packWire16 returns the little-endian uint16 wire representation of pixel p in f.
+func (f Format) packWire16(p Pixel) uint16 {
+	if f.BigEndian {
+		return bits.ReverseBytes16(uint16(p))
+	}
+	return uint16(p)
+}
+
+// packWire32 returns the little-endian uint32 wire representation of pixel p in f.
+func (f Format) packWire32(p Pixel) uint32 {
+	if f.BigEndian {
+		return bits.ReverseBytes32(p)
+	}
+	return p
+}
+
+// formatLUT holds precomputed per-format tables for RGBFromBuffer and BufferFromRGB.
+type formatLUT struct {
+	f       Format
+	is888   bool
+	rOff    int
+	gOff    int
+	bOff    int
+	rgb8    *[256][3]byte
+	rgb16   *[65536][3]byte
+	toWireR [256]uint32 // pre-shifted and pre-byte-ordered for dst wire layout
+	toWireG [256]uint32
+	toWireB [256]uint32
+}
+
+var (
+	fmtCache sync.Map // Format -> *formatLUT
+	fmtLast  atomic.Pointer[formatLUT]
+)
+
+func getFormatLUT(f Format) *formatLUT {
+	if l := fmtLast.Load(); l != nil && l.f == f {
+		return l
+	}
+	if v, ok := fmtCache.Load(f); ok {
+		l := v.(*formatLUT)
+		fmtLast.Store(l)
+		return l
+	}
+	l := &formatLUT{f: f, is888: f.Is888()}
+	if l.is888 {
+		l.rOff = f.wireByteOffset(f.RedShift)
+		l.gOff = f.wireByteOffset(f.GreenShift)
+		l.bOff = f.wireByteOffset(f.BlueShift)
+	}
+	for v := 0; v < 256; v++ {
+		rp := downconv(uint8(v), f.RedMax) << f.RedShift
+		gp := downconv(uint8(v), f.GreenMax) << f.GreenShift
+		bp := downconv(uint8(v), f.BlueMax) << f.BlueShift
+		switch f.BPP {
+		case 8:
+			l.toWireR[v], l.toWireG[v], l.toWireB[v] = rp, gp, bp
+		case 16:
+			l.toWireR[v] = uint32(f.packWire16(rp))
+			l.toWireG[v] = uint32(f.packWire16(gp))
+			l.toWireB[v] = uint32(f.packWire16(bp))
+		case 32:
+			l.toWireR[v] = f.packWire32(rp)
+			l.toWireG[v] = f.packWire32(gp)
+			l.toWireB[v] = f.packWire32(bp)
+		}
+	}
+	switch f.BPP {
+	case 8:
+		t := new([256][3]byte)
+		for i := 0; i < 256; i++ {
+			r, g, b := f.RGBFromPixel(Pixel(i))
+			t[i] = [3]byte{r, g, b}
+		}
+		l.rgb8 = t
+	case 16:
+		t := new([65536][3]byte)
+		for raw := 0; raw < 65536; raw++ {
+			p := Pixel(raw)
+			if f.BigEndian {
+				p = Pixel(bits.ReverseBytes16(uint16(raw)))
+			}
+			r, g, b := f.RGBFromPixel(p)
+			t[raw] = [3]byte{r, g, b}
+		}
+		l.rgb16 = t
+	}
+	actual, _ := fmtCache.LoadOrStore(f, l)
+	l = actual.(*formatLUT)
+	fmtLast.Store(l)
+	return l
+}
+
+// pairKey identifies a (dst, src) conversion pair.
+type pairKey struct {
+	dst, src Format
+}
+
+// pairPlan holds precomputed conversion tables for BufferFromBuffer.
+type pairPlan struct {
+	key       pairKey
+	lut8to8   *[256]uint8
+	lut8to16  *[256]uint16
+	lut8to32  *[256]uint32
+	lut16to8  *[65536]uint8
+	lut16to16 *[65536]uint16
+	lut16to32 *[65536]uint32
+	src888    bool
+	dst888    bool
+	srOff     int
+	sgOff     int
+	sbOff     int
+	drOff     int
+	dgOff     int
+	dbOff     int
+	dstLUT    *formatLUT
+}
+
+var (
+	pairCache sync.Map // pairKey -> *pairPlan
+	pairLast  atomic.Pointer[pairPlan]
+)
+
+func getPairPlan(dst, src Format) *pairPlan {
+	k := pairKey{dst: dst, src: src}
+	if p := pairLast.Load(); p != nil && p.key == k {
+		return p
+	}
+	if v, ok := pairCache.Load(k); ok {
+		p := v.(*pairPlan)
+		pairLast.Store(p)
+		return p
+	}
+	p := &pairPlan{key: k, dstLUT: getFormatLUT(dst)}
+	switch src.BPP {
+	case 8:
+		switch dst.BPP {
+		case 8:
+			t := new([256]uint8)
+			for i := 0; i < 256; i++ {
+				t[i] = uint8(dst.PixelFromRGB(src.RGBFromPixel(Pixel(i))))
+			}
+			p.lut8to8 = t
+		case 16:
+			t := new([256]uint16)
+			for i := 0; i < 256; i++ {
+				t[i] = dst.packWire16(dst.PixelFromRGB(src.RGBFromPixel(Pixel(i))))
+			}
+			p.lut8to16 = t
+		case 32:
+			t := new([256]uint32)
+			for i := 0; i < 256; i++ {
+				t[i] = dst.packWire32(dst.PixelFromRGB(src.RGBFromPixel(Pixel(i))))
+			}
+			p.lut8to32 = t
+		}
+	case 16:
+		switch dst.BPP {
+		case 8:
+			t := new([65536]uint8)
+			for raw := 0; raw < 65536; raw++ {
+				px := Pixel(raw)
+				if src.BigEndian {
+					px = Pixel(bits.ReverseBytes16(uint16(raw)))
+				}
+				t[raw] = uint8(dst.PixelFromRGB(src.RGBFromPixel(px)))
+			}
+			p.lut16to8 = t
+		case 16:
+			t := new([65536]uint16)
+			for raw := 0; raw < 65536; raw++ {
+				px := Pixel(raw)
+				if src.BigEndian {
+					px = Pixel(bits.ReverseBytes16(uint16(raw)))
+				}
+				t[raw] = dst.packWire16(dst.PixelFromRGB(src.RGBFromPixel(px)))
+			}
+			p.lut16to16 = t
+		case 32:
+			t := new([65536]uint32)
+			for raw := 0; raw < 65536; raw++ {
+				px := Pixel(raw)
+				if src.BigEndian {
+					px = Pixel(bits.ReverseBytes16(uint16(raw)))
+				}
+				t[raw] = dst.packWire32(dst.PixelFromRGB(src.RGBFromPixel(px)))
+			}
+			p.lut16to32 = t
+		}
+	case 32:
+		if src.Is888() {
+			p.src888 = true
+			p.srOff = src.wireByteOffset(src.RedShift)
+			p.sgOff = src.wireByteOffset(src.GreenShift)
+			p.sbOff = src.wireByteOffset(src.BlueShift)
+			if dst.Is888() {
+				p.dst888 = true
+				p.drOff = dst.wireByteOffset(dst.RedShift)
+				p.dgOff = dst.wireByteOffset(dst.GreenShift)
+				p.dbOff = dst.wireByteOffset(dst.BlueShift)
+			}
+		}
+	}
+	actual, _ := pairCache.LoadOrStore(k, p)
+	p = actual.(*pairPlan)
+	pairLast.Store(p)
+	return p
+}
+
 // BufferFromBuffer converts a w x h block of src pixels to f. Strides
 // are in pixels.
 func (f *Format) BufferFromBuffer(dst []byte, src *Format, s []byte, w, h, dstStride, srcStride int) {
+	if w <= 0 || h <= 0 {
+		return
+	}
 	dsz, ssz := int(f.BPP)/8, int(src.BPP)/8
 	if *f == *src {
+		if dstStride == w && srcStride == w {
+			copy(dst[:w*h*dsz], s[:w*h*ssz])
+			return
+		}
+		rowBytes := w * dsz
+		dStep, sStep := dstStride*dsz, srcStride*ssz
 		for y := 0; y < h; y++ {
-			copy(dst[y*dstStride*dsz:][:w*dsz], s[y*srcStride*ssz:][:w*ssz])
+			copy(dst[y*dStep:y*dStep+rowBytes], s[y*sStep:y*sStep+rowBytes])
 		}
 		return
 	}
-	for y := 0; y < h; y++ {
-		d, sr := dst[y*dstStride*dsz:], s[y*srcStride*ssz:]
-		for x := 0; x < w; x++ {
-			f.BufferFromPixel(d[x*dsz:], f.PixelFromRGB(src.RGBFromPixel(src.PixelFromBuffer(sr[x*ssz:]))))
+	p := getPairPlan(*f, *src)
+	dStep, sStep := dstStride*dsz, srcStride*ssz
+	switch {
+	case p.lut8to8 != nil:
+		lut := p.lut8to8
+		for y := 0; y < h; y++ {
+			d, sr := dst[y*dStep:y*dStep+w], s[y*sStep:y*sStep+w]
+			for x, v := range sr {
+				d[x] = lut[v]
+			}
+		}
+	case p.lut8to16 != nil:
+		lut := p.lut8to16
+		for y := 0; y < h; y++ {
+			d, sr := dst[y*dStep:y*dStep+w*2], s[y*sStep:y*sStep+w]
+			for x, v := range sr {
+				binary.LittleEndian.PutUint16(d[x*2:], lut[v])
+			}
+		}
+	case p.lut8to32 != nil:
+		lut := p.lut8to32
+		for y := 0; y < h; y++ {
+			d, sr := dst[y*dStep:y*dStep+w*4], s[y*sStep:y*sStep+w]
+			for x, v := range sr {
+				binary.LittleEndian.PutUint32(d[x*4:], lut[v])
+			}
+		}
+	case p.lut16to8 != nil:
+		lut := p.lut16to8
+		for y := 0; y < h; y++ {
+			d, sr := dst[y*dStep:y*dStep+w], s[y*sStep:y*sStep+w*2]
+			for x := 0; x < w; x++ {
+				d[x] = lut[binary.LittleEndian.Uint16(sr[x*2:])]
+			}
+		}
+	case p.lut16to16 != nil:
+		lut := p.lut16to16
+		for y := 0; y < h; y++ {
+			d, sr := dst[y*dStep:y*dStep+w*2], s[y*sStep:y*sStep+w*2]
+			for x := 0; x < w; x++ {
+				binary.LittleEndian.PutUint16(d[x*2:], lut[binary.LittleEndian.Uint16(sr[x*2:])])
+			}
+		}
+	case p.lut16to32 != nil:
+		lut := p.lut16to32
+		for y := 0; y < h; y++ {
+			d, sr := dst[y*dStep:y*dStep+w*4], s[y*sStep:y*sStep+w*2]
+			for x := 0; x < w; x++ {
+				binary.LittleEndian.PutUint32(d[x*4:], lut[binary.LittleEndian.Uint16(sr[x*2:])])
+			}
+		}
+	case p.src888 && p.dst888:
+		srOff, sgOff, sbOff := p.srOff, p.sgOff, p.sbOff
+		drShift, dgShift, dbShift := uint(p.drOff*8), uint(p.dgOff*8), uint(p.dbOff*8)
+		for y := 0; y < h; y++ {
+			d, sr := dst[y*dStep:y*dStep+w*4], s[y*sStep:y*sStep+w*4]
+			for i := 0; i < w*4; i += 4 {
+				r := uint32(sr[i+srOff])
+				g := uint32(sr[i+sgOff])
+				b := uint32(sr[i+sbOff])
+				binary.LittleEndian.PutUint32(d[i:], r<<drShift|g<<dgShift|b<<dbShift)
+			}
+		}
+	case p.src888:
+		srOff, sgOff, sbOff := p.srOff, p.sgOff, p.sbOff
+		rt, gt, bt := &p.dstLUT.toWireR, &p.dstLUT.toWireG, &p.dstLUT.toWireB
+		switch f.BPP {
+		case 8:
+			for y := 0; y < h; y++ {
+				d, sr := dst[y*dStep:y*dStep+w], s[y*sStep:y*sStep+w*4]
+				for x := 0; x < w; x++ {
+					i := x * 4
+					d[x] = byte(rt[sr[i+srOff]] | gt[sr[i+sgOff]] | bt[sr[i+sbOff]])
+				}
+			}
+		case 16:
+			for y := 0; y < h; y++ {
+				d, sr := dst[y*dStep:y*dStep+w*2], s[y*sStep:y*sStep+w*4]
+				for x := 0; x < w; x++ {
+					i := x * 4
+					binary.LittleEndian.PutUint16(d[x*2:], uint16(rt[sr[i+srOff]]|gt[sr[i+sgOff]]|bt[sr[i+sbOff]]))
+				}
+			}
+		default:
+			for y := 0; y < h; y++ {
+				d, sr := dst[y*dStep:y*dStep+w*4], s[y*sStep:y*sStep+w*4]
+				for i := 0; i < w*4; i += 4 {
+					binary.LittleEndian.PutUint32(d[i:], rt[sr[i+srOff]]|gt[sr[i+sgOff]]|bt[sr[i+sbOff]])
+				}
+			}
+		}
+	default:
+		for y := 0; y < h; y++ {
+			d, sr := dst[y*dStep:], s[y*sStep:]
+			for x := 0; x < w; x++ {
+				f.BufferFromPixel(d[x*dsz:], f.PixelFromRGB(src.RGBFromPixel(src.PixelFromBuffer(sr[x*ssz:]))))
+			}
 		}
 	}
 }
 
 // RGBFromBuffer converts a w x h block of f pixels into packed R, G, B
-// bytes. stride is the pixel stride of both src and dst, as in TigerVNC.
+// bytes. stride is the pixel stride of src, as in TigerVNC.
 func (f *Format) RGBFromBuffer(dst, src []byte, w, stride, h int) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	l := getFormatLUT(*f)
 	sz := int(f.BPP) / 8
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			i := y*stride + x
-			r, g, b := f.RGBFromPixel(f.PixelFromBuffer(src[i*sz:]))
-			// TigerVNC's dst is packed per row (no padding added).
-			o := (y*w + x) * 3
-			dst[o], dst[o+1], dst[o+2] = r, g, b
+	sStep := stride * sz
+	dStep := w * 3
+	switch {
+	case l.is888:
+		rOff, gOff, bOff := l.rOff, l.gOff, l.bOff
+		for y := 0; y < h; y++ {
+			sr := src[y*sStep : y*sStep+w*4]
+			d := dst[y*dStep : y*dStep+dStep]
+			for x := 0; x < w; x++ {
+				si, di := x*4, x*3
+				d[di], d[di+1], d[di+2] = sr[si+rOff], sr[si+gOff], sr[si+bOff]
+			}
+		}
+	case l.rgb8 != nil:
+		lut := l.rgb8
+		for y := 0; y < h; y++ {
+			sr := src[y*sStep : y*sStep+w]
+			d := dst[y*dStep : y*dStep+dStep]
+			for x, v := range sr {
+				rgb := lut[v]
+				di := x * 3
+				d[di], d[di+1], d[di+2] = rgb[0], rgb[1], rgb[2]
+			}
+		}
+	case l.rgb16 != nil:
+		lut := l.rgb16
+		for y := 0; y < h; y++ {
+			sr := src[y*sStep : y*sStep+w*2]
+			d := dst[y*dStep : y*dStep+dStep]
+			for x := 0; x < w; x++ {
+				rgb := lut[binary.LittleEndian.Uint16(sr[x*2:])]
+				di := x * 3
+				d[di], d[di+1], d[di+2] = rgb[0], rgb[1], rgb[2]
+			}
+		}
+	default:
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				i := y*stride + x
+				r, g, b := f.RGBFromPixel(f.PixelFromBuffer(src[i*sz:]))
+				o := (y*w + x) * 3
+				dst[o], dst[o+1], dst[o+2] = r, g, b
+			}
 		}
 	}
 }
@@ -250,11 +642,53 @@ func (f *Format) RGBFromBuffer(dst, src []byte, w, stride, h int) {
 // BufferFromRGB converts packed R, G, B bytes into a w x h block of f
 // pixels with the given pixel stride.
 func (f *Format) BufferFromRGB(dst, src []byte, w, stride, h int) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	l := getFormatLUT(*f)
 	sz := int(f.BPP) / 8
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			o := (y*w + x) * 3
-			f.BufferFromPixel(dst[(y*stride+x)*sz:], f.PixelFromRGB(src[o], src[o+1], src[o+2]))
+	dStep := stride * sz
+	sStep := w * 3
+	if l.is888 {
+		rShift, gShift, bShift := uint(l.rOff*8), uint(l.gOff*8), uint(l.bOff*8)
+		for y := 0; y < h; y++ {
+			d := dst[y*dStep : y*dStep+w*4]
+			sr := src[y*sStep : y*sStep+sStep]
+			for x := 0; x < w; x++ {
+				si := x * 3
+				binary.LittleEndian.PutUint32(d[x*4:], uint32(sr[si])<<rShift|uint32(sr[si+1])<<gShift|uint32(sr[si+2])<<bShift)
+			}
+		}
+		return
+	}
+	rt, gt, bt := &l.toWireR, &l.toWireG, &l.toWireB
+	switch f.BPP {
+	case 8:
+		for y := 0; y < h; y++ {
+			d := dst[y*dStep : y*dStep+w]
+			sr := src[y*sStep : y*sStep+sStep]
+			for x := 0; x < w; x++ {
+				si := x * 3
+				d[x] = byte(rt[sr[si]] | gt[sr[si+1]] | bt[sr[si+2]])
+			}
+		}
+	case 16:
+		for y := 0; y < h; y++ {
+			d := dst[y*dStep : y*dStep+w*2]
+			sr := src[y*sStep : y*sStep+sStep]
+			for x := 0; x < w; x++ {
+				si := x * 3
+				binary.LittleEndian.PutUint16(d[x*2:], uint16(rt[sr[si]]|gt[sr[si+1]]|bt[sr[si+2]]))
+			}
+		}
+	default:
+		for y := 0; y < h; y++ {
+			d := dst[y*dStep : y*dStep+w*4]
+			sr := src[y*sStep : y*sStep+sStep]
+			for x := 0; x < w; x++ {
+				si := x * 3
+				binary.LittleEndian.PutUint32(d[x*4:], rt[sr[si]]|gt[sr[si+1]]|bt[sr[si+2]])
+			}
 		}
 	}
 }

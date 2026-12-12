@@ -59,7 +59,7 @@ func (c *PresentationClock) Deadline(rtpTS uint32) (time.Time, bool) {
 	c.mu.Lock()
 	ntp, anchor, ok := c.ntp, c.rtpTS, c.synced
 	c.mu.Unlock()
-	if !ok {
+	if !ok || c.rate <= 0 {
 		return time.Time{}, false
 	}
 	delta := time.Duration(int32(rtpTS-anchor)) * time.Second / time.Duration(c.rate)

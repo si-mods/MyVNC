@@ -25,6 +25,7 @@ type decodeManager struct {
 	work    sync.Cond // workers wait: an entry was queued or done, or stop
 	idle    sync.Cond // Run waits: an entry was done
 	queue   []*decodeEntry
+	locked  []image.Rectangle // reused by find under m.mu
 	free    [][]byte
 	err     error // the first DecodeRect error
 	stop    bool
@@ -173,12 +174,12 @@ func (m *decodeManager) find() *decodeEntry {
 	if !m.queue[0].active {
 		return m.queue[0]
 	}
-	var locked []image.Rectangle
+	m.locked = m.locked[:0]
 	for i, e := range m.queue {
-		if !e.active && !m.blocked(i, locked) {
+		if !e.active && !m.blocked(i, m.locked) {
 			return e
 		}
-		locked = append(locked, e.region...)
+		m.locked = append(m.locked, e.region...)
 	}
 	return nil
 }

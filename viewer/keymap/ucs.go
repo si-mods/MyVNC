@@ -51,20 +51,71 @@ var combineTab = [...]struct{ spacing, combining uint16 }{
 	{0x0385, 0x0344}, // GREEK DIALYTIKA TONOS
 }
 
+const (
+	ucsTabMask     = 2047 // 2048 slots for ~815 entries (~40% load factor, 8 KiB L1-resident)
+	combineTabMask = 63   // 64 slots for 22 entries
+)
+
+// ucsHash maps uint16 UCS -> uint16 keysym packed as (ucs<<16)|keysym; 0 means empty.
+var ucsHash [ucsTabMask + 1]uint32
+
+// combineHash maps uint16 spacing -> uint16 combining packed as (spacing<<16)|combining; 0 means empty.
+var combineHash [combineTabMask + 1]uint32
+
+func ucsSlot(u uint32, mask uint32) uint32 {
+	return (u * 2654435761) >> 20 & mask
+}
+
+func init() {
+	insert := func(u, ks uint16) {
+		if u == 0 {
+			return
+		}
+		h := ucsSlot(uint32(u), ucsTabMask)
+		for {
+			e := ucsHash[h]
+			if e == 0 {
+				ucsHash[h] = uint32(u)<<16 | uint32(ks)
+				return
+			}
+			if uint16(e>>16) == u {
+				return // preserve first-match precedence of keysymTab then deadTab
+			}
+			h = (h + 1) & ucsTabMask
+		}
+	}
+	for _, p := range keysymTab {
+		insert(p.ucs, p.keysym)
+	}
+	for _, p := range deadTab {
+		insert(p.ucs, p.keysym)
+	}
+	for _, p := range combineTab {
+		h := ucsSlot(uint32(p.spacing), combineTabMask)
+		for combineHash[h] != 0 {
+			h = (h + 1) & combineTabMask
+		}
+		combineHash[h] = uint32(p.spacing)<<16 | uint32(p.combining)
+	}
+}
+
 // UCSToKeysym returns the keysym for a Unicode code point: Latin-1 and
 // legacy keysyms first, then the directly encoded 0x01000000|ucs form.
 func UCSToKeysym(ucs uint32) uint32 {
 	if (ucs >= 0x20 && ucs <= 0x7e) || (ucs >= 0xa0 && ucs <= 0xff) {
 		return ucs
 	}
-	for _, p := range keysymTab {
-		if uint32(p.ucs) == ucs {
-			return uint32(p.keysym)
-		}
-	}
-	for _, p := range deadTab {
-		if uint32(p.ucs) == ucs {
-			return uint32(p.keysym)
+	if ucs > 0 && ucs <= 0xffff {
+		h := ucsSlot(ucs, ucsTabMask)
+		for {
+			e := ucsHash[h]
+			if e == 0 {
+				break
+			}
+			if e>>16 == ucs {
+				return e & 0xffff
+			}
+			h = (h + 1) & ucsTabMask
 		}
 	}
 	switch {
@@ -82,9 +133,17 @@ func UCSToKeysym(ucs uint32) uint32 {
 // ucsCombining returns the combining form of a spacing accent, or
 // 0xffffffff (which maps to NoSymbol) if there is none.
 func ucsCombining(spacing uint32) uint32 {
-	for _, p := range combineTab {
-		if uint32(p.spacing) == spacing {
-			return uint32(p.combining)
+	if spacing > 0 && spacing <= 0xffff {
+		h := ucsSlot(spacing, combineTabMask)
+		for {
+			e := combineHash[h]
+			if e == 0 {
+				break
+			}
+			if e>>16 == spacing {
+				return e & 0xffff
+			}
+			h = (h + 1) & combineTabMask
 		}
 	}
 	return 0xffffffff

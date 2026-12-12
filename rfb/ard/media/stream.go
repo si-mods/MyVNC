@@ -562,8 +562,9 @@ func (s *Stream) loop(audioIn, videoIn <-chan []byte) {
 			}
 			s.mu.Lock()
 			s.plisSinceFIR++
+			plis := s.plisSinceFIR
 			s.mu.Unlock()
-			if s.plisSinceFIR >= 2 && time.Since(lastPLIAt) >= 2*time.Second {
+			if plis >= 2 && time.Since(lastPLIAt) >= 2*time.Second {
 				s.mu.Lock()
 				s.plisSinceFIR = 0
 				seq := s.firSeq

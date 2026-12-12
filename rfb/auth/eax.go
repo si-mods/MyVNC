@@ -67,19 +67,32 @@ func (e *eax) omac(t byte, msg []byte) (x [16]byte) {
 	return x
 }
 
-func (e *eax) seal(dst, nonce, header, plain []byte) []byte {
+func (e *eax) sealInto(dst, nonce, header, plain []byte) []byte {
 	n := e.omac(0, nonce)
 	h := e.omac(1, header)
-	out := make([]byte, len(plain), len(plain)+16)
-	cipher.NewCTR(e.c, n[:]).XORKeyStream(out, plain)
-	c := e.omac(2, out)
-	var tag [16]byte
-	subtle.XORBytes(tag[:], n[:], h[:])
-	subtle.XORBytes(tag[:], tag[:], c[:])
-	return append(dst, append(out, tag[:]...)...)
+	start := len(dst)
+	need := start + len(plain) + 16
+	if cap(dst) < need {
+		grown := make([]byte, need)
+		copy(grown, dst)
+		dst = grown
+	} else {
+		dst = dst[:need]
+	}
+	ct := dst[start : start+len(plain)]
+	cipher.NewCTR(e.c, n[:]).XORKeyStream(ct, plain)
+	c := e.omac(2, ct)
+	tag := dst[start+len(plain):]
+	subtle.XORBytes(tag, n[:], h[:])
+	subtle.XORBytes(tag, tag, c[:])
+	return dst
 }
 
-func (e *eax) open(nonce, header, sealed []byte) ([]byte, error) {
+func (e *eax) seal(dst, nonce, header, plain []byte) []byte {
+	return e.sealInto(dst, nonce, header, plain)
+}
+
+func (e *eax) openInto(dst, nonce, header, sealed []byte) ([]byte, error) {
 	if len(sealed) < 16 {
 		return nil, errors.New("auth: EAX message too short")
 	}
@@ -93,9 +106,17 @@ func (e *eax) open(nonce, header, sealed []byte) ([]byte, error) {
 	if subtle.ConstantTimeCompare(tag[:], mac) != 1 {
 		return nil, errors.New("auth: corrupted message received")
 	}
-	out := make([]byte, len(ct))
-	cipher.NewCTR(e.c, n[:]).XORKeyStream(out, ct)
-	return out, nil
+	if cap(dst) < len(ct) {
+		dst = make([]byte, len(ct))
+	} else {
+		dst = dst[:len(ct)]
+	}
+	cipher.NewCTR(e.c, n[:]).XORKeyStream(dst, ct)
+	return dst, nil
+}
+
+func (e *eax) open(nonce, header, sealed []byte) ([]byte, error) {
+	return e.openInto(nil, nonce, header, sealed)
 }
 
 // incr increments the nonce as a 128-bit little-endian counter.
@@ -113,10 +134,12 @@ const maxMessageSize = 8192
 // EAXReader decrypts the RA2 record stream: u16 length (authenticated as
 // header), ciphertext, 16-byte tag; the nonce counts records.
 type EAXReader struct {
-	r     io.Reader
-	e     *eax
-	nonce [16]byte
-	buf   []byte
+	r      io.Reader
+	e      *eax
+	nonce  [16]byte
+	buf    []byte
+	sealed []byte // reusable wire record buffer
+	plain  []byte // reusable decrypted record buffer
 }
 
 // NewEAXReader returns a reader decrypting records from r with key
@@ -135,15 +158,21 @@ func (s *EAXReader) Read(p []byte) (int, error) {
 		if _, err := io.ReadFull(s.r, hdr[:]); err != nil {
 			return 0, err
 		}
-		sealed := make([]byte, int(binary.BigEndian.Uint16(hdr[:]))+16)
-		if _, err := io.ReadFull(s.r, sealed); err != nil {
+		need := int(binary.BigEndian.Uint16(hdr[:])) + 16
+		if cap(s.sealed) < need {
+			s.sealed = make([]byte, need)
+		} else {
+			s.sealed = s.sealed[:need]
+		}
+		if _, err := io.ReadFull(s.r, s.sealed); err != nil {
 			return 0, err
 		}
-		plain, err := s.e.open(s.nonce[:], hdr[:], sealed)
+		plain, err := s.e.openInto(s.plain[:0], s.nonce[:], hdr[:], s.sealed)
 		if err != nil {
 			return 0, err
 		}
 		incr(&s.nonce)
+		s.plain = plain
 		s.buf = plain
 	}
 	n := copy(p, s.buf)
@@ -157,6 +186,7 @@ type EAXWriter struct {
 	w     io.Writer
 	e     *eax
 	nonce [16]byte
+	frame []byte // reusable record frame buffer
 }
 
 // NewEAXWriter returns a writer sending records to w.
@@ -172,9 +202,11 @@ func (s *EAXWriter) Write(p []byte) (int, error) {
 	done := 0
 	for done < len(p) {
 		n := min(len(p)-done, maxMessageSize)
-		hdr := binary.BigEndian.AppendUint16(nil, uint16(n))
-		msg := s.e.seal(hdr, s.nonce[:], hdr, p[done:done+n])
-		if _, err := s.w.Write(msg); err != nil {
+		var hdr [2]byte
+		binary.BigEndian.PutUint16(hdr[:], uint16(n))
+		s.frame = append(s.frame[:0], hdr[0], hdr[1])
+		s.frame = s.e.sealInto(s.frame, s.nonce[:], hdr[:], p[done:done+n])
+		if _, err := s.w.Write(s.frame); err != nil {
 			return done, err
 		}
 		incr(&s.nonce)

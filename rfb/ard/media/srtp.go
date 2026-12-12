@@ -201,21 +201,25 @@ func NewSRTPReceiver(m *MasterKey) *SRTPReceiver {
 }
 
 // guessROC is RFC 3711 Appendix A; a new SSRC starts at 0 (every offer
-// starts a stream under a new one).
-func (st *srtcState) guessROC(seq uint16) uint32 {
+// starts a stream under a new one). Returns false when a late wrapped
+// sequence number would underflow ROC below 0.
+func (st *srtcState) guessROC(seq uint16) (uint32, bool) {
 	if !st.have {
-		return 0
+		return 0, true
 	}
 	if st.lastSeq < 0x8000 {
 		if seq-st.lastSeq > 0x8000 && seq > st.lastSeq {
-			return st.roc - 1
+			if st.roc == 0 {
+				return 0, false
+			}
+			return st.roc - 1, true
 		}
-		return st.roc
+		return st.roc, true
 	}
 	if seq < st.lastSeq-0x8000 {
-		return st.roc + 1
+		return st.roc + 1, true
 	}
-	return st.roc
+	return st.roc, true
 }
 
 func (st *srtcState) bit(index uint64) (*uint64, uint64) {
@@ -237,8 +241,13 @@ func (r *SRTPReceiver) Unprotect(data []byte) (RTPHeader, error) {
 		st = &srtcState{}
 		r.states[h.SSRC] = st
 	}
-	roc := st.guessROC(h.Sequence)
-	if subtle.ConstantTimeCompare(r.keys.tag(data[:end], binary.BigEndian.AppendUint32(nil, roc)), data[end:]) != 1 {
+	roc, ok := st.guessROC(h.Sequence)
+	if !ok {
+		return h, ErrStale
+	}
+	var rocBuf [4]byte
+	binary.BigEndian.PutUint32(rocBuf[:], roc)
+	if subtle.ConstantTimeCompare(r.keys.tag(data[:end], rocBuf[:]), data[end:]) != 1 {
 		return h, ErrForged
 	}
 	index := uint64(roc)<<16 | uint64(h.Sequence)

@@ -166,25 +166,17 @@ func (c *compound) merged(ssrc uint32, u *Unit, lost bool) (*Unit, bool) {
 		return nil, false
 	}
 	// A unit for a timestamp beyond the one being gathered means the
-	// gathered picture's last band has spoken. Every band whole at it?
-	// Then it goes out. A band still without its IDR leaves it nothing
-	// to merge: the picture is not decodable whole, so it drops.
+	// previous picture never completed all bands: drop its staged units
+	// and start gathering the new timestamp.
 	if c.wait != nil && c.wait.ts != u.Timestamp {
 		oldTS := c.wait.ts
-		c.wait, b.unit = &waitUnit{ts: u.Timestamp}, u
-		for _, b := range c.bands {
-			if b.unit == nil || b.unit.Timestamp != u.Timestamp {
-				// The gathered picture is not whole (a band lost it, or
-				// has not had its IDR): it drops, staged units with it.
-				for _, b := range c.bands {
-					if b.unit != nil && b.unit.Timestamp == oldTS {
-						b.unit = nil
-					}
-				}
-				return nil, true
+		for _, ob := range c.bands {
+			if ob.unit != nil && ob.unit.Timestamp == oldTS {
+				ob.unit = nil
 			}
 		}
-		return c.assemble(false, oldTS)
+		c.wait, b.unit = &waitUnit{ts: u.Timestamp}, u
+		return nil, true
 	}
 	b.unit = u
 	c.wait = &waitUnit{ts: u.Timestamp}
@@ -219,7 +211,7 @@ func (c *compound) assemble(lost bool, ts uint32) (*Unit, bool) {
 			if !u.Key {
 				key = false
 			}
-			if u.DON != 0 {
+			if u.DON != 0 && (m.DON == 0 || u.DON < m.DON) {
 				m.DON = u.DON
 			}
 			m.BandNALs = append(m.BandNALs, u.NALs...)

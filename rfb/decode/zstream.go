@@ -20,28 +20,12 @@ type zstream struct {
 	started bool
 	fr      io.ReadCloser // reused via flate.Resetter; avoids a new decompressor per rect
 	src     bytes.Reader
-	hr      histReader
+	out     []byte // reusable flat decompression buffer
 }
 
-func (z *zstream) reset() { z.hist, z.started = nil, false }
+func (z *zstream) reset() { z.hist, z.started = z.hist[:0], false }
 
-type histReader struct {
-	r io.Reader
-	z *zstream
-}
-
-func (h *histReader) Read(p []byte) (int, error) {
-	n, err := h.r.Read(p)
-	h.z.hist = append(h.z.hist, p[:n]...)
-	if len(h.z.hist) > 2*zWindow {
-		h.z.hist = append(h.z.hist[:0], h.z.hist[len(h.z.hist)-zWindow:]...)
-	}
-	return n, err
-}
-
-// run inflates chunk and hands the output to fn, then drains the rest of
-// the chunk so the history stays in step with the server.
-func (z *zstream) run(chunk []byte, fn func(io.Reader) error) error {
+func (z *zstream) prepare(chunk []byte) error {
 	if !z.started {
 		if len(chunk) < 2 || chunk[0]&0x0f != 8 || (uint(chunk[0])<<8|uint(chunk[1]))%31 != 0 || chunk[1]&0x20 != 0 {
 			return errors.New("decode: bad zlib header")
@@ -51,14 +35,78 @@ func (z *zstream) run(chunk []byte, fn func(io.Reader) error) error {
 	z.src.Reset(chunk)
 	if z.fr == nil {
 		z.fr = flate.NewReaderDict(&z.src, z.hist)
-	} else if err := z.fr.(flate.Resetter).Reset(&z.src, z.hist); err != nil {
+		return nil
+	}
+	return z.fr.(flate.Resetter).Reset(&z.src, z.hist)
+}
+
+func (z *zstream) pushHist(p []byte) {
+	if len(p) >= zWindow {
+		if cap(z.hist) < zWindow {
+			z.hist = make([]byte, zWindow)
+		} else {
+			z.hist = z.hist[:zWindow]
+		}
+		copy(z.hist, p[len(p)-zWindow:])
+		return
+	}
+	z.hist = append(z.hist, p...)
+	if len(z.hist) > 2*zWindow {
+		copy(z.hist, z.hist[len(z.hist)-zWindow:])
+		z.hist = z.hist[:zWindow]
+	}
+}
+
+// inflateExact decompresses chunk into dst (exact length) and drains any
+// trailing sync-flush bytes while keeping the 32 KiB sliding dictionary in step.
+func (z *zstream) inflateExact(chunk, dst []byte) error {
+	if err := z.prepare(chunk); err != nil {
 		return err
 	}
-	z.hr = histReader{z.fr, z}
-	h := &z.hr
-	if err := fn(h); err != nil {
+	if _, err := io.ReadFull(z.fr, dst); err != nil {
 		return err
 	}
-	io.Copy(io.Discard, h) // ends with io.ErrUnexpectedEOF after the sync marker
+	z.pushHist(dst)
+	var drain [256]byte
+	for {
+		n, err := z.fr.Read(drain[:])
+		if n > 0 {
+			z.pushHist(drain[:n])
+		}
+		if err != nil {
+			break
+		}
+	}
 	return nil
+}
+
+// inflateAll decompresses the entire Z_SYNC_FLUSH chunk into z.out (reused
+// across rectangles) and updates the 32 KiB sliding dictionary in a single pass.
+func (z *zstream) inflateAll(chunk []byte) ([]byte, error) {
+	if err := z.prepare(chunk); err != nil {
+		return nil, err
+	}
+	out := z.out[:0]
+	if cap(out) < 4096 {
+		out = make([]byte, 0, max(4096, len(chunk)*4))
+	}
+	for {
+		if len(out) == cap(out) {
+			grown := make([]byte, len(out), cap(out)*2)
+			copy(grown, out)
+			out = grown
+		}
+		n, err := z.fr.Read(out[len(out):cap(out)])
+		out = out[:len(out)+n]
+		if err != nil {
+			if err == io.EOF || err == io.ErrUnexpectedEOF {
+				break
+			}
+			z.out = out[:0]
+			return nil, err
+		}
+	}
+	z.out = out
+	z.pushHist(out)
+	return out, nil
 }

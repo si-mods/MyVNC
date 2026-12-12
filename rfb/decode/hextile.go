@@ -30,19 +30,30 @@ func (Hextile) Decode(r io.Reader, rect image.Rectangle, pf *pixel.Format, fb *i
 	}
 	var bg, fg [4]byte
 	bg[3], fg[3] = 0xff, 0xff
-	buf := make([]byte, 16*16*4)
+	var buf [16 * 16 * 4]byte
+	var raw [16 * 16 * 4]byte
+	var hdr [1]byte
+	readByte := func() (byte, error) {
+		if br, ok := r.(io.ByteReader); ok {
+			return br.ReadByte()
+		}
+		_, err := io.ReadFull(r, hdr[:])
+		return hdr[0], err
+	}
 	for ty := rect.Min.Y; ty < rect.Max.Y; ty += 16 {
+		th := min(16, rect.Max.Y-ty)
 		for tx := rect.Min.X; tx < rect.Max.X; tx += 16 {
-			t := image.Rect(tx, ty, min(tx+16, rect.Max.X), min(ty+16, rect.Max.Y))
-			tt, err := readU8(r)
+			tw := min(16, rect.Max.X-tx)
+			t := image.Rect(tx, ty, tx+tw, ty+th)
+			tt, err := readByte()
 			if err != nil {
 				return err
 			}
 			if tt&hextileRaw != 0 {
-				if err := c.readN(r, t.Dx()*t.Dy(), buf); err != nil {
+				if _, err := c.readNScratch(r, tw*th, buf[:tw*th*4], raw[:0]); err != nil {
 					return err
 				}
-				putRGBA(fb, t, buf)
+				putRGBA(fb, t, buf[:tw*th*4])
 				continue
 			}
 			if tt&hextileBgSpecified != 0 {
@@ -59,24 +70,33 @@ func (Hextile) Decode(r io.Reader, rect image.Rectangle, pf *pixel.Format, fb *i
 			if tt&hextileAnySubrects == 0 {
 				continue
 			}
-			n, err := readU8(r)
+			n, err := readByte()
 			if err != nil {
 				return err
 			}
+			coloured := tt&hextileSubrectsColoured != 0
+			subSize := 2
+			if coloured {
+				subSize += c.size
+			}
+			need := int(n) * subSize
+			var subBuf []byte
+			if need <= len(raw) {
+				subBuf = raw[:need]
+			} else {
+				subBuf = make([]byte, need)
+			}
+			if _, err := io.ReadFull(r, subBuf); err != nil {
+				return err
+			}
+			off := 0
 			for i := 0; i < int(n); i++ {
-				if tt&hextileSubrectsColoured != 0 {
-					if fg, err = c.read(r); err != nil {
-						return err
-					}
+				if coloured {
+					c.put(fg[:], subBuf[off:off+c.size])
+					off += c.size
 				}
-				xy, err := readU8(r)
-				if err != nil {
-					return err
-				}
-				wh, err := readU8(r)
-				if err != nil {
-					return err
-				}
+				xy, wh := subBuf[off], subBuf[off+1]
+				off += 2
 				x, y, w, h := int(xy>>4), int(xy&15), int(wh>>4)+1, int(wh&15)+1
 				if x+w > 16 || y+h > 16 {
 					return badFmt("invalid Hextile coordinates")

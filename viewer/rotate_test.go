@@ -73,3 +73,21 @@ func TestUnrotatePoint(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkRotateImage(b *testing.B) {
+	src := image.NewRGBA(image.Rect(0, 0, 1920, 1080))
+	for i := range src.Pix {
+		src.Pix[i] = byte(i)
+	}
+	for _, deg := range []int{90, 180, 270} {
+		b.Run(string(rune('0'+deg/90))+"x90", func(b *testing.B) {
+			dst := rotateImage(nil, src, deg)
+			b.SetBytes(int64(len(src.Pix)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				dst = rotateImage(dst, src, deg)
+			}
+		})
+	}
+}
