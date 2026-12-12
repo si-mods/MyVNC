@@ -16,7 +16,6 @@ import (
 	"image/color"
 	"io"
 	"log/slog"
-	"math"
 	"math/big"
 	"net"
 	"os"
@@ -1215,27 +1214,34 @@ func TestWheelAcceleration(t *testing.T) {
 	}
 }
 
-// On a Mac the click count compensates pixels: one Mac line is
-// appleClicksPerLine clicks (screensharingd moves about a pixel per
-// click, TigerVNC #1741), a notch of the system's three lines is
-// 3*10 clicks, and WheelLines multiplies on top.
-func TestWheelMacClicks(t *testing.T) {
-	a := &app{cfg: viewer.Config{}, wheelNow: func() time.Time { return time.Time{} },
-		log: slog.New(slog.DiscardHandler)}
+func TestWheelMacDistance(t *testing.T) {
+	a := &app{}
 	tb := &tab{}
-	count := func(ev ptrEvent) int { return len(a.wheel(tb, ev)) }
-	// A notional Mac path: scrollLines' lines*10 clicks per event.
-	lines := 3.0 // one notch of a three-line system
-	if n := int(math.Round(math.Abs(lines) * appleClicksPerLine)); n != 30 {
-		t.Fatalf("one notch = %d clicks, want 30", n)
+	if x, y := a.macScroll(tb, ptrEvent{DY: -99}); x != 0 || y != 30 {
+		t.Fatalf("one notch up at system speed: (%d,%d)", x, y)
 	}
-	// The fallback path still scales by WheelLines as before: the notch
-	// of a three-line system is 99 DIPs, and WheelLines 6 turns it into
-	// 6/3 = 2 clicks per line = 6 clicks, which 33-DIP rounding tips to
-	// 7 — the same off-by-one the pre-Mac path had.
-	a.cfg.WheelLines = 6
-	if n := count(ptrEvent{DY: -99}); n < 6 || n > 7 {
-		t.Errorf("WheelLines 6 notch = %d clicks, want 6-7", n)
+	for _, lines := range []int{1, 3, 6, 15} {
+		a.cfg.WheelLines = lines
+		for range 100 {
+			if x, y := a.macScroll(tb, ptrEvent{DY: 99}); x != 0 || y != -10*lines {
+				t.Fatalf("%d lines down: (%d,%d)", lines, x, y)
+			}
+		}
+		if x, y := a.macScroll(tb, ptrEvent{DX: -99}); x != 10*lines || y != 0 {
+			t.Fatalf("%d lines left: (%d,%d)", lines, x, y)
+		}
+	}
+}
+
+func TestWheelMacPrecise(t *testing.T) {
+	a, tb := &app{}, &tab{}
+	var sumX, sumY int
+	for range 33 {
+		x, y := a.macScroll(tb, ptrEvent{DX: 1, DY: -2, Precise: true})
+		sumX, sumY = sumX+x, sumY+y
+	}
+	if sumX != -10 || sumY != 20 {
+		t.Fatalf("fractional motion lost: (%d,%d)", sumX, sumY)
 	}
 }
 
