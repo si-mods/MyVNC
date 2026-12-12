@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/internal/win32"
+	"github.com/si-mods/MyVNC/rfb"
 	"github.com/si-mods/MyVNC/viewer"
 	"github.com/si-mods/MyVNC/viewer/keymap"
 )
@@ -118,28 +119,14 @@ func (a *app) pointer(t *tab, ev ptrEvent) bool {
 			}
 			return true
 		}
-		// Apple's 0x17 wheel and gesture events parse cleanly on macOS
-		// 27.2 but screensharingd scrolls nothing for them (verified
-		// live 2026-10-20: discrete and phase-paired continuous both
-		// dead). What does reach the desktop is the button mask — and
-		// there, macOS 14.4+ scrolls about a PIXEL per click (TigerVNC
-		// #1741: 'the macOS server is not using the correct units').
-		// So a notch of the system's lines becomes lines*10 clicks, the
-		// Mac's points-per-line; WheelLines multiplies on top.
+		// A Mac takes the entire distance in one event. Emulating a
+		// click per point here made scrolling depend on the draw rate.
 		if s.AppleWheelAvailable() {
-			lines, _ := a.scrollLines(ev) // signed lines, one Mac line = 10 pixels
-			n := int(math.Round(math.Abs(lines) * appleClicksPerLine * a.wheelAccelFor(t, ev)))
-			n = min(n, 64)
-			if n > 0 {
-				bit := uint16(8) // up
-				if lines > 0 {
-					bit = 16 // down
-				}
-				if len(t.wheelPend)+n <= 64 {
-					for range n {
-						t.wheelPend = append(t.wheelPend, bit)
-					}
-				}
+			dx, dy := a.macScroll(t, ev)
+			if dx != 0 || dy != 0 {
+				x, y := a.toFramebuffer(t, t.screen.Bounds(), ev.X, ev.Y)
+				a.flushAltGr()
+				s.AppleWheelPoints(dx, dy, x, y)
 			}
 			return true
 		}
@@ -226,11 +213,6 @@ func (a *app) sendPointer(t *tab, x, y int, mask uint16) {
 	}
 }
 
-// appleClicksPerLine is how many button clicks stand for one Mac scroll
-// line: screensharingd moves about a pixel per click (TigerVNC #1741),
-// and a Mac line is 10 points.
-const appleClicksPerLine = 10
-
 // wheelAccelFor reads the wheel's repeat acceleration without touching
 // the click conversion.
 func (a *app) wheelAccelFor(t *tab, ev ptrEvent) float64 {
@@ -244,31 +226,27 @@ func (a *app) wheelAccelFor(t *tab, ev ptrEvent) float64 {
 	return float64(t.wheelAccel)
 }
 
-// scrollLines reads a scroll as the native lines the Mac's wheel event
-// takes: DY is DIPs, one scroll line is 33 of them (mygo's notch, see
-// scrollLineDIP); the position comes from the frame in flushPointer.
-func (a *app) scrollLines(ev ptrEvent) (lines float64, ok bool) {
-	lines = float64(ev.DY) / scrollLineDIP
-	return lines, lines != 0
+// macScroll converts MyGo DIPs to Mac points, positive left/up. Keep
+// sub-point motion per tab. Precise devices already include acceleration.
+func (a *app) macScroll(t *tab, ev ptrEvent) (int, int) {
+	line := a.wheelLineDIP(ev)
+	points := func(axis int, delta float32) int {
+		if delta == 0 {
+			return 0
+		}
+		d := t.scrollAcc[axis] - delta*rfb.ApplePointsPerLine/line
+		n := int(math.Round(float64(d)))
+		t.scrollAcc[axis] = d - float32(n)
+		return n
+	}
+	return points(1, ev.DX), points(0, ev.DY)
 }
 
-// wheel turns a scroll into clicks of buttons 4-7.
-//
-// RFB carries no scroll distance: a click is one unit whose on-screen
-// result only the server knows, and macOS turns one click into one line
-// of its own scrolling. mygo reports a wheel notch as wheelLines*33 DIPs
-// (Windows' default is three lines), so one click per 33 DIPs aligns the
-// two systems' speeds; WheelLines rescales that for servers whose
-// per-click distance differs (0 follows the system's own setting).
-// Touchpads accumulate the same distance.
-//
-// A native wheel repeats, and both systems scroll faster the faster it
-// turns: scrolls within 200 ms of each other multiply, up to three
-// times, and an idle wheel resets.
+// MyGo reports 33 DIPs per system line. WheelLines overrides the number
+// of lines per notch for both native Mac events and RFB button clicks.
 const scrollLineDIP = 33
 
-func (a *app) wheel(t *tab, ev ptrEvent) []uint16 {
-	accel := a.wheelAccelFor(t, ev)
+func (a *app) wheelLineDIP(ev ptrEvent) float32 {
 	// A notch reports the system's lines-per-notch setting: |d| = lines*33.
 	if !ev.Precise {
 		if n := int(math.Round(math.Abs(float64(ev.DY)) / scrollLineDIP)); n > 0 {
@@ -284,6 +262,13 @@ func (a *app) wheel(t *tab, ev ptrEvent) []uint16 {
 		}
 		line = scrollLineDIP * float32(sys) / float32(L)
 	}
+	return line
+}
+
+// wheel turns a scroll into clicks of buttons 4-7 on standard RFB servers.
+func (a *app) wheel(t *tab, ev ptrEvent) []uint16 {
+	accel := a.wheelAccelFor(t, ev)
+	line := a.wheelLineDIP(ev)
 	clicks := int(math.Round(accel))
 	var out []uint16
 	add := func(bit uint16, n int) {
