@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -190,6 +191,74 @@ var (
 	errCertRejected        = errors.New("the server certificate was rejected")
 )
 
+// connErrorKind classifies connection failures for calm, actionable recovery copy.
+type connErrorKind uint8
+
+const (
+	errKindNone connErrorKind = iota
+	errKindTimeout
+	errKindRefused
+	errKindAuth
+	errKindSecurity
+	errKindDropped
+	errKindGeneric
+)
+
+// classifyError buckets connection errors for calm, actionable recovery copy.
+func classifyError(err error, dropped bool) connErrorKind {
+	if dropped {
+		return errKindDropped
+	}
+	if err == nil {
+		return errKindNone
+	}
+	var ne net.Error
+	if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
+		return errKindTimeout
+	}
+	var ae *rfb.AuthError
+	if errors.As(err, &ae) || errors.Is(err, errAuthCanceled) || rdp.IsCredentialProblem(err) {
+		return errKindAuth
+	}
+	var hkm *viewer.HostKeyMismatchError
+	var cm *viewer.CertMismatchError
+	if errors.Is(err, errUnencryptedCanceled) || errors.Is(err, errHostKeyRejected) ||
+		errors.Is(err, errCertRejected) || errors.As(err, &hkm) || errors.As(err, &cm) {
+		return errKindSecurity
+	}
+	low := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(low, "connection refused") || strings.Contains(low, "actively refused") || strings.Contains(low, "econnrefused"):
+		return errKindRefused
+	case strings.Contains(low, "timeout") || strings.Contains(low, "timed out") || strings.Contains(low, "deadline exceeded"):
+		return errKindTimeout
+	case strings.Contains(low, "authentication") || strings.Contains(low, "password") || strings.Contains(low, "credentials"):
+		return errKindAuth
+	case strings.Contains(low, "tls") || strings.Contains(low, "certificate") || strings.Contains(low, "security type") || strings.Contains(low, "encrypted"):
+		return errKindSecurity
+	default:
+		return errKindGeneric
+	}
+}
+
+// errorCopy returns the icon, calm headline, and recovery hint for kind.
+func errorCopy(kind connErrorKind) (glyph, title, hint string) {
+	switch kind {
+	case errKindTimeout:
+		return "wifi-off", locales.ErrTitleTimeout(), locales.ErrHintTimeout()
+	case errKindRefused:
+		return "alert-circle", locales.ErrTitleRefused(), locales.ErrHintRefused()
+	case errKindAuth:
+		return "key-round", locales.ErrTitleAuth(), locales.ErrHintAuth()
+	case errKindSecurity:
+		return "shield-check", locales.ErrTitleSecurity(), locales.ErrHintSecurity()
+	case errKindDropped:
+		return "wifi-off", locales.ErrTitleDropped(), locales.ErrHintDropped()
+	default:
+		return "alert-circle", locales.ErrTitleGeneric(), locales.ErrHintGeneric()
+	}
+}
+
 // errorText is err for the user.
 func errorText(err error) string {
 	for _, e := range []struct {
@@ -252,6 +321,7 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 	target, err := viewer.ParseURL(server)
 	if err != nil {
 		t.errText = err.Error()
+		t.errKind = classifyError(err, false)
 		return
 	}
 	a.proto = target.Scheme // the Add computer dialog starts there next time
@@ -272,9 +342,10 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.connecting, t.cancel = true, cancel
-	t.step, t.target = locales.StepConnecting, server
+	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
 	if !again {
 		t.errText = ""
+		t.errKind = errKindNone
 	}
 	// An explicit vnc://, ard:// or rdp:// scheme pins the protocol; a bare
 	// address stays VNC and Apple's dialect is still detected on the wire.
@@ -314,6 +385,7 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 			OnWaitingForApproval: func(string) {
 				a.post(func() {
 					if t.connecting {
+						t.stage = stageAuthenticate
 						t.step = locales.StepWaitingApproval
 					}
 				})
@@ -325,6 +397,7 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 				secType.Store(st)
 				a.post(func() {
 					if t.connecting {
+						t.stage = stageAuthenticate
 						t.step = locales.StepAuthenticating
 					}
 				})
@@ -554,6 +627,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 			a.saveConfig()
 		}
 		t.errText = errorText(err)
+		t.errKind = classifyError(err, false)
 		var ae *rfb.AuthError
 		authFail := errors.As(err, &ae) || rdp.IsCredentialProblem(err)
 		if authFail {
@@ -573,7 +647,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	t.cancelReconnect()
 	t.sess, t.addr, t.user, t.pass, t.secType = s, addr, user, pass, s.SecurityType()
 	s.SetRotation(a.cfg.Orientation)
-	t.step = locales.StepFirstFrame
+	t.stage, t.step = stageFirstFrame, locales.StepFirstFrame
 	if saved {
 		t.server = server
 		c := a.cfg.Computers[server]
@@ -585,7 +659,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	}
 	t.emb = emulatemb.New(a.cfg.EmulateMiddleButton, func(x, y int, m uint16) { s.Pointer(m, x, y) })
 	t.stats = statsSample{}
-	t.name, t.buttons, t.ptrMove, t.errText = a.cfg.Computers[t.server].DisplayName(), 0, false, ""
+	t.name, t.buttons, t.ptrMove, t.errText, t.errKind = a.cfg.Computers[t.server].DisplayName(), 0, false, "", errKindNone
 	t.wheelPend = nil
 	t.ungrabbed, t.menuOpen, t.srvLED = false, false, keymap.LEDUnknown
 	t.dyn, t.dynUrgent, t.dynRefused, t.dynHint = viewer.Resizer{}, true, false, false
@@ -643,6 +717,7 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 	a.disconnectRDP(t)
 	t.connecting = false
 	t.errText = ""
+	t.errKind = errKindNone
 	var r *win32.RDP
 	var err error
 	if a.newRDP != nil {
@@ -652,6 +727,7 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 	}
 	if err != nil {
 		t.errText = err.Error()
+		t.errKind = classifyError(err, false)
 		a.log.Warn("RDP control", "err", err)
 		return
 	}
@@ -737,6 +813,7 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 	if err := connectFn(r, host, port, user, pass, domain); err != nil {
 		a.log.Warn("RDP connect", "err", err)
 		t.errText = err.Error()
+		t.errKind = classifyError(err, false)
 		a.disconnectRDP(t)
 		return
 	}
@@ -776,6 +853,7 @@ func (a *app) rdpDisconnected(t *tab, r *win32.RDP, reason int32) {
 	a.log.Info("RDP disconnected", "reason", reason, "text", msg)
 	a.disconnectRDP(t)
 	t.errText = msg
+	t.errKind = classifyError(errors.New(msg), true)
 }
 
 // scheduleRDPResize changes the remote desktop once the window size has
@@ -884,10 +962,25 @@ func (a *app) disconnected(t *tab, s *viewer.Session, err error) {
 		a.fullScreen(false)
 	}
 	t.errText = locales.Disconnected(errorText(err))
+	t.errKind = classifyError(err, true)
 	if a.cfg.Reconnect {
 		t.rc = reconnect{server: server, gen: t.rc.gen, limit30: s.Stats().MediaFrameRate30}
 		a.scheduleReconnect(t)
 	}
+}
+
+// reconnectNow cancels the backoff timer for t and retries immediately.
+func (a *app) reconnectNow(t *tab) {
+	if t == nil || !a.has(t) || !t.rc.active || t.connecting || t.sess != nil {
+		return
+	}
+	if t.rc.timer != nil {
+		t.rc.timer.Stop()
+		t.rc.timer = nil
+	}
+	t.rc.gen++
+	t.rc.attempt++
+	a.connectTo(t, t.rc.server, true)
 }
 
 // scheduleReconnect waits before the next try, or gives up.

@@ -2816,3 +2816,1067 @@ func CloseSessions() string { return In(i18n.Locale()).CloseSessions() }
 func (msgs Messages) CloseSessions() string {
 	return Catalog.Format(msgs.locale, "closeSessions", nil)
 }
+
+// SearchComputers says "Search computers…"
+// in the language the app shows.
+//
+// Home search field placeholder for filtering saved computers.
+func SearchComputers() string { return In(i18n.Locale()).SearchComputers() }
+
+// SearchComputers says "Search computers…"
+// in the language of msgs.
+//
+// Home search field placeholder for filtering saved computers.
+func (msgs Messages) SearchComputers() string {
+	return Catalog.Format(msgs.locale, "searchComputers", nil)
+}
+
+// NoMatchingComputers says "No computers match “{query}”."
+// in the language the app shows.
+//
+// Empty search result headline on the home view.
+func NoMatchingComputers(query string) string { return In(i18n.Locale()).NoMatchingComputers(query) }
+
+// NoMatchingComputers says "No computers match “{query}”."
+// in the language of msgs.
+//
+// Empty search result headline on the home view.
+func (msgs Messages) NoMatchingComputers(query string) string {
+	return Catalog.Format(msgs.locale, "noMatchingComputers", map[string]any{"query": query})
+}
+
+// NoMatchingComputersHint says "Try a different name or address, or clear the search."
+// in the language the app shows.
+//
+// Supporting line below noMatchingComputers.
+func NoMatchingComputersHint() string { return In(i18n.Locale()).NoMatchingComputersHint() }
+
+// NoMatchingComputersHint says "Try a different name or address, or clear the search."
+// in the language of msgs.
+//
+// Supporting line below noMatchingComputers.
+func (msgs Messages) NoMatchingComputersHint() string {
+	return Catalog.Format(msgs.locale, "noMatchingComputersHint", nil)
+}
+
+// ClearSearch says "Clear search"
+// in the language the app shows.
+//
+// Button that resets the home search filter.
+func ClearSearch() string { return In(i18n.Locale()).ClearSearch() }
+
+// ClearSearch says "Clear search"
+// in the language of msgs.
+//
+// Button that resets the home search filter.
+func (msgs Messages) ClearSearch() string {
+	return Catalog.Format(msgs.locale, "clearSearch", nil)
+}
+
+// EmptyHomeTitle says "No computers saved yet"
+// in the language the app shows.
+//
+// Empty-state headline when no computers are saved.
+func EmptyHomeTitle() string { return In(i18n.Locale()).EmptyHomeTitle() }
+
+// EmptyHomeTitle says "No computers saved yet"
+// in the language of msgs.
+//
+// Empty-state headline when no computers are saved.
+func (msgs Messages) EmptyHomeTitle() string {
+	return Catalog.Format(msgs.locale, "emptyHomeTitle", nil)
+}
+
+// EmptyHomeBody says "Add a Mac, Windows, or Linux computer to start a calm, responsive remote session. Your saved computers stay right here."
+// in the language the app shows.
+//
+// Empty-state description on the home view.
+func EmptyHomeBody() string { return In(i18n.Locale()).EmptyHomeBody() }
+
+// EmptyHomeBody says "Add a Mac, Windows, or Linux computer to start a calm, responsive remote session. Your saved computers stay right here."
+// in the language of msgs.
+//
+// Empty-state description on the home view.
+func (msgs Messages) EmptyHomeBody() string {
+	return Catalog.Format(msgs.locale, "emptyHomeBody", nil)
+}
+
+// EmptyHomeAction says "Add your first computer"
+// in the language the app shows.
+//
+// Primary button in the home empty state.
+func EmptyHomeAction() string { return In(i18n.Locale()).EmptyHomeAction() }
+
+// EmptyHomeAction says "Add your first computer"
+// in the language of msgs.
+//
+// Primary button in the home empty state.
+func (msgs Messages) EmptyHomeAction() string {
+	return Catalog.Format(msgs.locale, "emptyHomeAction", nil)
+}
+
+// ProtocolBadgeVNC says "VNC"
+// in the language the app shows.
+//
+// Compact protocol badge for VNC computers.
+func ProtocolBadgeVNC() string { return In(i18n.Locale()).ProtocolBadgeVNC() }
+
+// ProtocolBadgeVNC says "VNC"
+// in the language of msgs.
+//
+// Compact protocol badge for VNC computers.
+func (msgs Messages) ProtocolBadgeVNC() string {
+	return Catalog.Format(msgs.locale, "protocolBadgeVNC", nil)
+}
+
+// ProtocolBadgeARD says "ARD"
+// in the language the app shows.
+//
+// Compact protocol badge for Apple Remote Desktop computers.
+func ProtocolBadgeARD() string { return In(i18n.Locale()).ProtocolBadgeARD() }
+
+// ProtocolBadgeARD says "ARD"
+// in the language of msgs.
+//
+// Compact protocol badge for Apple Remote Desktop computers.
+func (msgs Messages) ProtocolBadgeARD() string {
+	return Catalog.Format(msgs.locale, "protocolBadgeARD", nil)
+}
+
+// ProtocolBadgeRDP says "RDP"
+// in the language the app shows.
+//
+// Compact protocol badge for Remote Desktop computers.
+func ProtocolBadgeRDP() string { return In(i18n.Locale()).ProtocolBadgeRDP() }
+
+// ProtocolBadgeRDP says "RDP"
+// in the language of msgs.
+//
+// Compact protocol badge for Remote Desktop computers.
+func (msgs Messages) ProtocolBadgeRDP() string {
+	return Catalog.Format(msgs.locale, "protocolBadgeRDP", nil)
+}
+
+// MoreActions says "More actions"
+// in the language the app shows.
+//
+// Tooltip and accessible label for the card overflow button.
+func MoreActions() string { return In(i18n.Locale()).MoreActions() }
+
+// MoreActions says "More actions"
+// in the language of msgs.
+//
+// Tooltip and accessible label for the card overflow button.
+func (msgs Messages) MoreActions() string {
+	return Catalog.Format(msgs.locale, "moreActions", nil)
+}
+
+// RemovedComputer says "Removed {name}"
+// in the language the app shows.
+//
+// Undo toast message after removing a saved computer.
+func RemovedComputer(name string) string { return In(i18n.Locale()).RemovedComputer(name) }
+
+// RemovedComputer says "Removed {name}"
+// in the language of msgs.
+//
+// Undo toast message after removing a saved computer.
+func (msgs Messages) RemovedComputer(name string) string {
+	return Catalog.Format(msgs.locale, "removedComputer", map[string]any{"name": name})
+}
+
+// Undo says "Undo"
+// in the language the app shows.
+//
+// Toast action button to restore a removed computer.
+func Undo() string { return In(i18n.Locale()).Undo() }
+
+// Undo says "Undo"
+// in the language of msgs.
+//
+// Toast action button to restore a removed computer.
+func (msgs Messages) Undo() string {
+	return Catalog.Format(msgs.locale, "undo", nil)
+}
+
+// RestoredComputer says "Restored {name}"
+// in the language the app shows.
+//
+// Toast confirmation after undoing a computer removal.
+func RestoredComputer(name string) string { return In(i18n.Locale()).RestoredComputer(name) }
+
+// RestoredComputer says "Restored {name}"
+// in the language of msgs.
+//
+// Toast confirmation after undoing a computer removal.
+func (msgs Messages) RestoredComputer(name string) string {
+	return Catalog.Format(msgs.locale, "restoredComputer", map[string]any{"name": name})
+}
+
+// ErrEmptyServer says "Enter a server address to connect."
+// in the language the app shows.
+//
+// Inline validation error when trying to connect with an empty server
+// field.
+func ErrEmptyServer() string { return In(i18n.Locale()).ErrEmptyServer() }
+
+// ErrEmptyServer says "Enter a server address to connect."
+// in the language of msgs.
+//
+// Inline validation error when trying to connect with an empty server
+// field.
+func (msgs Messages) ErrEmptyServer() string {
+	return Catalog.Format(msgs.locale, "errEmptyServer", nil)
+}
+
+// RememberPasswordHint says "Applies to all saved computers on this device."
+// in the language the app shows.
+//
+// Helper note under the global Remember password toggle in the Add computer
+// dialog.
+func RememberPasswordHint() string { return In(i18n.Locale()).RememberPasswordHint() }
+
+// RememberPasswordHint says "Applies to all saved computers on this device."
+// in the language of msgs.
+//
+// Helper note under the global Remember password toggle in the Add computer
+// dialog.
+func (msgs Messages) RememberPasswordHint() string {
+	return Catalog.Format(msgs.locale, "rememberPasswordHint", nil)
+}
+
+// StepLabelConnect says "Connect"
+// in the language the app shows.
+//
+// First step label in the connecting progress indicator.
+func StepLabelConnect() string { return In(i18n.Locale()).StepLabelConnect() }
+
+// StepLabelConnect says "Connect"
+// in the language of msgs.
+//
+// First step label in the connecting progress indicator.
+func (msgs Messages) StepLabelConnect() string {
+	return Catalog.Format(msgs.locale, "stepLabelConnect", nil)
+}
+
+// StepLabelAuthenticate says "Authenticate"
+// in the language the app shows.
+//
+// Second step label in the connecting progress indicator.
+func StepLabelAuthenticate() string { return In(i18n.Locale()).StepLabelAuthenticate() }
+
+// StepLabelAuthenticate says "Authenticate"
+// in the language of msgs.
+//
+// Second step label in the connecting progress indicator.
+func (msgs Messages) StepLabelAuthenticate() string {
+	return Catalog.Format(msgs.locale, "stepLabelAuthenticate", nil)
+}
+
+// StepLabelFirstFrame says "First frame"
+// in the language the app shows.
+//
+// Third step label in the connecting progress indicator.
+func StepLabelFirstFrame() string { return In(i18n.Locale()).StepLabelFirstFrame() }
+
+// StepLabelFirstFrame says "First frame"
+// in the language of msgs.
+//
+// Third step label in the connecting progress indicator.
+func (msgs Messages) StepLabelFirstFrame() string {
+	return Catalog.Format(msgs.locale, "stepLabelFirstFrame", nil)
+}
+
+// WaitingFirstFrameNote says "Connected. Waiting for the remote computer to send its first screen frame."
+// in the language the app shows.
+//
+// Calm helper note shown while waiting for the first frame.
+func WaitingFirstFrameNote() string { return In(i18n.Locale()).WaitingFirstFrameNote() }
+
+// WaitingFirstFrameNote says "Connected. Waiting for the remote computer to send its first screen frame."
+// in the language of msgs.
+//
+// Calm helper note shown while waiting for the first frame.
+func (msgs Messages) WaitingFirstFrameNote() string {
+	return Catalog.Format(msgs.locale, "waitingFirstFrameNote", nil)
+}
+
+// EscToCancel says "Press Esc to cancel"
+// in the language the app shows.
+//
+// Muted keyboard hint on the connecting view.
+func EscToCancel() string { return In(i18n.Locale()).EscToCancel() }
+
+// EscToCancel says "Press Esc to cancel"
+// in the language of msgs.
+//
+// Muted keyboard hint on the connecting view.
+func (msgs Messages) EscToCancel() string {
+	return Catalog.Format(msgs.locale, "escToCancel", nil)
+}
+
+// ErrTitleTimeout says "Connection timed out"
+// in the language the app shows.
+//
+// Actionable error headline when a connection attempt times out.
+func ErrTitleTimeout() string { return In(i18n.Locale()).ErrTitleTimeout() }
+
+// ErrTitleTimeout says "Connection timed out"
+// in the language of msgs.
+//
+// Actionable error headline when a connection attempt times out.
+func (msgs Messages) ErrTitleTimeout() string {
+	return Catalog.Format(msgs.locale, "errTitleTimeout", nil)
+}
+
+// ErrHintTimeout says "The computer did not reply in time. Check that it is awake, reachable on this network, and that VNC or Screen Sharing…"
+// in the language the app shows.
+//
+// Recovery guidance for a timed-out connection.
+func ErrHintTimeout() string { return In(i18n.Locale()).ErrHintTimeout() }
+
+// ErrHintTimeout says "The computer did not reply in time. Check that it is awake, reachable on this network, and that VNC or Screen Sharing…"
+// in the language of msgs.
+//
+// Recovery guidance for a timed-out connection.
+func (msgs Messages) ErrHintTimeout() string {
+	return Catalog.Format(msgs.locale, "errHintTimeout", nil)
+}
+
+// ErrTitleRefused says "Connection refused"
+// in the language the app shows.
+//
+// Actionable error headline when the remote host refuses the port.
+func ErrTitleRefused() string { return In(i18n.Locale()).ErrTitleRefused() }
+
+// ErrTitleRefused says "Connection refused"
+// in the language of msgs.
+//
+// Actionable error headline when the remote host refuses the port.
+func (msgs Messages) ErrTitleRefused() string {
+	return Catalog.Format(msgs.locale, "errTitleRefused", nil)
+}
+
+// ErrHintRefused says "The computer answered, but nothing is listening on that port. Confirm Screen Sharing or your VNC server is running an…"
+// in the language the app shows.
+//
+// Recovery guidance for a refused connection.
+func ErrHintRefused() string { return In(i18n.Locale()).ErrHintRefused() }
+
+// ErrHintRefused says "The computer answered, but nothing is listening on that port. Confirm Screen Sharing or your VNC server is running an…"
+// in the language of msgs.
+//
+// Recovery guidance for a refused connection.
+func (msgs Messages) ErrHintRefused() string {
+	return Catalog.Format(msgs.locale, "errHintRefused", nil)
+}
+
+// ErrTitleAuth says "Sign-in failed"
+// in the language the app shows.
+//
+// Actionable error headline when authentication is rejected.
+func ErrTitleAuth() string { return In(i18n.Locale()).ErrTitleAuth() }
+
+// ErrTitleAuth says "Sign-in failed"
+// in the language of msgs.
+//
+// Actionable error headline when authentication is rejected.
+func (msgs Messages) ErrTitleAuth() string {
+	return Catalog.Format(msgs.locale, "errTitleAuth", nil)
+}
+
+// ErrHintAuth says "The username or password was not accepted. Check your credentials and try again."
+// in the language the app shows.
+//
+// Recovery guidance for an authentication failure.
+func ErrHintAuth() string { return In(i18n.Locale()).ErrHintAuth() }
+
+// ErrHintAuth says "The username or password was not accepted. Check your credentials and try again."
+// in the language of msgs.
+//
+// Recovery guidance for an authentication failure.
+func (msgs Messages) ErrHintAuth() string {
+	return Catalog.Format(msgs.locale, "errHintAuth", nil)
+}
+
+// ErrTitleSecurity says "Security mismatch"
+// in the language the app shows.
+//
+// Actionable error headline when TLS or security negotiation fails.
+func ErrTitleSecurity() string { return In(i18n.Locale()).ErrTitleSecurity() }
+
+// ErrTitleSecurity says "Security mismatch"
+// in the language of msgs.
+//
+// Actionable error headline when TLS or security negotiation fails.
+func (msgs Messages) ErrTitleSecurity() string {
+	return Catalog.Format(msgs.locale, "errTitleSecurity", nil)
+}
+
+// ErrHintSecurity says "This server does not support the security level required by your settings. Review the server's encryption settings or…"
+// in the language the app shows.
+//
+// Recovery guidance for a security or TLS mismatch.
+func ErrHintSecurity() string { return In(i18n.Locale()).ErrHintSecurity() }
+
+// ErrHintSecurity says "This server does not support the security level required by your settings. Review the server's encryption settings or…"
+// in the language of msgs.
+//
+// Recovery guidance for a security or TLS mismatch.
+func (msgs Messages) ErrHintSecurity() string {
+	return Catalog.Format(msgs.locale, "errHintSecurity", nil)
+}
+
+// ErrTitleDropped says "Connection dropped"
+// in the language the app shows.
+//
+// Actionable error headline when an active session disconnects
+// unexpectedly.
+func ErrTitleDropped() string { return In(i18n.Locale()).ErrTitleDropped() }
+
+// ErrTitleDropped says "Connection dropped"
+// in the language of msgs.
+//
+// Actionable error headline when an active session disconnects
+// unexpectedly.
+func (msgs Messages) ErrTitleDropped() string {
+	return Catalog.Format(msgs.locale, "errTitleDropped", nil)
+}
+
+// ErrHintDropped says "The session ended unexpectedly. This often happens when Wi-Fi changes, the remote computer sleeps, or the network bri…"
+// in the language the app shows.
+//
+// Recovery guidance for a dropped connection.
+func ErrHintDropped() string { return In(i18n.Locale()).ErrHintDropped() }
+
+// ErrHintDropped says "The session ended unexpectedly. This often happens when Wi-Fi changes, the remote computer sleeps, or the network bri…"
+// in the language of msgs.
+//
+// Recovery guidance for a dropped connection.
+func (msgs Messages) ErrHintDropped() string {
+	return Catalog.Format(msgs.locale, "errHintDropped", nil)
+}
+
+// ErrTitleGeneric says "Could not connect"
+// in the language the app shows.
+//
+// Fallback actionable error headline for other connection failures.
+func ErrTitleGeneric() string { return In(i18n.Locale()).ErrTitleGeneric() }
+
+// ErrTitleGeneric says "Could not connect"
+// in the language of msgs.
+//
+// Fallback actionable error headline for other connection failures.
+func (msgs Messages) ErrTitleGeneric() string {
+	return Catalog.Format(msgs.locale, "errTitleGeneric", nil)
+}
+
+// ErrHintGeneric says "Check the address and network connection, then try again."
+// in the language the app shows.
+//
+// Fallback recovery guidance for other connection failures.
+func ErrHintGeneric() string { return In(i18n.Locale()).ErrHintGeneric() }
+
+// ErrHintGeneric says "Check the address and network connection, then try again."
+// in the language of msgs.
+//
+// Fallback recovery guidance for other connection failures.
+func (msgs Messages) ErrHintGeneric() string {
+	return Catalog.Format(msgs.locale, "errHintGeneric", nil)
+}
+
+// ErrReassurance says "Your saved computers and credentials are kept."
+// in the language the app shows.
+//
+// Calm reassurance line shown in error recovery cards.
+func ErrReassurance() string { return In(i18n.Locale()).ErrReassurance() }
+
+// ErrReassurance says "Your saved computers and credentials are kept."
+// in the language of msgs.
+//
+// Calm reassurance line shown in error recovery cards.
+func (msgs Messages) ErrReassurance() string {
+	return Catalog.Format(msgs.locale, "errReassurance", nil)
+}
+
+// EditConnection says "Edit connection"
+// in the language the app shows.
+//
+// Secondary recovery action to edit the host's address or username.
+func EditConnection() string { return In(i18n.Locale()).EditConnection() }
+
+// EditConnection says "Edit connection"
+// in the language of msgs.
+//
+// Secondary recovery action to edit the host's address or username.
+func (msgs Messages) EditConnection() string {
+	return Catalog.Format(msgs.locale, "editConnection", nil)
+}
+
+// ReconnectNow says "Reconnect now"
+// in the language the app shows.
+//
+// Primary action on the reconnecting card to retry immediately.
+func ReconnectNow() string { return In(i18n.Locale()).ReconnectNow() }
+
+// ReconnectNow says "Reconnect now"
+// in the language of msgs.
+//
+// Primary action on the reconnecting card to retry immediately.
+func (msgs Messages) ReconnectNow() string {
+	return Catalog.Format(msgs.locale, "reconnectNow", nil)
+}
+
+// ReconnectingCalmTitle says "Reconnecting to {server}"
+// in the language the app shows.
+//
+// Calm headline while automatically reconnecting to a dropped server.
+func ReconnectingCalmTitle(server string) string {
+	return In(i18n.Locale()).ReconnectingCalmTitle(server)
+}
+
+// ReconnectingCalmTitle says "Reconnecting to {server}"
+// in the language of msgs.
+//
+// Calm headline while automatically reconnecting to a dropped server.
+func (msgs Messages) ReconnectingCalmTitle(server string) string {
+	return Catalog.Format(msgs.locale, "reconnectingCalmTitle", map[string]any{"server": server})
+}
+
+// ReconnectingCalmDetail says "Attempt {attempt} of {total}. Waiting for the network to come back—your saved settings are kept."
+// in the language the app shows.
+//
+// Calm supporting line while automatically reconnecting.
+func ReconnectingCalmDetail(attempt int, total int) string {
+	return In(i18n.Locale()).ReconnectingCalmDetail(attempt, total)
+}
+
+// ReconnectingCalmDetail says "Attempt {attempt} of {total}. Waiting for the network to come back—your saved settings are kept."
+// in the language of msgs.
+//
+// Calm supporting line while automatically reconnecting.
+func (msgs Messages) ReconnectingCalmDetail(attempt int, total int) string {
+	return Catalog.Format(msgs.locale, "reconnectingCalmDetail", map[string]any{"attempt": attempt, "total": total})
+}
+
+// SummaryVideoTitle says "Video quality"
+// in the language the app shows.
+//
+// Settings summary card title on the Video page.
+func SummaryVideoTitle() string { return In(i18n.Locale()).SummaryVideoTitle() }
+
+// SummaryVideoTitle says "Video quality"
+// in the language of msgs.
+//
+// Settings summary card title on the Video page.
+func (msgs Messages) SummaryVideoTitle() string {
+	return Catalog.Format(msgs.locale, "summaryVideoTitle", nil)
+}
+
+// SummaryVideoDetail says "{preset} · {mode}"
+// in the language the app shows.
+//
+// Settings summary card detail on the Video page.
+func SummaryVideoDetail(preset string, mode string) string {
+	return In(i18n.Locale()).SummaryVideoDetail(preset, mode)
+}
+
+// SummaryVideoDetail says "{preset} · {mode}"
+// in the language of msgs.
+//
+// Settings summary card detail on the Video page.
+func (msgs Messages) SummaryVideoDetail(preset string, mode string) string {
+	return Catalog.Format(msgs.locale, "summaryVideoDetail", map[string]any{"preset": preset, "mode": mode})
+}
+
+// SummaryConnectionTitle says "Connection & reliability"
+// in the language the app shows.
+//
+// Settings summary card title on the Connection page.
+func SummaryConnectionTitle() string { return In(i18n.Locale()).SummaryConnectionTitle() }
+
+// SummaryConnectionTitle says "Connection & reliability"
+// in the language of msgs.
+//
+// Settings summary card title on the Connection page.
+func (msgs Messages) SummaryConnectionTitle() string {
+	return Catalog.Format(msgs.locale, "summaryConnectionTitle", nil)
+}
+
+// SummaryConnectionDetail says "{reconnect} · {security}"
+// in the language the app shows.
+//
+// Settings summary card detail on the Connection page.
+func SummaryConnectionDetail(reconnect string, security string) string {
+	return In(i18n.Locale()).SummaryConnectionDetail(reconnect, security)
+}
+
+// SummaryConnectionDetail says "{reconnect} · {security}"
+// in the language of msgs.
+//
+// Settings summary card detail on the Connection page.
+func (msgs Messages) SummaryConnectionDetail(reconnect string, security string) string {
+	return Catalog.Format(msgs.locale, "summaryConnectionDetail", map[string]any{"reconnect": reconnect, "security": security})
+}
+
+// SummaryReconnectOn says "Auto-reconnect on"
+// in the language the app shows.
+//
+// Status fragment in the Connection summary card when auto-reconnect is
+// enabled.
+func SummaryReconnectOn() string { return In(i18n.Locale()).SummaryReconnectOn() }
+
+// SummaryReconnectOn says "Auto-reconnect on"
+// in the language of msgs.
+//
+// Status fragment in the Connection summary card when auto-reconnect is
+// enabled.
+func (msgs Messages) SummaryReconnectOn() string {
+	return Catalog.Format(msgs.locale, "summaryReconnectOn", nil)
+}
+
+// SummaryReconnectOff says "Auto-reconnect off"
+// in the language the app shows.
+//
+// Status fragment in the Connection summary card when auto-reconnect is
+// disabled.
+func SummaryReconnectOff() string { return In(i18n.Locale()).SummaryReconnectOff() }
+
+// SummaryReconnectOff says "Auto-reconnect off"
+// in the language of msgs.
+//
+// Status fragment in the Connection summary card when auto-reconnect is
+// disabled.
+func (msgs Messages) SummaryReconnectOff() string {
+	return Catalog.Format(msgs.locale, "summaryReconnectOff", nil)
+}
+
+// SummarySecurityStrict says "Strict security"
+// in the language the app shows.
+//
+// Status fragment in the Connection summary card when SecureOnly is
+// enabled.
+func SummarySecurityStrict() string { return In(i18n.Locale()).SummarySecurityStrict() }
+
+// SummarySecurityStrict says "Strict security"
+// in the language of msgs.
+//
+// Status fragment in the Connection summary card when SecureOnly is
+// enabled.
+func (msgs Messages) SummarySecurityStrict() string {
+	return Catalog.Format(msgs.locale, "summarySecurityStrict", nil)
+}
+
+// SummarySecurityStandard says "Standard security"
+// in the language the app shows.
+//
+// Status fragment in the Connection summary card when SecureOnly is
+// disabled.
+func SummarySecurityStandard() string { return In(i18n.Locale()).SummarySecurityStandard() }
+
+// SummarySecurityStandard says "Standard security"
+// in the language of msgs.
+//
+// Status fragment in the Connection summary card when SecureOnly is
+// disabled.
+func (msgs Messages) SummarySecurityStandard() string {
+	return Catalog.Format(msgs.locale, "summarySecurityStandard", nil)
+}
+
+// SummaryInterfaceTitle says "Appearance & view"
+// in the language the app shows.
+//
+// Settings summary card title on the Interface page.
+func SummaryInterfaceTitle() string { return In(i18n.Locale()).SummaryInterfaceTitle() }
+
+// SummaryInterfaceTitle says "Appearance & view"
+// in the language of msgs.
+//
+// Settings summary card title on the Interface page.
+func (msgs Messages) SummaryInterfaceTitle() string {
+	return Catalog.Format(msgs.locale, "summaryInterfaceTitle", nil)
+}
+
+// SummaryInterfaceDetail says "{theme} · {scaling}"
+// in the language the app shows.
+//
+// Settings summary card detail on the Interface page.
+func SummaryInterfaceDetail(theme string, scaling string) string {
+	return In(i18n.Locale()).SummaryInterfaceDetail(theme, scaling)
+}
+
+// SummaryInterfaceDetail says "{theme} · {scaling}"
+// in the language of msgs.
+//
+// Settings summary card detail on the Interface page.
+func (msgs Messages) SummaryInterfaceDetail(theme string, scaling string) string {
+	return Catalog.Format(msgs.locale, "summaryInterfaceDetail", map[string]any{"theme": theme, "scaling": scaling})
+}
+
+// PresetAutomatic says "Automatic"
+// in the language the app shows.
+//
+// Outcome-first video preset label for balanced automatic tuning.
+func PresetAutomatic() string { return In(i18n.Locale()).PresetAutomatic() }
+
+// PresetAutomatic says "Automatic"
+// in the language of msgs.
+//
+// Outcome-first video preset label for balanced automatic tuning.
+func (msgs Messages) PresetAutomatic() string {
+	return Catalog.Format(msgs.locale, "presetAutomatic", nil)
+}
+
+// PresetAutomaticDesc says "Adapts to your connection and sharpens text cleanly once the screen settles."
+// in the language the app shows.
+//
+// Plain-language outcome description for the Automatic video preset.
+func PresetAutomaticDesc() string { return In(i18n.Locale()).PresetAutomaticDesc() }
+
+// PresetAutomaticDesc says "Adapts to your connection and sharpens text cleanly once the screen settles."
+// in the language of msgs.
+//
+// Plain-language outcome description for the Automatic video preset.
+func (msgs Messages) PresetAutomaticDesc() string {
+	return Catalog.Format(msgs.locale, "presetAutomaticDesc", nil)
+}
+
+// PresetCrisperText says "Crisper text"
+// in the language the app shows.
+//
+// Outcome-first video preset label prioritizing text clarity (LAN).
+func PresetCrisperText() string { return In(i18n.Locale()).PresetCrisperText() }
+
+// PresetCrisperText says "Crisper text"
+// in the language of msgs.
+//
+// Outcome-first video preset label prioritizing text clarity (LAN).
+func (msgs Messages) PresetCrisperText() string {
+	return Catalog.Format(msgs.locale, "presetCrisperText", nil)
+}
+
+// PresetCrisperTextDesc says "Prioritizes sharp text and UI edges for coding and reading on fast local networks."
+// in the language the app shows.
+//
+// Plain-language outcome description for the Crisper text video preset.
+func PresetCrisperTextDesc() string { return In(i18n.Locale()).PresetCrisperTextDesc() }
+
+// PresetCrisperTextDesc says "Prioritizes sharp text and UI edges for coding and reading on fast local networks."
+// in the language of msgs.
+//
+// Plain-language outcome description for the Crisper text video preset.
+func (msgs Messages) PresetCrisperTextDesc() string {
+	return Catalog.Format(msgs.locale, "presetCrisperTextDesc", nil)
+}
+
+// PresetSmoother says "Smoother"
+// in the language the app shows.
+//
+// Outcome-first video preset label prioritizing responsiveness (WAN).
+func PresetSmoother() string { return In(i18n.Locale()).PresetSmoother() }
+
+// PresetSmoother says "Smoother"
+// in the language of msgs.
+//
+// Outcome-first video preset label prioritizing responsiveness (WAN).
+func (msgs Messages) PresetSmoother() string {
+	return Catalog.Format(msgs.locale, "presetSmoother", nil)
+}
+
+// PresetSmootherDesc says "Balanced clarity and responsiveness for scrolling and remote work over Wi-Fi or VPN."
+// in the language the app shows.
+//
+// Plain-language outcome description for the Smoother video preset.
+func PresetSmootherDesc() string { return In(i18n.Locale()).PresetSmootherDesc() }
+
+// PresetSmootherDesc says "Balanced clarity and responsiveness for scrolling and remote work over Wi-Fi or VPN."
+// in the language of msgs.
+//
+// Plain-language outcome description for the Smoother video preset.
+func (msgs Messages) PresetSmootherDesc() string {
+	return Catalog.Format(msgs.locale, "presetSmootherDesc", nil)
+}
+
+// PresetLowData says "Low data"
+// in the language the app shows.
+//
+// Outcome-first video preset label minimizing bandwidth (Mobile).
+func PresetLowData() string { return In(i18n.Locale()).PresetLowData() }
+
+// PresetLowData says "Low data"
+// in the language of msgs.
+//
+// Outcome-first video preset label minimizing bandwidth (Mobile).
+func (msgs Messages) PresetLowData() string {
+	return Catalog.Format(msgs.locale, "presetLowData", nil)
+}
+
+// PresetLowDataDesc says "Uses less bandwidth to stay responsive on slower links, hotspots, or cellular data."
+// in the language the app shows.
+//
+// Plain-language outcome description for the Low data video preset.
+func PresetLowDataDesc() string { return In(i18n.Locale()).PresetLowDataDesc() }
+
+// PresetLowDataDesc says "Uses less bandwidth to stay responsive on slower links, hotspots, or cellular data."
+// in the language of msgs.
+//
+// Plain-language outcome description for the Low data video preset.
+func (msgs Messages) PresetLowDataDesc() string {
+	return Catalog.Format(msgs.locale, "presetLowDataDesc", nil)
+}
+
+// PresetCustomDesc says "Using your own encoding, quality, or bitrate settings from Advanced below."
+// in the language the app shows.
+//
+// Plain-language outcome description for the Custom video preset.
+func PresetCustomDesc() string { return In(i18n.Locale()).PresetCustomDesc() }
+
+// PresetCustomDesc says "Using your own encoding, quality, or bitrate settings from Advanced below."
+// in the language of msgs.
+//
+// Plain-language outcome description for the Custom video preset.
+func (msgs Messages) PresetCustomDesc() string {
+	return Catalog.Format(msgs.locale, "presetCustomDesc", nil)
+}
+
+// ProfileCustom says "Custom"
+// in the language the app shows.
+//
+// Custom profile label when manual video parameters are changed.
+func ProfileCustom() string { return In(i18n.Locale()).ProfileCustom() }
+
+// ProfileCustom says "Custom"
+// in the language of msgs.
+//
+// Custom profile label when manual video parameters are changed.
+func (msgs Messages) ProfileCustom() string {
+	return Catalog.Format(msgs.locale, "profileCustom", nil)
+}
+
+// Advanced says "Advanced"
+// in the language the app shows.
+//
+// Disclosure label for expert video and protocol settings.
+func Advanced() string { return In(i18n.Locale()).Advanced() }
+
+// Advanced says "Advanced"
+// in the language of msgs.
+//
+// Disclosure label for expert video and protocol settings.
+func (msgs Messages) Advanced() string {
+	return Catalog.Format(msgs.locale, "advanced", nil)
+}
+
+// AdvancedVideoHint says "Encoding, bitrate, keyframe interval, and decoder tuning."
+// in the language the app shows.
+//
+// Muted helper note on the collapsed Advanced video disclosure.
+func AdvancedVideoHint() string { return In(i18n.Locale()).AdvancedVideoHint() }
+
+// AdvancedVideoHint says "Encoding, bitrate, keyframe interval, and decoder tuning."
+// in the language of msgs.
+//
+// Muted helper note on the collapsed Advanced video disclosure.
+func (msgs Messages) AdvancedVideoHint() string {
+	return Catalog.Format(msgs.locale, "advancedVideoHint", nil)
+}
+
+// AppliesImmediately says "Applies immediately"
+// in the language the app shows.
+//
+// Hint badge or caption for settings that take effect in the current
+// session.
+func AppliesImmediately() string { return In(i18n.Locale()).AppliesImmediately() }
+
+// AppliesImmediately says "Applies immediately"
+// in the language of msgs.
+//
+// Hint badge or caption for settings that take effect in the current
+// session.
+func (msgs Messages) AppliesImmediately() string {
+	return Catalog.Format(msgs.locale, "appliesImmediately", nil)
+}
+
+// TipFullscreen says "Fullscreen"
+// in the language the app shows.
+//
+// Session title bar tooltip to enter fullscreen.
+func TipFullscreen() string { return In(i18n.Locale()).TipFullscreen() }
+
+// TipFullscreen says "Fullscreen"
+// in the language of msgs.
+//
+// Session title bar tooltip to enter fullscreen.
+func (msgs Messages) TipFullscreen() string {
+	return Catalog.Format(msgs.locale, "tipFullscreen", nil)
+}
+
+// TipExitFullscreen says "Exit fullscreen"
+// in the language the app shows.
+//
+// Session title bar tooltip to leave fullscreen.
+func TipExitFullscreen() string { return In(i18n.Locale()).TipExitFullscreen() }
+
+// TipExitFullscreen says "Exit fullscreen"
+// in the language of msgs.
+//
+// Session title bar tooltip to leave fullscreen.
+func (msgs Messages) TipExitFullscreen() string {
+	return Catalog.Format(msgs.locale, "tipExitFullscreen", nil)
+}
+
+// TipConnectionStats says "Connection stats"
+// in the language the app shows.
+//
+// Session title bar tooltip to toggle the statistics overlay.
+func TipConnectionStats() string { return In(i18n.Locale()).TipConnectionStats() }
+
+// TipConnectionStats says "Connection stats"
+// in the language of msgs.
+//
+// Session title bar tooltip to toggle the statistics overlay.
+func (msgs Messages) TipConnectionStats() string {
+	return Catalog.Format(msgs.locale, "tipConnectionStats", nil)
+}
+
+// TipDisconnect says "Disconnect"
+// in the language the app shows.
+//
+// Session title bar tooltip to end the current session.
+func TipDisconnect() string { return In(i18n.Locale()).TipDisconnect() }
+
+// TipDisconnect says "Disconnect"
+// in the language of msgs.
+//
+// Session title bar tooltip to end the current session.
+func (msgs Messages) TipDisconnect() string {
+	return Catalog.Format(msgs.locale, "tipDisconnect", nil)
+}
+
+// TipSettings says "Settings"
+// in the language the app shows.
+//
+// Title bar tooltip to open Settings.
+func TipSettings() string { return In(i18n.Locale()).TipSettings() }
+
+// TipSettings says "Settings"
+// in the language of msgs.
+//
+// Title bar tooltip to open Settings.
+func (msgs Messages) TipSettings() string {
+	return Catalog.Format(msgs.locale, "tipSettings", nil)
+}
+
+// BadgeViewOnly says "View only"
+// in the language the app shows.
+//
+// Session status pill indicating input is disabled.
+func BadgeViewOnly() string { return In(i18n.Locale()).BadgeViewOnly() }
+
+// BadgeViewOnly says "View only"
+// in the language of msgs.
+//
+// Session status pill indicating input is disabled.
+func (msgs Messages) BadgeViewOnly() string {
+	return Catalog.Format(msgs.locale, "badgeViewOnly", nil)
+}
+
+// BadgeKeyboardUngrabbed says "Keyboard ungrabbed"
+// in the language the app shows.
+//
+// Session status pill indicating local keyboard shortcuts are active.
+func BadgeKeyboardUngrabbed() string { return In(i18n.Locale()).BadgeKeyboardUngrabbed() }
+
+// BadgeKeyboardUngrabbed says "Keyboard ungrabbed"
+// in the language of msgs.
+//
+// Session status pill indicating local keyboard shortcuts are active.
+func (msgs Messages) BadgeKeyboardUngrabbed() string {
+	return Catalog.Format(msgs.locale, "badgeKeyboardUngrabbed", nil)
+}
+
+// DynamicResolutionScalingNote says "Dynamic resolution manages scaling automatically."
+// in the language the app shows.
+//
+// Helper note shown in session/settings when dynamic resolution is active.
+func DynamicResolutionScalingNote() string { return In(i18n.Locale()).DynamicResolutionScalingNote() }
+
+// DynamicResolutionScalingNote says "Dynamic resolution manages scaling automatically."
+// in the language of msgs.
+//
+// Helper note shown in session/settings when dynamic resolution is active.
+func (msgs Messages) DynamicResolutionScalingNote() string {
+	return Catalog.Format(msgs.locale, "dynamicResolutionScalingNote", nil)
+}
+
+// TransferUnavailable says "This computer does not support file transfers."
+// in the language the app shows.
+//
+// Toast warning when dropping or downloading files on a server without file
+// transfer support.
+func TransferUnavailable() string { return In(i18n.Locale()).TransferUnavailable() }
+
+// TransferUnavailable says "This computer does not support file transfers."
+// in the language of msgs.
+//
+// Toast warning when dropping or downloading files on a server without file
+// transfer support.
+func (msgs Messages) TransferUnavailable() string {
+	return Catalog.Format(msgs.locale, "transferUnavailable", nil)
+}
+
+// TransferBlockedViewOnly says "File transfers are paused while View only mode is on."
+// in the language the app shows.
+//
+// Toast warning when attempting a file transfer in View only mode.
+func TransferBlockedViewOnly() string { return In(i18n.Locale()).TransferBlockedViewOnly() }
+
+// TransferBlockedViewOnly says "File transfers are paused while View only mode is on."
+// in the language of msgs.
+//
+// Toast warning when attempting a file transfer in View only mode.
+func (msgs Messages) TransferBlockedViewOnly() string {
+	return Catalog.Format(msgs.locale, "transferBlockedViewOnly", nil)
+}
+
+// TransferSending says "Sending…"
+// in the language the app shows.
+//
+// Compact session transfer chip label during an upload.
+func TransferSending() string { return In(i18n.Locale()).TransferSending() }
+
+// TransferSending says "Sending…"
+// in the language of msgs.
+//
+// Compact session transfer chip label during an upload.
+func (msgs Messages) TransferSending() string {
+	return Catalog.Format(msgs.locale, "transferSending", nil)
+}
+
+// TransferDownloading says "Downloading…"
+// in the language the app shows.
+//
+// Compact session transfer chip label during a download.
+func TransferDownloading() string { return In(i18n.Locale()).TransferDownloading() }
+
+// TransferDownloading says "Downloading…"
+// in the language of msgs.
+//
+// Compact session transfer chip label during a download.
+func (msgs Messages) TransferDownloading() string {
+	return Catalog.Format(msgs.locale, "transferDownloading", nil)
+}
+
+// SignInToServer says "Sign in to {server}"
+// in the language the app shows.
+//
+// Auth modal subtitle showing which server is asking for credentials.
+func SignInToServer(server string) string { return In(i18n.Locale()).SignInToServer(server) }
+
+// SignInToServer says "Sign in to {server}"
+// in the language of msgs.
+//
+// Auth modal subtitle showing which server is asking for credentials.
+func (msgs Messages) SignInToServer(server string) string {
+	return Catalog.Format(msgs.locale, "signInToServer", map[string]any{"server": server})
+}

@@ -1,5 +1,6 @@
-// The window's own chrome, after GoRex: a title bar drawn by the app with
-// the window's controls, icon buttons, cards and banners.
+// The window's own chrome, after GoRex and Yosei: a title bar drawn by the app
+// with the window's controls, keyboard-accessible icon buttons, session tool
+// buttons, semantic pills, cards, and banners.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 package main
@@ -92,18 +93,18 @@ func windowControls(c *ui.Context, k *colors, win *mygo.Window, beside bool) {
 				win.Maximize()
 			}
 		}
-		b := ui.Box(c).Size(30, 30).Center().Radius(30 / 2.6).Cursor(ui.CursorPointer).Role(ui.RoleButton).
+		b := ui.ButtonBase(c).Size(30, 30).Shrink(0).Center().Radius(30 / 2.6).Cursor(ui.CursorPointer).Role(ui.RoleButton).
 			Label(locales.WindowClose())
 		barTip(c, b, locales.WindowClose(), beside, false)
 		col := k.iconMuted
 		if b.Pressed() {
 			b.Background(closeRed.Alpha(0.8))
 			col = ui.Hex("#ffffff")
-		} else if b.Hovered() {
+		} else if b.Hovered() || b.FocusVisible() {
 			b.Background(closeRed)
 			col = ui.Hex("#ffffff")
 		}
-		b.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+		b.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
 		b.Children(func() {
 			ui.Icon(c, icon("x")).Size(17, 17).TextColor(col)
 		})
@@ -113,24 +114,84 @@ func windowControls(c *ui.Context, k *colors, win *mygo.Window, beside bool) {
 	})
 }
 
-// iconButton is a borderless button of an icon, with a face on hover;
-// label names it for screen readers.
+// iconButton is a borderless, keyboard-accessible button of an icon, with a
+// calm hover, press, and focus state; label names it for screen readers.
 func iconButton(c *ui.Context, k *colors, name, label string, size, iconSize float32) ui.Element {
-	b := ui.Box(c).Size(size, size).Shrink(0).Center().Radius(size / 2.6).Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(label)
-	if b.Pressed() {
+	b := ui.ButtonBase(c).Size(size, size).Shrink(0).Center().Radius(size / 2.6).
+		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(label)
+	switch {
+	case b.Pressed():
 		b.Background(k.pressed)
-	} else if b.Hovered() {
+	case b.Hovered() || b.FocusVisible():
 		b.Background(k.hover)
 	}
-	b.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
+	b.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
 	col := k.iconMuted
-	if b.Hovered() {
+	if b.Hovered() || b.Pressed() || b.FocusVisible() {
 		col = k.text
 	}
 	b.Children(func() {
 		ui.Icon(c, icon(name)).Size(iconSize, iconSize).TextColor(col)
 	})
 	return b
+}
+
+// sessionToolButton is a compact, tactile icon button for the session title
+// bar with an active accent tint, keyboard focus support, and tooltip.
+func sessionToolButton(c *ui.Context, iconName, tip string, active bool, onClick func()) ui.Element {
+	k := colorsOf(c)
+	b := ui.ButtonBase(c).Size(30, 30).Shrink(0).Center().Radius(9).
+		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(tip)
+	if tip != "" {
+		b.Tooltip(tip)
+	}
+	var bg, border, fg ui.Color
+	if active {
+		t := toneOf(c, toneAccent)
+		bg, border, fg = t.bg, t.border, t.fg
+		switch {
+		case b.Pressed():
+			bg = bg.MixOklab(k.accent, 0.24)
+		case b.Hovered() || b.FocusVisible():
+			bg = bg.MixOklab(k.accent, 0.12)
+		}
+	} else {
+		fg = k.iconMuted
+		switch {
+		case b.Pressed():
+			bg, fg = k.pressed, k.text
+		case b.Hovered() || b.FocusVisible():
+			bg, fg = k.hover, k.text
+		}
+	}
+	b.Background(bg).Border(1, border).Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
+	b.Children(func() {
+		if iconName != "" {
+			ui.Icon(c, icon(iconName)).Size(16, 16).TextColor(fg)
+		}
+	})
+	if onClick != nil {
+		b.OnClick(onClick)
+	}
+	return b
+}
+
+// pillBadge draws a crisp, compact semantic status pill (for protocol tags,
+// View only, Ungrabbed, and similar compact indicators).
+func pillBadge(c *ui.Context, iconName, label string, tone badgeTone) ui.Element {
+	t := toneOf(c, tone)
+	el := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(5).Padding(2.5, 8).Radius(999).
+		Background(t.bg).Border(1, t.border).
+		Transition(ui.ElementTransition{Colors: true, Duration: 150 * time.Millisecond})
+	el.Children(func() {
+		if iconName != "" {
+			ui.Icon(c, icon(iconName)).Size(12, 12).TextColor(t.fg).Shrink(0)
+		}
+		if label != "" {
+			ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(t.fg).SingleLine()
+		}
+	})
+	return el
 }
 
 // card gives e the look of a card: translucent white on the gradient.
@@ -146,10 +207,10 @@ func hoverCard(e ui.Element, k *colors) ui.Element {
 	switch {
 	case e.Pressed():
 		e.Background(k.cardFocused).Border(1, k.cardBorderFocused).Shadow(0, 1, 2, 0, k.shadow)
-	case e.Hovered():
+	case e.Hovered() || e.FocusVisible():
 		e.Background(k.cardFocused).Border(1, k.cardBorderFocused).Shadow(0, 8, 26, -2, k.shadowFocused)
 	}
-	return e.Transition(ui.ElementTransition{Colors: true, Duration: 160 * time.Millisecond})
+	return e.Transition(ui.ElementTransition{Colors: true, Shadows: true, Duration: 160 * time.Millisecond})
 }
 
 // panelLook gives e the look of a popover's or dialog's panel.
@@ -160,12 +221,13 @@ func panelLook(e ui.Element, k *colors) ui.Element {
 // textButton is a borderless button of text in the accent color, as a
 // banner's or a transfer's.
 func textButton(c *ui.Context, k *colors, label string) ui.Element {
-	b := ui.ButtonBase(c).Label(label).Padding(4, 10).Radius(8).Shrink(0)
+	b := ui.ButtonBase(c).Label(label).Padding(4, 10).Radius(8).Shrink(0).Cursor(ui.CursorPointer)
 	if b.Pressed() {
 		b.Background(k.pressed)
-	} else if b.Hovered() {
+	} else if b.Hovered() || b.FocusVisible() {
 		b.Background(k.hover)
 	}
+	b.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
 	b.Children(func() {
 		ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(k.accent).SingleLine()
 	})
@@ -175,12 +237,13 @@ func textButton(c *ui.Context, k *colors, label string) ui.Element {
 // menuItem is a row of the session panel that does something: an icon
 // and its label, in color when it is not the text's.
 func menuItem(c *ui.Context, k *colors, glyph, label string, color ui.Color) ui.Element {
-	b := ui.ButtonBase(c).Label(label).Padding(7, 10).Radius(9).Gap(10).AlignItems(ui.Center)
+	b := ui.ButtonBase(c).Label(label).Padding(7, 10).Radius(9).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	if b.Pressed() {
 		b.Background(k.pressed)
-	} else if b.Hovered() {
+	} else if b.Hovered() || b.FocusVisible() {
 		b.Background(k.hover)
 	}
+	b.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
 	if color.A == 0 {
 		color = k.text
 	}

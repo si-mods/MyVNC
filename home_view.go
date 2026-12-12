@@ -7,19 +7,51 @@ import (
 	"image"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/locales"
 	"github.com/si-mods/MyVNC/viewer"
 )
 
-func (a *app) homeView(c *ui.Context) {
-	if a.settingsOpen {
-		a.settingsView(c)
-		return
+func (a *app) openAddDialog() {
+	a.server, a.pass, a.addErr, a.addOpen = "", "", "", true
+}
+
+func (a *app) filteredServers(query string) []string {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return slices.Clone(a.cfg.Servers)
 	}
+	var out []string
+	for _, s := range a.cfg.Servers {
+		info := a.cfg.Computers[s]
+		if strings.Contains(strings.ToLower(s), q) ||
+			strings.Contains(strings.ToLower(info.Alias), q) ||
+			strings.Contains(strings.ToLower(info.Name), q) ||
+			strings.Contains(strings.ToLower(info.DisplayName()), q) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (a *app) homeView(c *ui.Context) {
 	k := colorsOf(c)
+	// Home keyboard shortcuts, respecting text input focus and open dialogs.
+	if !a.addOpen && !a.editOpen && !a.modal() && !c.FocusTakesText() {
+		if c.Shortcut(ui.Cmd, ui.KeyN) {
+			a.openAddDialog()
+		}
+		if c.Shortcut(ui.Cmd, ui.KeyComma) {
+			a.openSettings()
+		}
+		if len(a.cfg.Servers) > 0 && c.Shortcut(ui.Cmd, ui.KeyF) {
+			a.searchHandle.Focus(c)
+		}
+	}
 	a.page(c, k, func() {
 		if len(a.tabs) > 0 {
 			a.tabsBar(c, k)
@@ -27,7 +59,10 @@ func (a *app) homeView(c *ui.Context) {
 			a.appTitle(c, k)
 			ui.Spacer(c)
 		}
-		if iconButton(c, k, "settings", locales.Settings(), 30, 17).Tooltip(locales.Settings()).Clicked() {
+		if iconButton(c, k, "plus", locales.AddComputer(), 30, 17).Tooltip(locales.AddComputer()).Clicked() {
+			a.openAddDialog()
+		}
+		if iconButton(c, k, "settings", locales.Settings(), 30, 17).Tooltip(locales.TipSettings()).Clicked() {
 			a.openSettings()
 		}
 	}, func() {
@@ -43,11 +78,36 @@ func (a *app) homeView(c *ui.Context) {
 				if a.errText != "" {
 					banner(c, k, k.danger, a.errText, locales.Dismiss(), func() { a.errText = "" })
 				}
+				if len(a.cfg.Servers) == 0 {
+					ui.Box(c).Padding(28, 0, 12, 0).WidthPercent(100).Center().Children(func() {
+						emptyStateCard(c, "monitor", locales.EmptyHomeTitle(), locales.EmptyHomeBody(),
+							locales.EmptyHomeAction(), a.openAddDialog)
+					})
+					return
+				}
+				ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+					ui.SearchField(c, &a.searchQuery).
+						Placeholder(locales.SearchComputers()).
+						Label(locales.SearchComputers()).
+						MaxWidth(340).WidthPercent(100).
+						Bind(&a.searchHandle)
+				})
+				q := strings.TrimSpace(a.searchQuery)
+				shown := a.filteredServers(q)
+				if q != "" && len(shown) == 0 {
+					ui.Box(c).Padding(20, 0, 12, 0).WidthPercent(100).Center().Children(func() {
+						emptyStateCard(c, "search", locales.NoMatchingComputers(q), locales.NoMatchingComputersHint(),
+							locales.ClearSearch(), func() { a.searchQuery = "" })
+					})
+					return
+				}
 				ui.Grid(c).ColumnTracks(tracks...).Gap(16).Children(func() {
-					for _, s := range a.cfg.Servers {
+					for _, s := range shown {
 						a.computerCard(c.Key(s), k, s)
 					}
-					a.addCard(c, k)
+					if q == "" {
+						a.addCard(c, k)
+					}
 				})
 			})
 		})
@@ -72,7 +132,34 @@ func (a *app) computerCard(c *ui.Context, k *colors, server string) {
 	if name != "" {
 		title = name
 	}
-	el := cardButton(c, k, server)
+	protoLabel, protoTone := locales.ProtocolBadgeVNC(), toneNeutral
+	isRDP := false
+	if t, err := viewer.ParseURL(server); err == nil {
+		switch t.Scheme {
+		case viewer.SchemeARD:
+			protoLabel, protoTone = locales.ProtocolBadgeARD(), toneGood
+		case viewer.SchemeRDP:
+			protoLabel, protoTone = locales.ProtocolBadgeRDP(), toneAccent
+			isRDP = true
+		}
+	}
+	cardMenu := func(m *ui.Menu) {
+		if m.Item(locales.Connect()).Chosen() {
+			a.server = server
+			a.connect()
+		}
+		if m.Item(locales.EditComputer()).Chosen() {
+			a.editComputer(server)
+		}
+		if isRDP && a.exportRDP != nil && m.Item(locales.ExportRDP()).Chosen() {
+			a.exportRDP(server)
+		}
+		m.Separator()
+		if m.Item(locales.RemoveComputer()).Danger().Chosen() {
+			a.removeServerWithUndo(c, server)
+		}
+	}
+	el := cardButton(c, k, title)
 	el.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(10).Children(func() {
 			pic := ui.Box(c).Height(thumbH).Radius(8).Clip().Center().Background(k.hover)
@@ -83,8 +170,26 @@ func (a *app) computerCard(c *ui.Context, k *colors, server string) {
 					a.avatar(c, k, server, name)
 				}
 			})
-			ui.Column(c).Gap(2).Padding(0, 4, 2, 4).MinWidth(0).Children(func() {
-				ui.Text(c, title).FontSize(13.5).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…")
+			ui.Column(c).Gap(3).Padding(0, 4, 2, 4).MinWidth(0).Children(func() {
+				ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+					ui.Text(c, title).FontSize(13.5).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					more := ui.ButtonBase(c).Size(24, 24).Shrink(0).Center().Radius(7).
+						Cursor(ui.CursorPointer).Label(locales.MoreActions()).Tooltip(locales.MoreActions())
+					switch {
+					case more.Pressed():
+						more.Background(k.pressed)
+					case more.Hovered() || more.FocusVisible():
+						more.Background(k.hover)
+					}
+					more.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
+					more.Children(func() {
+						ui.Icon(c, icon("ellipsis")).Size(14, 14).TextColor(k.iconMuted)
+					})
+					more.PopoverMenuButton(cardMenu, ui.PopoverMenuButtonOptions{
+						At:   ui.AnchorBottomEnd,
+						Self: ui.AnchorTopEnd,
+					})
+				})
 				if title != server {
 					ui.Text(c, server).FontSize(12).TextColor(k.textMuted).SingleLine().Ellipsis("…")
 				}
@@ -95,9 +200,12 @@ func (a *app) computerCard(c *ui.Context, k *colors, server string) {
 				case info.Never:
 					last = locales.NeverConnected()
 				}
-				if last != "" {
-					ui.Text(c, last).FontSize(11.5).TextColor(k.textFaint).SingleLine().Ellipsis("…")
-				}
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(2, 0, 0, 0).MinWidth(0).Children(func() {
+					pillBadge(c, "", protoLabel, protoTone)
+					if last != "" {
+						ui.Text(c, last).FontSize(11.5).TextColor(k.textFaint).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					}
+				})
 			})
 		})
 	})
@@ -105,19 +213,7 @@ func (a *app) computerCard(c *ui.Context, k *colors, server string) {
 		a.server = server
 		a.connect()
 	}
-	el.ContextMenu(func(m *ui.Menu) {
-		if m.Item(locales.EditComputer()).Chosen() {
-			a.editComputer(server)
-		}
-		if t, err := viewer.ParseURL(server); err == nil && t.Scheme == viewer.SchemeRDP {
-			if a.exportRDP != nil && m.Item(locales.ExportRDP()).Chosen() {
-				a.exportRDP(server)
-			}
-		}
-		if m.Item(locales.RemoveComputer()).Chosen() {
-			a.removeServer(server)
-		}
-	})
+	el.PopoverMenu(cardMenu)
 }
 
 // addCard is the last card of the grid, which opens the form of a new
@@ -125,7 +221,7 @@ func (a *app) computerCard(c *ui.Context, k *colors, server string) {
 func (a *app) addCard(c *ui.Context, k *colors) {
 	el := cardButton(c, k, locales.AddComputer())
 	el.Children(func() {
-		ui.Column(c).Grow(1).MinHeight(thumbH + 52).Gap(10).Center().Children(func() {
+		ui.Column(c).Grow(1).MinHeight(thumbH + 58).Gap(10).Center().Children(func() {
 			ui.Box(c).Size(44, 44).Radius(22).Center().Background(k.hover).Children(func() {
 				ui.Icon(c, icon("plus")).Size(22, 22).TextColor(k.textMuted)
 			})
@@ -133,8 +229,62 @@ func (a *app) addCard(c *ui.Context, k *colors) {
 		})
 	})
 	if el.Clicked() {
-		a.server, a.pass, a.addOpen = "", "", true
+		a.openAddDialog()
 	}
+}
+
+// removeServerWithUndo removes a saved computer and offers a non-blocking Undo
+// toast that restores its entry, position, metadata, open-tab link, and thumbnail.
+func (a *app) removeServerWithUndo(c *ui.Context, server string) {
+	entry, idx, ok := a.cfg.RemoveServerEntry(server)
+	if !ok {
+		return
+	}
+	title := entry.Computer.DisplayName()
+	if title == "" {
+		title = entry.Address
+	}
+	thumb, hasThumb := a.thumbs[server]
+	delete(a.thumbs, server)
+	a.saveConfig()
+	var detached []*tab
+	for _, t := range a.tabs {
+		if t.server == server {
+			t.server = ""
+			detached = append(detached, t)
+		}
+	}
+	restored := false
+	c.AddToast(ui.Toast{
+		ID:      "remove:" + server,
+		Title:   locales.RemovedComputer(title),
+		Action:  locales.Undo(),
+		Timeout: 6 * time.Second,
+		OnAction: func() {
+			if restored || slices.Contains(a.cfg.Servers, server) {
+				return
+			}
+			restored = true
+			a.cfg.RestoreServerEntry(entry, idx)
+			if hasThumb && thumb != nil {
+				a.thumbs[server] = thumb
+			}
+			for _, t := range detached {
+				if a.has(t) && t.server == "" {
+					t.server = server
+				}
+			}
+			a.saveConfig()
+			a.notify(locales.RestoredComputer(title))
+		},
+		OnClose: func() {
+			if !restored && !slices.Contains(a.cfg.Servers, server) {
+				if err := os.Remove(viewer.ThumbnailPath(a.dir, server)); err != nil && !os.IsNotExist(err) {
+					a.log.Warn("removing the thumbnail", "err", err)
+				}
+			}
+		},
+	})
 }
 
 // removeServer forgets a saved connection: its card, metadata and thumbnail.
@@ -203,15 +353,22 @@ func (a *app) saveThumbnail(server string, img *image.RGBA) {
 // addView is the form of "+ Add computer": a protocol and a host, the port
 // following the protocol unless the field holds a full address.
 func (a *app) addView(c *ui.Context, k *colors) {
-	dialog(c, k, &a.addOpen, locales.AddComputer(), 420, func() {
+	d := dialog(c, k, &a.addOpen, locales.AddComputer(), 420, func() {
 		ui.Text(c, locales.AddComputer()).FontSize(18).FontWeight(700).TextColor(k.text)
 		submit := false
 		ui.Field(c, locales.Protocol(), func() {
 			selectValue(c, &a.proto, addProtocols, protocolName)
 		})
 		ui.Field(c, locales.Server(), func() {
-			submit = ui.TextInput(c, &a.server).Placeholder(locales.ServerPlaceholder()).AutoFocus().Submitted() || submit
+			in := ui.TextInput(c, &a.server).Placeholder(locales.ServerPlaceholder()).AutoFocus()
+			if in.Changed() {
+				a.addErr = ""
+			}
+			submit = in.Submitted() || submit
 		})
+		if a.addErr != "" {
+			ui.Text(c, a.addErr).FontSize(12).TextColor(k.danger).Wrap()
+		}
 		// The Username field only makes sense for an authentication that
 		// takes an account: VNC's password has none, and showing the field
 		// there reads as if the server wanted a name.
@@ -219,7 +376,7 @@ func (a *app) addView(c *ui.Context, k *colors) {
 		hideUser := terr == nil && target.Scheme != viewer.SchemeRDP && authKind(a.auth) == credVNC
 		if !hideUser {
 			ui.Field(c, locales.Username(), func() {
-				ui.TextInput(c, &a.user).Placeholder(locales.UsernamePlaceholder())
+				submit = ui.TextInput(c, &a.user).Placeholder(locales.UsernamePlaceholder()).Submitted() || submit
 			})
 		}
 		ui.Field(c, locales.Password(), func() {
@@ -230,9 +387,12 @@ func (a *app) addView(c *ui.Context, k *colors) {
 				selectValue(c, &a.auth, authChoices, authName)
 			})
 		}
-		if switchRow(c, k, locales.RememberPassword(), &a.cfg.Remember) {
-			a.applyRemember()
-		}
+		ui.Column(c).Gap(2).Children(func() {
+			if switchRow(c, k, locales.RememberPassword(), &a.cfg.Remember) {
+				a.applyRemember()
+			}
+			ui.Text(c, locales.RememberPasswordHint()).FontSize(12).TextColor(k.textFaint).Padding(0, 2).Wrap()
+		})
 		ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
 			if a.importRDP != nil {
 				if ui.Button(c, locales.ImportRDP()).Clicked() {
@@ -242,19 +402,22 @@ func (a *app) addView(c *ui.Context, k *colors) {
 			}
 			if ui.Button(c, locales.Cancel()).Clicked() {
 				a.addOpen = false
+				a.addErr = ""
 			}
 			if ui.PrimaryButton(c, locales.Connect()).Clicked() || submit {
-				// Keep the form open on a bad address, with the reason in
-				// the banner behind it.
+				// Keep the form open on a bad address, showing the reason inline.
 				server := addAddress(a.proto, a.server)
 				if strings.TrimSpace(a.server) == "" {
-					a.errText = "no host"
+					a.addErr = locales.ErrEmptyServer()
+					a.errText = a.addErr
 					return
 				}
 				if _, err := viewer.ParseURL(server); err != nil {
-					a.errText = err.Error()
+					a.addErr = err.Error()
+					a.errText = a.addErr
 					return
 				}
+				a.addErr, a.errText = "", ""
 				// The password goes to this computer only: the form
 				// forgets it, so no tab opened later sends it elsewhere.
 				pass := a.pass
@@ -278,6 +441,9 @@ func (a *app) addView(c *ui.Context, k *colors) {
 			}
 		})
 	})
+	if d.Dismissed() {
+		a.addErr = ""
+	}
 }
 
 // addProtocols are the protocols the Add computer dialog offers, in order.

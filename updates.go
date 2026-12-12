@@ -34,9 +34,13 @@ func (a *app) updatesView(c *ui.Context, k *colors) {
 		}
 	})
 	if h.auto != nil && h.setAuto != nil {
-		on := h.auto()
-		if settingSwitch(c, k, locales.AutoUpdate(), locales.AutoUpdateHint(), &on) {
-			h.setAuto(on)
+		if !a.autoUpdateLoaded {
+			a.autoUpdate = h.auto()
+			a.autoUpdateLoaded = true
+		}
+		if settingSwitch(c, k, locales.AutoUpdate(), locales.AutoUpdateHint(), &a.autoUpdate) {
+			h.setAuto(a.autoUpdate)
+			a.autoUpdate = h.auto()
 			a.svc.Invalidate() // the switch's own state is the plugin's
 		}
 	}

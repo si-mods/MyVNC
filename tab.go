@@ -15,6 +15,13 @@ import (
 	"github.com/si-mods/MyVNC/viewer/keymap"
 )
 
+// Connection progress stages for the connecting view's step indicator.
+const (
+	stageConnect = iota
+	stageAuthenticate
+	stageFirstFrame
+)
+
 // tab is one connection of the window: its attempt, its session or
 // Remote Desktop control, its input, its prompts and its file transfers.
 // Like app, it belongs to the main thread.
@@ -24,9 +31,11 @@ type tab struct {
 	// Connecting.
 	connecting bool
 	cancel     context.CancelFunc
+	stage      int           // stageConnect, stageAuthenticate, or stageFirstFrame
 	step       func() string // what connecting does, said in the language shown
 	target     string        // what it connects to
 	errText    string
+	errKind    connErrorKind
 	rc         reconnect
 
 	// The session.
@@ -203,6 +212,7 @@ func (a *app) leave(t *tab) {
 // asks nothing the user answered for it.
 func (a *app) retry(t *tab) {
 	t.errText = ""
+	t.errKind = errKindNone
 	a.connectTo(t, t.target, t.addr != "")
 }
 
@@ -221,6 +231,7 @@ func (a *app) liveTabs() int {
 // t was shown, the tab to its right is shown, else the one to its left,
 // else the home tab.
 func (a *app) closeTab(t *tab) {
+	a.flushConfigSave()
 	if t.cancel != nil {
 		t.cancel() // a connection under way stops
 	}

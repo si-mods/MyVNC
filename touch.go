@@ -47,8 +47,10 @@ func (a *app) touchable(x, y float32) bool {
 	if t == nil || t.sess == nil || t.sess.Screen == nil || a.cfg.ViewOnly || a.modal() {
 		return false
 	}
-	in := func(r ui.Rect) bool { return x >= r.X && y >= r.Y && x < r.X+r.W && y < r.Y+r.H }
-	return in(a.screenRect) && !in(a.pillRect)
+	in := func(r ui.Rect) bool {
+		return r.W > 0 && r.H > 0 && x >= r.X && y >= r.Y && x < r.X+r.W && y < r.Y+r.H
+	}
+	return in(a.screenRect) && !in(a.pillRect) && !in(a.hpBannerRect) && !in(a.chipRect)
 }
 
 // touchEvent is the touch hook's callback, on the main thread.

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/locales"
 	"github.com/si-mods/MyVNC/viewer"
 )
 
@@ -40,8 +41,8 @@ func TestSettingsMCPSwitch(t *testing.T) {
 	}
 }
 
-// TestSettingsVideoControls checks the WinUI-style settings navigation and
-// that the video mode sets the HP/encoding pair.
+// TestSettingsVideoControls checks the outcome-first video page, summary card,
+// collapsible Advanced section, Custom preset detection, and HP/encoding sync.
 func TestSettingsVideoControls(t *testing.T) {
 	a := newTestApp(t)
 	if err := a.tt.Click("Settings"); err != nil {
@@ -49,7 +50,7 @@ func TestSettingsVideoControls(t *testing.T) {
 	}
 	a.tt.Frame()
 	texts := strings.Join(a.tt.Texts(), "|")
-	for _, want := range []string{"Interface", "Video", "Clipboard", "Input", "Connection", "Window"} {
+	for _, want := range []string{"Interface", "Video", "Clipboard", "Input", "Connection", "Credentials", "Window"} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("settings lack the %q page; texts %q", want, texts)
 		}
@@ -59,18 +60,64 @@ func TestSettingsVideoControls(t *testing.T) {
 	}
 	a.tt.Frame()
 	texts = strings.Join(a.tt.Texts(), "|")
-	for _, want := range []string{"Preset", "Video mode", "ARD High Performance", "H.264 over RFB", "JPEG (Tight)",
-		"Max fps", "H.264 kbps", "H.264 GOP", "Orientation", "Default", "90°", "180°", "270°"} {
+	for _, want := range []string{"Video quality", "Automatic · ARD High Performance", "Preset",
+		"Automatic", "Crisper text", "Smoother", "Low data",
+		"Video mode", "ARD High Performance", "H.264 over RFB", "JPEG (Tight)",
+		"Orientation", "Default", "90°", "180°", "270°", "Advanced"} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("video page lacks %q; texts %q", want, texts)
 		}
+	}
+	// Expand Advanced to inspect low-level controls.
+	if err := a.tt.Click("Advanced"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	texts = strings.Join(a.tt.Texts(), "|")
+	for _, want := range []string{"Preferred encoding", "JPEG quality", "Compression level", "Max fps", "H.264 kbps", "H.264 GOP", "Video decoding"} {
+		if !strings.Contains(texts, want) {
+			t.Errorf("expanded Advanced lacks %q; texts %q", want, texts)
+		}
+	}
+	// Clicking outcome-first presets updates config and summary card cleanly.
+	if err := a.tt.Click("Crisper text"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if detectVideoPreset(a.cfg) != presetCrisp || a.cfg.Quality != 9 || a.cfg.Compress != 1 {
+		t.Fatalf("Crisper text preset: quality=%d compress=%d preset=%v", a.cfg.Quality, a.cfg.Compress, detectVideoPreset(a.cfg))
+	}
+	if err := a.tt.Click("Smoother"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if detectVideoPreset(a.cfg) != presetSmooth || a.cfg.MaxFPS != 30 || a.cfg.MaxKbps != 15000 {
+		t.Fatalf("Smoother preset: fps=%d kbps=%d preset=%v", a.cfg.MaxFPS, a.cfg.MaxKbps, detectVideoPreset(a.cfg))
+	}
+	if err := a.tt.Click("Low data"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if detectVideoPreset(a.cfg) != presetLowData || a.cfg.MaxKbps != 8000 {
+		t.Fatalf("Low data preset: kbps=%d preset=%v", a.cfg.MaxKbps, detectVideoPreset(a.cfg))
+	}
+	if err := a.tt.Click("Automatic"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if detectVideoPreset(a.cfg) != presetAuto {
+		t.Fatalf("Automatic preset not restored: %v", detectVideoPreset(a.cfg))
 	}
 	if err := a.tt.Click("JPEG (Tight)"); err != nil {
 		t.Fatal(err)
 	}
 	a.tt.Frame()
-	if !strings.Contains(strings.Join(a.tt.Texts(), "|"), "Legacy MJPEG can use") {
+	texts = strings.Join(a.tt.Texts(), "|")
+	if !strings.Contains(texts, "Legacy MJPEG can use") {
 		t.Errorf("legacy mode lacks the bandwidth warning: %q", a.tt.Texts())
+	}
+	if !strings.Contains(texts, "Custom") {
+		t.Errorf("switching to JPEG mode did not reflect Custom preset: %q", a.tt.Texts())
 	}
 	if err := a.tt.Click("Back"); err != nil {
 		t.Fatal(err)
@@ -100,7 +147,7 @@ func TestSettingsVideoControls(t *testing.T) {
 }
 
 // The settings have no OK button: a control's value is saved as it
-// changes, and Back and Escape leave the page.
+// changes, irrelevant controls are disabled, and Back and Escape leave the page.
 func TestSettingsApplyLive(t *testing.T) {
 	a := newTestApp(t)
 	for _, step := range []string{"Settings", "Interface"} {
@@ -112,7 +159,19 @@ func TestSettingsApplyLive(t *testing.T) {
 	if strings.Contains(strings.Join(a.tt.Texts(), "|"), "|OK|") {
 		t.Errorf("the settings have an OK button; texts %q", a.tt.Texts())
 	}
+	if !a.tt.HasText("Appearance & view") || !a.tt.HasText("Dynamic resolution manages scaling automatically.") {
+		t.Errorf("interface summary or dynamic resolution note missing; texts %q", a.tt.Texts())
+	}
+	// In Fit mode, Zoom% is disabled.
 	zoom := a.cfg.Zoom
+	a.tt.Click("Increase")
+	a.tt.Frame()
+	if a.cfg.Zoom != zoom {
+		t.Fatalf("zoom changed while disabled in Fit mode: %d -> %d", zoom, a.cfg.Zoom)
+	}
+	// Switching to Zoom mode enables Zoom% and saves live to disk.
+	a.cfg.Scaling = "Zoom"
+	a.tt.Frame()
 	if err := a.tt.Click("Increase"); err != nil {
 		t.Fatal(err)
 	}
@@ -209,4 +268,158 @@ func TestSettingsSwitchesAndSelectsPersist(t *testing.T) {
 	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.DynamicResolution || saved.DynamicResolution {
 		t.Fatalf("DynamicResolution: memory %v, disk %v (%v), want false", a.cfg.DynamicResolution, saved.DynamicResolution, err)
 	}
+}
+
+// All Settings switches and selects persist immediately to config.json, while
+// continuous video sliders debounce and flush on close.
+func TestSettingsPersistenceAndSliderDebounce(t *testing.T) {
+	a := newTestApp(t)
+	path := filepath.Join(a.dir, "config.json")
+	if err := a.tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+
+	// Connection summary card reflects live config toggles.
+	if err := a.tt.Click(locales.Connection()); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !a.tt.HasText(locales.SummaryConnectionTitle()) || !a.tt.HasText("Auto-reconnect on · Standard security") {
+		t.Fatalf("connection summary card missing: %q", a.tt.Texts())
+	}
+
+	switchCases := []struct {
+		page  string
+		label string
+		get   func(c viewer.Config) bool
+	}{
+		{locales.Clipboard(), locales.AcceptClipboard(), func(c viewer.Config) bool { return c.AcceptClipboard }},
+		{locales.Clipboard(), locales.SendClipboard(), func(c viewer.Config) bool { return c.SendClipboard }},
+		{locales.Input(), locales.ViewOnly(), func(c viewer.Config) bool { return c.ViewOnly }},
+		{locales.Input(), locales.EmulateMiddleButton(), func(c viewer.Config) bool { return c.EmulateMiddleButton }},
+		{locales.Connection(), locales.Shared(), func(c viewer.Config) bool { return c.Shared }},
+		{locales.Connection(), locales.Reconnect(), func(c viewer.Config) bool { return c.Reconnect }},
+		{locales.Connection(), locales.HighPerformance(), func(c viewer.Config) bool { return c.HighPerformance }},
+		{locales.Connection(), locales.SecureOnly(), func(c viewer.Config) bool { return c.SecureOnly }},
+		{locales.Window(), locales.FullScreen(), func(c viewer.Config) bool { return c.FullScreen }},
+		{locales.Window(), locales.DynamicResolution(), func(c viewer.Config) bool { return c.DynamicResolution }},
+	}
+	for _, tc := range switchCases {
+		if err := a.tt.Click(tc.page); err != nil {
+			t.Fatalf("open %s: %v", tc.page, err)
+		}
+		a.tt.Frame()
+		before := tc.get(a.cfg)
+		if err := a.tt.Click(tc.label); err != nil {
+			t.Fatalf("click %s/%s: %v", tc.page, tc.label, err)
+		}
+		a.tt.Frame()
+		saved, err := viewer.LoadConfig(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.get(a.cfg) == before || tc.get(saved) != tc.get(a.cfg) {
+			t.Fatalf("%s/%s: before=%v mem=%v disk=%v", tc.page, tc.label, before, tc.get(a.cfg), tc.get(saved))
+		}
+	}
+
+	// Continuous slider change debounces (does not write synchronously on frame),
+	// then flushes cleanly on closeSettings.
+	a.quality = 3
+	a.syncSettings()
+	if !a.saveDirty {
+		t.Fatal("slider change did not schedule debounced save")
+	}
+	savedBeforeFlush, err := viewer.LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if savedBeforeFlush.Quality == 3 {
+		t.Fatal("slider change wrote synchronously instead of debouncing")
+	}
+	a.closeSettings()
+	savedAfterFlush, err := viewer.LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if savedAfterFlush.Quality != 3 || a.saveDirty {
+		t.Fatalf("closeSettings did not flush slider save: disk=%d dirty=%v", savedAfterFlush.Quality, a.saveDirty)
+	}
+}
+
+func TestUpdatesSwitchPersistentBinding(t *testing.T) {
+	a := newTestApp(t)
+	enabled := false
+	var calls []bool
+	a.upds = &updateHooks{
+		check:   func() {},
+		auto:    func() bool { return enabled },
+		setAuto: func(on bool) { enabled = on; calls = append(calls, on) },
+	}
+	for _, step := range []string{"Settings", "Updates"} {
+		if err := a.tt.Click(step); err != nil {
+			t.Fatal(err)
+		}
+		a.tt.Frame()
+	}
+	if err := a.tt.Click(locales.AutoUpdate()); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !enabled || !a.autoUpdate || len(calls) != 1 || !calls[0] {
+		t.Fatalf("toggle on failed: enabled=%v field=%v calls=%v", enabled, a.autoUpdate, calls)
+	}
+	if err := a.tt.Click(locales.AutoUpdate()); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if enabled || a.autoUpdate || len(calls) != 2 || calls[1] {
+		t.Fatalf("toggle off failed: enabled=%v field=%v calls=%v", enabled, a.autoUpdate, calls)
+	}
+}
+
+func TestOpenSettingsFromSession(t *testing.T) {
+	server, _ := fakeServer(t, 1, 64, 32)
+	a := newTestApp(t)
+	var fsCalls []bool
+	a.setFullScreen = func(on bool) { fsCalls = append(fsCalls, on) }
+	a.add(server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+
+	a.openSettingsFromSession()
+	a.tt.Frame()
+	if !a.settingsOpen || !a.modal() || !a.tt.HasText("Appearance & view") {
+		t.Fatalf("settings from session failed: open=%v modal=%v texts=%q", a.settingsOpen, a.modal(), a.tt.Texts())
+	}
+	// Toggling Full screen and Dynamic resolution in Settings mid-session must
+	// immediately sync the live OS window and active tab resizer state.
+	if err := a.tt.Click(locales.Window()); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	fsBefore := len(fsCalls)
+	a.active.dynUrgent = false
+	if err := a.tt.Click(locales.FullScreen()); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !a.cfg.FullScreen || len(fsCalls) != fsBefore+1 || !fsCalls[len(fsCalls)-1] || !a.active.dynUrgent {
+		t.Fatalf("mid-session FullScreen toggle did not apply: cfg=%v calls=%v dynUrgent=%v", a.cfg.FullScreen, fsCalls, a.active.dynUrgent)
+	}
+	a.active.dynUrgent = false
+	if err := a.tt.Click(locales.DynamicResolution()); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.cfg.DynamicResolution || !a.active.dynUrgent {
+		t.Fatalf("mid-session DynamicResolution toggle did not mark dynUrgent: cfg=%v dynUrgent=%v", a.cfg.DynamicResolution, a.active.dynUrgent)
+	}
+
+	a.tt.Key(0, ui.KeyEscape)
+	a.tt.Frame()
+	if a.settingsOpen || a.tab().sess == nil || a.tab().sess.Screen == nil {
+		t.Fatalf("closing settings did not return to live session: open=%v sess=%v", a.settingsOpen, a.tab().sess)
+	}
+	a.disconnect()
 }
