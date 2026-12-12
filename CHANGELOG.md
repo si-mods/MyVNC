@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.4.2
+
+- Visual polish, home library, and recovery UX: platform-native UI typography on macOS/Linux, Oklab gradient blending, keyboard-focusable chrome and sidebar controls, calm empty-state onboarding, live home computer search and shortcuts, protocol badges (`VNC` / `ARD` / `RDP`), visible card popover menus with 6-second Undo toast on removal, 50-server cap, 3-step connecting progress with `Esc` cancel, calm diagnostic error cards with Retry / Edit connection / Reconnect now, and server address context in authentication prompts (#119).
+- Outcome-first settings and canvas-first session HUD: live summary cards in Settings, plain-language Video quality presets (`Automatic`, `Crisper text`, `Smoother`, `Low data`) with live `Custom` detection and collapsible `Advanced` controls, mid-session Settings with immediate live sync and debounced slider saves, windowed session quick-action toolbar with `View only` / `Keyboard ungrabbed` badges and dynamic shortcut hints, translucent fullscreen edge handle pill, scrollable session popover, click-through compact stats HUD, and file-transfer toast warnings with compact progress bars (#119).
+
 ## 0.4.1
 
 - macOS VideoToolbox hardware video decoding: pure-Go VideoToolbox backend (`CGO_ENABLED=0`) for Apple Remote Desktop High Performance HEVC (4:4:4 and 4:2:0) and H.264 streams as well as standard VNC H.264, with automatic software fallback, mid-stream resolution/chroma switching, multi-threaded CoreVideo YCbCr-to-RGBA conversion, and accurate HUD chroma mode display (#117).
