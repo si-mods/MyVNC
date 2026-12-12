@@ -278,3 +278,25 @@ func TestRSAAESHandshake(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkEAXStream(b *testing.B) {
+	key := pattern(32, 1, 0)
+	payload := pattern(64*1024, 7, 3)
+	var wire bytes.Buffer
+	w, _ := NewEAXWriter(&wire, key)
+	out := make([]byte, len(payload))
+	b.SetBytes(int64(len(payload)))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		wire.Reset()
+		w.nonce = [16]byte{}
+		if _, err := w.Write(payload); err != nil {
+			b.Fatal(err)
+		}
+		r, _ := NewEAXReader(&wire, key)
+		if _, err := io.ReadFull(r, out); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

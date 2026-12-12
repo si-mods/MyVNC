@@ -16,18 +16,41 @@ func (Raw) Decode(r io.Reader, rect image.Rectangle, pf *pixel.Format, fb *image
 	if err := check(fb, rect); err != nil {
 		return err
 	}
+	if rect.Empty() {
+		return nil
+	}
 	c, err := newConv(pf)
 	if err != nil {
 		return err
 	}
-	w := rect.Dx()
-	row := make([]byte, w*4)
+	w, h := rect.Dx(), rect.Dy()
+	if c.fast && c.mode == modeNormal {
+		if w*4 == fb.Stride {
+			o := fb.PixOffset(rect.Min.X, rect.Min.Y)
+			dst := fb.Pix[o : o+w*4*h]
+			if _, err := io.ReadFull(r, dst); err != nil {
+				return err
+			}
+			setOpaqueRGBA(dst)
+			return nil
+		}
+		for y := rect.Min.Y; y < rect.Max.Y; y++ {
+			o := fb.PixOffset(rect.Min.X, y)
+			dst := fb.Pix[o : o+w*4]
+			if _, err := io.ReadFull(r, dst); err != nil {
+				return err
+			}
+			setOpaqueRGBA(dst)
+		}
+		return nil
+	}
+	var scratch []byte
 	for y := rect.Min.Y; y < rect.Max.Y; y++ {
-		if err := c.readN(r, w, row); err != nil {
+		o := fb.PixOffset(rect.Min.X, y)
+		scratch, err = c.readNScratch(r, w, fb.Pix[o:o+w*4], scratch)
+		if err != nil {
 			return err
 		}
-		o := fb.PixOffset(rect.Min.X, y)
-		copy(fb.Pix[o:o+w*4], row)
 	}
 	return nil
 }

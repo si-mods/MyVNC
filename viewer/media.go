@@ -143,8 +143,12 @@ type videoPipe struct {
 }
 
 func newVideoPipe(m mf.Mode, maxFPS int, keyframe func(), show func(*image.RGBA, string, mf.Info), noCodec func(error), setCap func(kbps int), limitFPS func(), n *counters) *videoPipe {
+	return newVideoPipeWithHeartbeat(m, maxFPS, keyframe, show, noCodec, setCap, limitFPS, n, nil, nil)
+}
+
+func newVideoPipeWithHeartbeat(m mf.Mode, maxFPS int, keyframe func(), show func(*image.RGBA, string, mf.Info), noCodec func(error), setCap func(kbps int), limitFPS func(), n *counters, log *slog.Logger, streamStats func() *media.Stats) *videoPipe {
 	p := &videoPipe{units: make(chan *media.Unit, videoQueue), done: make(chan struct{}), mode: m,
-		maxFPS: maxFPS, keyframe: keyframe, show: show, noCodec: noCodec, n: n}
+		maxFPS: maxFPS, keyframe: keyframe, show: show, noCodec: noCodec, n: n, log: log, streamStats: streamStats}
 	p.setCap = setCap
 	p.lim.set = func(kbps int) {
 		n.mediaCapKbps.Store(int64(kbps))

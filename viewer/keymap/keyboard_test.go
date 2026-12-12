@@ -484,3 +484,13 @@ func TestModifierAutorepeat(t *testing.T) {
 		})
 	})
 }
+
+func BenchmarkUCSToKeysym(b *testing.B) {
+	samples := []uint32{0x20ac, 0x4e2d, 0x0416, 0x03b1, 0x0301, 0x2605, 0x0104, 0x1f600}
+	b.ReportAllocs()
+	var sink uint32
+	for i := 0; i < b.N; i++ {
+		sink ^= UCSToKeysym(samples[i&7])
+	}
+	_ = sink
+}

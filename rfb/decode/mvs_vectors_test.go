@@ -130,3 +130,22 @@ func TestMVSCacheOutlivesResize(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkMVSVectors(b *testing.B) {
+	sc := mvsVectors[0]
+	wires := make([][]byte, len(sc.steps))
+	for i, st := range sc.steps {
+		wires[i], _ = hex.DecodeString(st.wire)
+	}
+	fb := image.NewRGBA(image.Rect(0, 0, sc.w, sc.h))
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		m := NewMVS()
+		for j, st := range sc.steps {
+			if err := m.Decode(bytes.NewReader(wires[j]), st.rect, &pixel.RGBA, fb); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+}

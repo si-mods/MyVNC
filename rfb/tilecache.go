@@ -30,7 +30,7 @@ type tileKey struct {
 }
 
 type tileCache struct {
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	seed    maphash.Seed
 	entries map[tileKey][]byte
 	bytes   int
@@ -60,12 +60,13 @@ func (c *tileCache) key(enc int32, r image.Rectangle, pf *pixel.Format, data []b
 
 // get copies a cached tile into fb; it reports whether it was there.
 func (c *tileCache) get(k tileKey, fb *image.RGBA, r image.Rectangle) bool {
-	c.mu.Lock()
+	c.mu.RLock()
 	b, ok := c.entries[k]
+	c.mu.RUnlock()
+	// Cached byte slices are immutable once inserted, so copyTile runs unlocked.
 	if ok {
 		copyTile(fb, r, b)
 	}
-	c.mu.Unlock()
 	return ok
 }
 
@@ -88,8 +89,14 @@ func (c *tileCache) put(k tileKey, fb *image.RGBA, r image.Rectangle) {
 
 func readTile(fb *image.RGBA, r image.Rectangle) []byte {
 	row := r.Dx() * 4
-	b := make([]byte, row*r.Dy())
-	for y := 0; y < r.Dy(); y++ {
+	h := r.Dy()
+	b := make([]byte, row*h)
+	if row == fb.Stride {
+		o := fb.PixOffset(r.Min.X, r.Min.Y)
+		copy(b, fb.Pix[o:o+len(b)])
+		return b
+	}
+	for y := 0; y < h; y++ {
 		o := fb.PixOffset(r.Min.X, r.Min.Y+y)
 		copy(b[y*row:(y+1)*row], fb.Pix[o:o+row])
 	}
@@ -98,7 +105,13 @@ func readTile(fb *image.RGBA, r image.Rectangle) []byte {
 
 func copyTile(fb *image.RGBA, r image.Rectangle, b []byte) {
 	row := r.Dx() * 4
-	for y := 0; y < r.Dy(); y++ {
+	h := r.Dy()
+	if row == fb.Stride {
+		o := fb.PixOffset(r.Min.X, r.Min.Y)
+		copy(fb.Pix[o:o+len(b)], b)
+		return
+	}
+	for y := 0; y < h; y++ {
 		o := fb.PixOffset(r.Min.X, r.Min.Y+y)
 		copy(fb.Pix[o:o+row], b[y*row:(y+1)*row])
 	}

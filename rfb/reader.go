@@ -407,9 +407,18 @@ func (c *Client) readRect(r image.Rectangle, enc int32) (last bool, err error) {
 	return false, c.dataRect(r, enc)
 }
 
+func (c *Client) syncFramebuffer() {
+	if fh, ok := c.h.(FrameSyncHandler); ok {
+		fh.SyncFramebuffer(c.fb)
+	}
+}
+
 func (c *Client) dataRect(r image.Rectangle, enc int32) error {
 	if r.Max.X > c.fb.Rect.Dx() || r.Max.Y > c.fb.Rect.Dy() {
 		return fmt.Errorf("rfb: invalid rectangle received: %v exceeds %v", r, c.fb.Rect)
+	}
+	if enc == EncodingCopyRect {
+		c.syncFramebuffer()
 	}
 	dec := c.opt.Decoders[enc]
 	if dec == nil {
@@ -439,6 +448,7 @@ func (c *Client) resize(w, h int) error {
 	if err := c.flush(); err != nil {
 		return err
 	}
+	c.syncFramebuffer()
 	fb := newFramebuffer(w, h)
 	draw.Draw(fb, fb.Rect, c.fb, image.Point{}, draw.Src)
 	c.fb = fb

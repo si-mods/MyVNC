@@ -83,14 +83,16 @@ type Session struct {
 	lastSrc    *image.RGBA  // the unrotated picture shown last, UI thread
 
 	// Run's goroutine.
-	imgs    [2]*image.RGBA
-	back    int
-	pending [2][]image.Rectangle // rects each image misses
-	dirty   []image.Rectangle    // rects of the current update
-	resized bool
-	cover   cover         // of the framebuffer since a resize
-	free    chan struct{} // a token while imgs[back] is not shown
-	audio   *audioOut
+	imgs     [2]*image.RGBA
+	back     int
+	pending  [2][]image.Rectangle // rects each image misses
+	dirty    []image.Rectangle    // rects of the current update
+	resized  bool
+	fbStale  bool          // c.fb was swapped in and lacks pixels outside the current update
+	fbSource *image.RGBA   // last complete immutable frame while fbStale is true
+	cover    cover         // of the framebuffer since a resize
+	free     chan struct{} // a token while imgs[back] is not shown
+	audio    *audioOut
 
 	muted      atomic.Bool // the audio plays silence
 	background atomic.Bool // as SetBackground last said
@@ -132,7 +134,9 @@ func connect(opt rfb.Options, dec mf.Mode, post func(func()), dial func(rfb.Opti
 	opt.Decoders = timeDecoders(opt.Decoders, &s.n)
 	if opt.HighPerformance != nil {
 		hp := *opt.HighPerformance
-		s.video = newVideoPipe(dec, hp.MaxFPS, func() {
+		// A thirty-second heartbeat in the log, so a High Performance
+		// teardown explains itself; the stream's stats are nil-safe.
+		s.video = newVideoPipeWithHeartbeat(dec, hp.MaxFPS, func() {
 			if st := s.mediaStream(); st != nil {
 				st.RequestKeyframe()
 			}
@@ -146,17 +150,13 @@ func connect(opt rfb.Options, dec mf.Mode, post func(func()), dial func(rfb.Opti
 			if c := s.client.Load(); c != nil {
 				c.LimitMediaFrameRate(true)
 			}
-		}, &s.n)
-		// A thirty-second heartbeat in the log, so a High Performance
-		// teardown explains itself; the stream's stats are nil-safe.
-		s.video.log = opt.Logger
-		s.video.streamStats = func() *media.Stats {
+		}, &s.n, opt.Logger, func() *media.Stats {
 			if st := s.mediaStream(); st != nil {
 				stats := st.Stats()
 				return &stats
 			}
 			return nil
-		}
+		})
 		if f := hp.Offer.Flags; f != 0 && f&media.Flag60FPS == 0 {
 			s.n.mediaFPS30.Store(true) // a reconnect keeping the lost session's limit
 		}
@@ -608,10 +608,22 @@ func (s *Session) Encrypted() bool { return s.encrypted.Load() }
 
 func (s *Session) Resize(w, h int) {
 	s.resized = true
+	s.fbStale, s.fbSource = false, nil
 	s.fbSize.Store(int64(w)<<32 | int64(h))
 	if s.imgs[0] != nil || s.imgs[1] != nil {
 		s.cover = cover{on: true, at: time.Now()}
 	}
+}
+
+// SyncFramebuffer implements rfb.FrameSyncHandler: materializes the swapped
+// framebuffer from the last complete frame before CopyRect or resize reads it.
+func (s *Session) SyncFramebuffer(fb *image.RGBA) {
+	if !s.fbStale || s.fbSource == nil || s.fbSource.Rect != fb.Rect {
+		s.fbStale, s.fbSource = false, nil
+		return
+	}
+	copy(fb.Pix, s.fbSource.Pix)
+	s.fbStale, s.fbSource = false, nil
 }
 
 // cover is how much of the framebuffer the updates since a resize drew:
@@ -656,24 +668,54 @@ func (s *Session) Updated(r image.Rectangle) {
 	s.dirty = append(s.dirty, r)
 }
 
+// isFullCover reports whether dirty covers every pixel of full without relying
+// on previous framebuffer contents. Pairwise-disjoint rectangles inside full
+// whose areas sum to full's area provably partition full.
+func isFullCover(dirty []image.Rectangle, full image.Rectangle) bool {
+	if len(dirty) == 0 || full.Empty() {
+		return false
+	}
+	if len(dirty) == 1 {
+		return dirty[0] == full
+	}
+	want := full.Dx() * full.Dy()
+	area := 0
+	for i, r := range dirty {
+		if r.Empty() || !r.In(full) {
+			return false
+		}
+		area += r.Dx() * r.Dy()
+		if area > want {
+			return false
+		}
+		for j := 0; j < i; j++ {
+			if r.Overlaps(dirty[j]) {
+				return false
+			}
+		}
+	}
+	return area == want
+}
+
 func (s *Session) UpdateDone() {
 	s.n.updates.Add(1)
 	var fb *image.RGBA
+	var rfbClient *rfb.Client
 	if rc := s.rdpClient.Load(); rc != nil {
 		s.n.bytes.Store(rc.BytesReceived())
 		s.n.decodeNs.Store(rc.DecodeNs())
 		fb = rc.Framebuffer()
 	} else {
-		c := s.client.Load()
+		rfbClient = s.client.Load()
 		// ARD session encryption starts after the handshake.
-		if enc := c.Encrypted(); s.encrypted.Swap(enc) != enc {
+		if enc := rfbClient.Encrypted(); s.encrypted.Swap(enc) != enc {
 			s.post(func() {
 				if s.OnEncrypted != nil {
 					s.OnEncrypted(enc)
 				}
 			})
 		}
-		fb = c.Framebuffer()
+		fb = rfbClient.Framebuffer()
 	}
 	if fb == nil {
 		s.dirty, s.resized = s.dirty[:0], false
@@ -697,12 +739,53 @@ func (s *Session) UpdateDone() {
 	case <-s.done:
 		return
 	}
+	b := s.back
+	img := s.imgs[b]
+	if rfbClient != nil && isFullCover(s.dirty, fb.Rect) {
+		// O(1) triple-buffer pointer swap: c.fb was completely overwritten by
+		// this update, so hand it directly to the UI and recycle imgs[b] as
+		// the next decode target with zero pixels copied.
+		if img == nil || img.Rect != fb.Rect {
+			img = image.NewRGBA(fb.Rect)
+		}
+		shown := rfbClient.SwapFramebuffer(img)
+		s.imgs[b] = shown
+		s.fbStale, s.fbSource = true, shown
+		s.pending[b] = s.pending[b][:0]
+		s.pending[b^1] = append(s.pending[b^1][:0], fb.Rect)
+		s.dirty, s.resized = s.dirty[:0], false
+		s.back ^= 1
+		s.post(func() {
+			s.present(shown)
+			s.free <- struct{}{}
+		})
+		return
+	}
+	if rfbClient != nil && s.fbStale && s.fbSource != nil && s.fbSource.Rect == fb.Rect {
+		if img == nil || img.Rect != fb.Rect {
+			img = image.NewRGBA(fb.Rect)
+			s.imgs[b] = img
+		}
+		copy(img.Pix, s.fbSource.Pix)
+		for _, r := range s.dirty {
+			CopyRect(img, fb, r)
+		}
+		s.fbSource = img
+		s.pending[b] = s.pending[b][:0]
+		s.pending[b^1] = append(s.pending[b^1], s.dirty...)
+		s.dirty, s.resized = s.dirty[:0], false
+		s.back ^= 1
+		s.post(func() {
+			s.present(img)
+			s.free <- struct{}{}
+		})
+		return
+	}
+	s.fbStale, s.fbSource = false, nil
 	for i := range s.pending {
 		s.pending[i] = append(s.pending[i], s.dirty...)
 	}
 	s.dirty, s.resized = s.dirty[:0], false
-	b := s.back
-	img := s.imgs[b]
 	if img == nil || img.Rect != fb.Rect {
 		img = image.NewRGBA(fb.Rect)
 		copy(img.Pix, fb.Pix)
@@ -730,6 +813,17 @@ func (s *Session) UpdateDone() {
 // CopyRect copies rectangle r (clipped to dst.Rect and src.Rect) from src into dst.
 func CopyRect(dst, src *image.RGBA, r image.Rectangle) {
 	r = r.Intersect(dst.Rect).Intersect(src.Rect)
+	if r.Empty() {
+		return
+	}
+	if r.Min.X == dst.Rect.Min.X && r.Max.X == dst.Rect.Max.X &&
+		r.Min.X == src.Rect.Min.X && r.Max.X == src.Rect.Max.X &&
+		dst.Stride == src.Stride {
+		do := dst.PixOffset(r.Min.X, r.Min.Y)
+		so := src.PixOffset(r.Min.X, r.Min.Y)
+		copy(dst.Pix[do:do+r.Dy()*dst.Stride], src.Pix[so:so+r.Dy()*src.Stride])
+		return
+	}
 	n := 4 * r.Dx()
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		do := dst.PixOffset(r.Min.X, y)
