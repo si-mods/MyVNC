@@ -169,9 +169,9 @@ func TestConnectAndDisconnect(t *testing.T) {
 	if a.tab().name != "fake" || a.tab().title != "fake - MyVNC (None, unencrypted)" {
 		t.Errorf("name %q, title %q", a.tab().name, a.tab().title)
 	}
-	// No chrome: the screen fills the window, whose middle is red.
-	if a.tt.HasText("Disconnect") {
-		t.Errorf("session chrome shown: %q", a.tt.Texts())
+	// Session panel stays closed; the screen fills the window, whose middle is red.
+	if a.tab().menuOpen || a.tt.HasText("Send Ctrl+Alt+Del") {
+		t.Errorf("session panel shown before opening menu: %q", a.tt.Texts())
 	}
 	img := a.tt.Image()
 	b := img.Bounds()
@@ -794,8 +794,9 @@ func TestAddComputerProtocol(t *testing.T) {
 	}
 }
 
-// Right-clicking a card and choosing Remove computer forgets the saved
-// connection and its card.
+// Right-clicking a card opens the popover menu (Connect, Edit…, Remove computer),
+// removing forgets the saved connection with an Undo toast, and clicking Undo
+// restores it.
 func TestRemoveServer(t *testing.T) {
 	a := newTestApp(t)
 	a.cfg.AddServer("192.0.2.10")
@@ -807,8 +808,11 @@ func TestRemoveServer(t *testing.T) {
 	if err := a.tt.RightClick("pc"); err != nil {
 		t.Fatal(err)
 	}
-	if got := a.tt.Menu(); !slices.Contains(got, "Remove computer") {
-		t.Fatalf("context menu %q", got)
+	got := a.tt.Menu()
+	for _, want := range []string{"Connect", "Edit…", "Remove computer"} {
+		if !slices.Contains(got, want) {
+			t.Fatalf("context menu %q missing %q", got, want)
+		}
 	}
 	if err := a.tt.ChooseMenuItem("Remove computer"); err != nil {
 		t.Fatal(err)
@@ -820,9 +824,227 @@ func TestRemoveServer(t *testing.T) {
 	if _, ok := a.cfg.Computers["192.0.2.10"]; ok {
 		t.Error("computer metadata still saved")
 	}
-	if a.tt.HasText("pc") {
-		t.Errorf("card still shown: %q", a.tt.Texts())
+	if !a.tt.HasText("Removed pc") || !a.tt.HasText("Undo") {
+		t.Fatalf("missing undo toast: %q", a.tt.Texts())
 	}
+	// Clicking Undo restores the removed server and shows confirmation toast.
+	if err := a.tt.Click("Undo"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !slices.Contains(a.cfg.Servers, "192.0.2.10") || a.cfg.Computers["192.0.2.10"].Name != "pc" {
+		t.Fatalf("undo did not restore server: servers=%v meta=%+v", a.cfg.Servers, a.cfg.Computers["192.0.2.10"])
+	}
+	if !a.tt.HasText("Restored pc") {
+		t.Errorf("missing restored toast: %q", a.tt.Texts())
+	}
+}
+
+// Removing the first of multiple cards must not mutate the iterated slice in
+// place (which would skip the second card and render a ghost "" card), must
+// detach/restore open tab server links on undo, and re-adding before Undo must
+// not clobber metadata or delete the new thumbnail.
+func TestRemoveFirstOfMultipleServersNoGhostCard(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.Servers = []string{"first.local:5900", "second.local:5900", "third.local:5900"}
+	a.cfg.Computers["first.local:5900"] = viewer.Computer{Alias: "First"}
+	a.cfg.Computers["second.local:5900"] = viewer.Computer{Alias: "Second"}
+	a.cfg.Computers["third.local:5900"] = viewer.Computer{Alias: "Third"}
+	tb := a.newTab()
+	tb.server = "first.local:5900"
+	a.activate(nil) // show Home tab
+	a.tt.Frame()
+
+	if err := a.tt.RightClick("First"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tt.ChooseMenuItem("Remove computer"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if _, ghost := a.thumbs[""]; ghost {
+		t.Fatal("ghost empty-key thumbnail cached during in-place slice mutation")
+	}
+	if tb.server != "" {
+		t.Fatalf("open tab server link not cleared on remove: %q", tb.server)
+	}
+	if !a.tt.HasText("Second") || !a.tt.HasText("Third") {
+		t.Fatalf("subsequent cards skipped after removing first card: texts=%q", a.tt.Texts())
+	}
+	// Undo restores the tab's server link and entry position.
+	if err := a.tt.Click("Undo"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if tb.server != "first.local:5900" || len(a.cfg.Servers) != 3 || a.cfg.Servers[0] != "first.local:5900" {
+		t.Fatalf("undo did not restore link/order: tab=%q servers=%v", tb.server, a.cfg.Servers)
+	}
+
+	// Remove again, then re-add first.local:5900 with a fresh thumbnail;
+	// clicking Undo must not clobber or delete it.
+	if err := a.tt.RightClick("First"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tt.ChooseMenuItem("Remove computer"); err != nil {
+		t.Fatal(err)
+	}
+	a.cfg.AddServer("first.local:5900")
+	a.cfg.Computers["first.local:5900"] = viewer.Computer{Alias: "First Readded"}
+	thumbPath := viewer.ThumbnailPath(a.dir, "first.local:5900")
+	if err := viewer.SaveThumbnail(thumbPath, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("Undo"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.cfg.Computers["first.local:5900"].Alias != "First Readded" {
+		t.Errorf("stale Undo overwrote re-added entry: %+v", a.cfg.Computers["first.local:5900"])
+	}
+	if _, err := os.Stat(thumbPath); err != nil {
+		t.Errorf("toast OnClose deleted thumbnail of re-added server: %v", err)
+	}
+}
+
+func TestHomeEmptyStateSearchAndBadges(t *testing.T) {
+	a := newTestApp(t)
+	a.tt.Frame()
+	// Empty Home renders calm empty state and opens Add dialog from CTA.
+	if !a.tt.HasText("No computers saved yet") || !a.tt.HasText("Add your first computer") {
+		t.Fatalf("empty home state missing: %q", a.tt.Texts())
+	}
+	if err := a.tt.Click("Add your first computer"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !a.addOpen || !a.tt.HasText("Applies to all saved computers on this device.") {
+		t.Fatalf("Add dialog did not open with remember-password hint: open=%v texts=%q", a.addOpen, a.tt.Texts())
+	}
+	// Blank submit shows inline validation error.
+	if err := a.tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !a.addOpen || a.addErr == "" || !a.tt.HasText("Enter a server address to connect.") {
+		t.Fatalf("blank submit missing inline error: open=%v addErr=%q texts=%q", a.addOpen, a.addErr, a.tt.Texts())
+	}
+	a.tt.Key(0, ui.KeyEscape)
+	a.tt.Frame()
+	if a.addOpen || a.addErr != "" {
+		t.Fatalf("Escape did not close/clear Add dialog: open=%v err=%q", a.addOpen, a.addErr)
+	}
+
+	// Populate library with VNC, ARD, and RDP entries and verify protocol badges & search.
+	a.cfg.AddServer("rdp://winbox.local")
+	a.cfg.Computers["rdp://winbox.local"] = viewer.Computer{Alias: "Windows Box"}
+	a.cfg.AddServer("ard://macbook.local")
+	a.cfg.Computers["ard://macbook.local"] = viewer.Computer{Name: "MacBook Pro"}
+	a.cfg.AddServer("studio.local:5900")
+	a.cfg.Computers["studio.local:5900"] = viewer.Computer{Name: "Studio Mac"}
+	a.tt.Frame()
+	for _, want := range []string{"VNC", "ARD", "RDP", "Studio Mac", "MacBook Pro", "Windows Box"} {
+		if !a.tt.HasText(want) {
+			t.Fatalf("home cards missing %q: %q", want, a.tt.Texts())
+		}
+	}
+
+	// Search filtering and calm empty-search recovery.
+	a.searchQuery = "windows"
+	a.tt.Frame()
+	if !a.tt.HasText("Windows Box") || a.tt.HasText("Studio Mac") {
+		t.Fatalf("search did not filter cards: %q", a.tt.Texts())
+	}
+	a.searchQuery = "nonexistent-host"
+	a.tt.Frame()
+	if !a.tt.HasText("No computers match") || !a.tt.HasText("Clear search") {
+		t.Fatalf("empty search state missing: %q", a.tt.Texts())
+	}
+	if err := a.tt.Click("Clear search"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.searchQuery != "" || !a.tt.HasText("Studio Mac") {
+		t.Fatalf("clear search failed: query=%q texts=%q", a.searchQuery, a.tt.Texts())
+	}
+}
+
+func TestHomeShortcuts(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.AddServer("studio.local:5900")
+	a.tt.Frame()
+
+	// Cmd+N opens Add dialog.
+	a.tt.Key(ui.Cmd, ui.KeyN)
+	a.tt.Frame()
+	if !a.addOpen {
+		t.Fatal("Cmd+N did not open Add dialog")
+	}
+	a.tt.Key(0, ui.KeyEscape)
+	a.tt.Frame()
+
+	// Cmd+, opens Settings.
+	a.tt.Key(ui.Cmd, ui.KeyComma)
+	a.tt.Frame()
+	if !a.settingsOpen {
+		t.Fatal("Cmd+, did not open Settings")
+	}
+	a.tt.Key(0, ui.KeyEscape)
+	a.tt.Frame()
+	if a.settingsOpen {
+		t.Fatal("Escape did not close Settings")
+	}
+
+	// Cmd+F focuses search field.
+	a.tt.Key(ui.Cmd, ui.KeyF)
+	a.tt.Frame()
+	a.tt.Type("studio")
+	a.tt.Frame()
+	if a.searchQuery != "studio" {
+		t.Errorf("Cmd+F did not focus search field: query=%q", a.searchQuery)
+	}
+}
+
+func TestAuthPromptShowsServerContext(t *testing.T) {
+	server, _ := fakeServer(t, 2, 8, 8)
+	a := newTestApp(t)
+	a.add(server)
+	a.until("the warning", func() bool { return a.tab().warnOpen })
+	if err := a.tt.Click("Continue"); err != nil {
+		t.Fatal(err)
+	}
+	a.until("the password prompt", func() bool { return a.tab().authOpen })
+	if !a.tt.HasText("Sign in to " + server) {
+		t.Fatalf("auth prompt missing target server context: %q", a.tt.Texts())
+	}
+	if a.tt.HasText("Username") {
+		t.Errorf("VNC auth prompt should hide Username: %q", a.tt.Texts())
+	}
+	a.tt.Key(0, ui.KeyEscape)
+	a.until("auth canceled", func() bool { return !a.tab().connecting && !a.tab().authOpen })
+}
+
+func TestTransferBlockedToasts(t *testing.T) {
+	server, _ := fakeServer(t, 1, 64, 32)
+	a := newTestApp(t)
+	a.add(server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+
+	// Non-ARD server: dropping files shows non-blocking toast instead of failing silently.
+	a.dropFiles([]string{"/tmp/report.pdf"})
+	a.tt.Frame()
+	if !a.tt.HasText("This computer does not support file transfers.") {
+		t.Fatalf("missing transfer unavailable toast: %q", a.tt.Texts())
+	}
+
+	// Download on non-ARD server also notifies instead of failing silently.
+	a.active.dlPath = "/Users/me/report.pdf"
+	a.startDownload(a.active)
+	a.tt.Frame()
+	if !a.tt.HasText("This computer does not support file transfers.") {
+		t.Fatalf("missing download unavailable toast: %q", a.tt.Texts())
+	}
+	a.disconnect()
 }
 
 func TestWheelSteps(t *testing.T) {
@@ -981,5 +1203,94 @@ func TestHomeShowsVersion(t *testing.T) {
 	a.tt.Frame()
 	if !a.tt.HasText("v1.2.3") {
 		t.Errorf("no version on the home view; texts %q", a.tt.Texts())
+	}
+}
+
+func TestAddDialogCancelDismissClearsErrorAndPassword(t *testing.T) {
+	a := newTestApp(t)
+	a.openAddDialog()
+	a.pass = "topsecret"
+	a.tt.Frame()
+
+	// Blank submit keeps dialog open, hides duplicate Home banner, and typing clears both errors.
+	if err := a.tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !a.addOpen || a.addErr == "" || a.errText != a.addErr {
+		t.Fatalf("blank submit state: open=%v addErr=%q errText=%q", a.addOpen, a.addErr, a.errText)
+	}
+	if a.tt.HasText("Dismiss") {
+		t.Fatalf("home error banner leaked behind open Add dialog: texts=%q", a.tt.Texts())
+	}
+	a.typeInto("Server", "host.local")
+	a.tt.Frame()
+	if a.addErr != "" || a.errText != "" {
+		t.Fatalf("typing into Server did not clear addErr/errText: addErr=%q errText=%q", a.addErr, a.errText)
+	}
+
+	// Cancel clears password and inline/home validation error.
+	a.server = ""
+	a.pass = "secret-cancel"
+	a.tt.Frame()
+	if err := a.tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.addOpen || a.pass != "" || a.addErr != "" || a.errText != "" {
+		t.Fatalf("Cancel did not clear Add dialog state: open=%v pass=%q addErr=%q errText=%q", a.addOpen, a.pass, a.addErr, a.errText)
+	}
+
+	// Escape dismiss clears password and validation error too.
+	a.openAddDialog()
+	a.pass = "secret-esc"
+	a.tt.Frame()
+	if err := a.tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	a.tt.Key(0, ui.KeyEscape)
+	a.tt.Frame()
+	if a.addOpen || a.pass != "" || a.addErr != "" || a.errText != "" {
+		t.Fatalf("Escape did not clear Add dialog state: open=%v pass=%q addErr=%q errText=%q", a.addOpen, a.pass, a.addErr, a.errText)
+	}
+}
+
+func TestRemoveAndUndoInvalidatesCredRows(t *testing.T) {
+	a := newTestApp(t)
+	const srv = "192.0.2.55"
+	a.cfg.AddServer(srv)
+	a.cfg.Computers[srv] = viewer.Computer{Alias: "Lab Box"}
+	a.refreshCreds()
+	if a.credRows == nil {
+		t.Fatal("expected populated credRows")
+	}
+	a.tt.Frame()
+
+	if err := a.tt.RightClick("Lab Box"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tt.ChooseMenuItem("Remove computer"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.credRows != nil {
+		t.Fatalf("credRows not invalidated after Remove: %+v", a.credRows)
+	}
+
+	a.refreshCreds()
+	if a.credRows == nil {
+		t.Fatal("expected repopulated credRows before Undo")
+	}
+	if err := a.tt.Click("Undo"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.credRows != nil {
+		t.Fatalf("credRows not invalidated after Undo: %+v", a.credRows)
 	}
 }

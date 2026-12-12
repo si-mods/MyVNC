@@ -342,7 +342,7 @@ func (a *app) flushAltGr() {
 // the active tab's, or the window's. A background tab's prompts wait.
 func (a *app) modal() bool {
 	t := a.active
-	return a.closeAsk || t != nil && (t.menuOpen || t.authOpen || t.keyOpen || t.warnOpen || t.certOpen || t.dlOpen || t.xfers.Asking() != nil)
+	return a.settingsOpen || a.closeAsk || a.editOpen || a.addOpen || a.credOpen || t != nil && (t.menuOpen || t.authOpen || t.keyOpen || t.warnOpen || t.certOpen || t.sessOpen || t.dlOpen || t.xfers.Asking() != nil)
 }
 
 // updateGrab grabs the system keys while a session has the keyboard.
@@ -397,6 +397,9 @@ func (a *app) serverLED(t *tab, state uint32) {
 // hookKey takes a key message of the window for the active tab before
 // mygo sees it; true drops the message.
 func (a *app) hookKey(k keymap.WinKey) bool {
+	if a.modal() {
+		return false
+	}
 	t := a.active
 	if t != nil && t.rdp != nil {
 		// The control gets every key but two: Ctrl+Alt+Shift+Q closes
@@ -412,7 +415,7 @@ func (a *app) hookKey(k keymap.WinKey) bool {
 		}
 		return false
 	}
-	if t == nil || t.sess == nil || a.cfg.ViewOnly || a.modal() {
+	if t == nil || t.sess == nil || a.cfg.ViewOnly {
 		return false
 	}
 	// A tab change forgets the keys held for the shortcut handler, and a

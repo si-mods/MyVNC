@@ -1,11 +1,37 @@
-// The app's look, after GoRex: a soft gradient behind translucent cards,
-// in light and dark palettes of its own; the stock widgets take the same
-// colors. The font is Segoe UI Variable.
+// The app's look, after GoRex and Yosei: a soft warm-neutral gradient behind
+// translucent cards, in light and dark palettes of its own; the stock widgets
+// take the same colors. The font is Segoe UI Variable on Windows and the
+// platform's native system UI font elsewhere.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 package main
 
-import "github.com/egoist/mygo/ui"
+import (
+	"runtime"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// badgeTone selects the semantic color role of a pill badge, notice card, or
+// compact progress bar.
+type badgeTone uint8
+
+const (
+	toneNeutral badgeTone = iota
+	toneAccent
+	toneGood
+	toneWarn
+	toneDanger
+)
+
+// toneColors are the background, border, foreground, and dot colors for a
+// semantic badgeTone in the active appearance.
+type toneColors struct {
+	bg     ui.Color
+	border ui.Color
+	fg     ui.Color
+	dot    ui.Color
+}
 
 // colors are the app's own, in light and dark windows.
 type colors struct {
@@ -40,29 +66,29 @@ var lightColors = colors{
 	bgBottom: ui.Hex("#ece1bd"),
 	bgTint:   ui.RGBA(242, 214, 222, 0.35),
 
-	card:              ui.RGBA(255, 255, 255, 0.66),
-	cardFocused:       ui.RGBA(255, 255, 255, 0.95),
-	cardBorder:        ui.RGBA(255, 255, 255, 0.72),
+	card:              ui.RGBA(255, 255, 255, 0.68),
+	cardFocused:       ui.RGBA(255, 255, 255, 0.96),
+	cardBorder:        ui.RGBA(255, 255, 255, 0.76),
 	cardBorderFocused: ui.RGBA(255, 255, 255, 1),
-	shadow:            ui.RGBA(60, 40, 50, 0.07),
+	shadow:            ui.RGBA(60, 40, 50, 0.065),
 	shadowFocused:     ui.RGBA(60, 40, 50, 0.12),
 
 	text:      ui.Hex("#1d1d1f"),
-	textMuted: ui.Hex("#636366"),
-	textFaint: ui.Hex("#8e8e93"),
-	iconMuted: ui.Hex("#8a8a8f"),
+	textMuted: ui.Hex("#5c5c60"),
+	textFaint: ui.Hex("#86868b"),
+	iconMuted: ui.Hex("#828287"),
 	hover:     ui.RGBA(0, 0, 0, 0.055),
 	pressed:   ui.RGBA(0, 0, 0, 0.1),
 
 	tabActive: ui.RGBA(255, 255, 255, 0.97),
-	tabSep:    ui.RGBA(0, 0, 0, 0.13),
+	tabSep:    ui.RGBA(0, 0, 0, 0.12),
 
 	ok:     ui.Hex("#1e8e3e"),
 	warn:   ui.Hex("#b45309"),
 	danger: ui.Hex("#d93025"),
 
 	panel:       ui.RGBA(252, 252, 253, 0.97),
-	panelBorder: ui.RGBA(0, 0, 0, 0.08),
+	panelBorder: ui.RGBA(0, 0, 0, 0.085),
 	backdrop:    ui.RGBA(40, 20, 40, 0.18),
 
 	accent: ui.Hex("#2e6fd0"), accentHover: ui.Hex("#2a64bd"), accentPressed: ui.Hex("#2459a8"),
@@ -76,12 +102,12 @@ var darkColors = colors{
 	bgBottom: ui.Hex("#2a2619"),
 	bgTint:   ui.RGBA(80, 40, 60, 0.25),
 
-	card:              ui.RGBA(20, 20, 24, 0.5),
-	cardFocused:       ui.RGBA(36, 36, 41, 0.94),
-	cardBorder:        ui.RGBA(255, 255, 255, 0.05),
-	cardBorderFocused: ui.RGBA(255, 255, 255, 0.14),
+	card:              ui.RGBA(22, 22, 26, 0.54),
+	cardFocused:       ui.RGBA(38, 38, 43, 0.94),
+	cardBorder:        ui.RGBA(255, 255, 255, 0.065),
+	cardBorderFocused: ui.RGBA(255, 255, 255, 0.15),
 	shadow:            ui.RGBA(0, 0, 0, 0.25),
-	shadowFocused:     ui.RGBA(0, 0, 0, 0.4),
+	shadowFocused:     ui.RGBA(0, 0, 0, 0.42),
 
 	text:      ui.Hex("#f2f2f7"),
 	textMuted: ui.Hex("#aeaeb2"),
@@ -98,8 +124,8 @@ var darkColors = colors{
 	danger: ui.Hex("#ff6b6b"),
 
 	panel:       ui.RGBA(38, 38, 42, 0.97),
-	panelBorder: ui.RGBA(255, 255, 255, 0.1),
-	backdrop:    ui.RGBA(0, 0, 0, 0.35),
+	panelBorder: ui.RGBA(255, 255, 255, 0.11),
+	backdrop:    ui.RGBA(0, 0, 0, 0.36),
 
 	accent: ui.Hex("#6cb2ff"), accentHover: ui.Hex("#82bfff"), accentPressed: ui.Hex("#5aa2f0"),
 	surface: ui.Hex("#262629"), surfaceHover: ui.Hex("#303035"), surfacePressed: ui.Hex("#3a3a40"),
@@ -116,15 +142,110 @@ func palette(dark bool) *colors {
 // colorsOf is the palette of the appearance in force.
 func colorsOf(c *ui.Context) *colors { return palette(c.Theme().Dark) }
 
+// tonePalette returns accessible semantic colors for tone in light or dark mode.
+func tonePalette(dark bool, tone badgeTone) toneColors {
+	k := palette(dark)
+	if dark {
+		switch tone {
+		case toneAccent:
+			return toneColors{
+				bg:     k.accent.Alpha(0.16),
+				border: k.accent.Alpha(0.32),
+				fg:     ui.Hex("#93c8ff"),
+				dot:    k.accent,
+			}
+		case toneGood:
+			return toneColors{
+				bg:     k.ok.Alpha(0.15),
+				border: k.ok.Alpha(0.30),
+				fg:     ui.Hex("#86efac"),
+				dot:    k.ok,
+			}
+		case toneWarn:
+			return toneColors{
+				bg:     k.warn.Alpha(0.15),
+				border: k.warn.Alpha(0.32),
+				fg:     ui.Hex("#fcd34d"),
+				dot:    k.warn,
+			}
+		case toneDanger:
+			return toneColors{
+				bg:     k.danger.Alpha(0.16),
+				border: k.danger.Alpha(0.32),
+				fg:     ui.Hex("#fca5a5"),
+				dot:    k.danger,
+			}
+		default:
+			return toneColors{
+				bg:     ui.RGBA(255, 255, 255, 0.08),
+				border: ui.RGBA(255, 255, 255, 0.13),
+				fg:     k.textMuted,
+				dot:    k.iconMuted,
+			}
+		}
+	}
+	switch tone {
+	case toneAccent:
+		return toneColors{
+			bg:     k.accent.Alpha(0.11),
+			border: k.accent.Alpha(0.24),
+			fg:     ui.Hex("#1f57ad"),
+			dot:    k.accent,
+		}
+	case toneGood:
+		return toneColors{
+			bg:     k.ok.Alpha(0.11),
+			border: k.ok.Alpha(0.24),
+			fg:     ui.Hex("#166b30"),
+			dot:    k.ok,
+		}
+	case toneWarn:
+		return toneColors{
+			bg:     k.warn.Alpha(0.11),
+			border: k.warn.Alpha(0.26),
+			fg:     ui.Hex("#92400e"),
+			dot:    k.warn,
+		}
+	case toneDanger:
+		return toneColors{
+			bg:     k.danger.Alpha(0.10),
+			border: k.danger.Alpha(0.24),
+			fg:     ui.Hex("#b42318"),
+			dot:    k.danger,
+		}
+	default:
+		return toneColors{
+			bg:     ui.RGBA(0, 0, 0, 0.055),
+			border: ui.RGBA(0, 0, 0, 0.095),
+			fg:     k.textMuted,
+			dot:    k.iconMuted,
+		}
+	}
+}
+
+// toneOf returns the semantic colors for tone in the active appearance.
+func toneOf(c *ui.Context, tone badgeTone) toneColors {
+	return tonePalette(c.Theme().Dark, tone)
+}
+
+// themeFont returns the UI font family for goos: Segoe UI Variable on Windows,
+// and "" elsewhere so MyGo uses the platform's clean native system UI font.
+func themeFont(goos string) string {
+	if goos == "windows" {
+		return "Segoe UI Variable Text"
+	}
+	return ""
+}
+
 // paintBackground paints the window's background.
 func paintBackground(p *ui.Painter, r ui.Rect, k *colors) {
 	h1, h2 := r.H*0.38, r.H*0.32
-	p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h1 + 1}, ui.LinearGradient{From: k.bgTop, To: k.bgMid, Angle: 180}, 0)
-	p.FillGradient(ui.Rect{X: r.X, Y: r.Y + h1, W: r.W, H: h2 + 1}, ui.LinearGradient{From: k.bgMid, To: k.bgLow, Angle: 180}, 0)
-	p.FillGradient(ui.Rect{X: r.X, Y: r.Y + h1 + h2, W: r.W, H: r.H - h1 - h2}, ui.LinearGradient{From: k.bgLow, To: k.bgBottom, Angle: 180}, 0)
+	p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h1 + 1}, ui.LinearGradient{From: k.bgTop, To: k.bgMid, Angle: 180, Oklab: true}, 0)
+	p.FillGradient(ui.Rect{X: r.X, Y: r.Y + h1, W: r.W, H: h2 + 1}, ui.LinearGradient{From: k.bgMid, To: k.bgLow, Angle: 180, Oklab: true}, 0)
+	p.FillGradient(ui.Rect{X: r.X, Y: r.Y + h1 + h2, W: r.W, H: r.H - h1 - h2}, ui.LinearGradient{From: k.bgLow, To: k.bgBottom, Angle: 180, Oklab: true}, 0)
 	clear := k.bgTint
 	clear.A = 0
-	p.FillGradient(r, ui.LinearGradient{From: clear, To: k.bgTint, Angle: 90, Start: 0.35, End: 1}, 0)
+	p.FillGradient(r, ui.LinearGradient{From: clear, To: k.bgTint, Angle: 90, Start: 0.35, End: 1, Oklab: true}, 0)
 }
 
 // appTheme builds the theme for the appearance in force. It is called
@@ -139,10 +260,12 @@ func themeFor(dark bool, textScale float32) *ui.Theme {
 		textScale = 1
 	}
 	base := ui.Theme{
-		Dark:     dark,
-		Spacing:  4,
-		FontSize: 14 * textScale,
-		Font:     "Segoe UI Variable Text",
+		Dark:            dark,
+		Spacing:         4,
+		FontSize:        14 * textScale,
+		Font:            themeFont(runtime.GOOS),
+		FocusRingWidth:  2,
+		FocusRingOffset: 1,
 	}
 	k := palette(dark)
 	t := widgetTheme(&base, k)

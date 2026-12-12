@@ -17,10 +17,21 @@ import (
 
 func (a *app) view(c *ui.Context) {
 	c.SetTheme(appTheme(c))
+	c.SetMenuPresentation(ui.PopoverMenus)
 	a.svc = c.Services()
-	c.Root().Background(colorsOf(c).bgBottom)
-	a.tabKeys(c)
+	k := colorsOf(c)
+	c.Root().Background(k.bgBottom)
+	a.flushPendingToasts(c)
+	if !a.settingsOpen {
+		a.tabKeys(c)
+	}
 	switch t := a.active; {
+	case a.settingsOpen:
+		if t != nil && t.rdp != nil && a.win != nil {
+			t.rdp.Show(false)
+			t.rdpAside = true
+		}
+		a.settingsView(c)
 	case t == nil:
 		a.homeView(c)
 	case t.rdp != nil:
@@ -33,7 +44,66 @@ func (a *app) view(c *ui.Context) {
 		a.failedView(c, t)
 	}
 	a.prompts(c, a.active)
+	a.toastViewport(c, k)
 	a.updateGrab()
+}
+
+// flushPendingToasts drains non-view toast notifications into the current frame.
+func (a *app) flushPendingToasts(c *ui.Context) {
+	if len(a.pendingToasts) == 0 {
+		return
+	}
+	queued := a.pendingToasts
+	a.pendingToasts = nil
+	for _, t := range queued {
+		if t.action != "" && t.onAct != nil {
+			c.ToastAction(t.msg, t.action, t.onAct)
+		} else {
+			c.Toast(t.msg)
+		}
+	}
+}
+
+// toastViewport renders non-blocking app-styled toasts across all screens.
+func (a *app) toastViewport(c *ui.Context, k *colors) {
+	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
+		viewport.Padding(16).AlignItems(ui.Center).Gap(8)
+		for _, t := range toasts {
+			toast := ui.ToastBase(c, t)
+			panelLook(toast.Root.Row().AlignItems(ui.Center).Gap(10).Padding(10, 14).Radius(12).MaxWidth(480), k).
+				Transition(ui.ElementTransition{
+					Colors:   true,
+					Duration: 180 * time.Millisecond,
+					Enter:    &ui.Motion{Y: 12, Opacity: 0},
+					Exit:     &ui.Motion{Y: 8, Opacity: 0},
+				}).
+				Children(func() {
+					ui.Text(c, t.Title).FontSize(13).FontWeight(500).TextColor(k.text).Grow(1).MinWidth(0).Wrap()
+					if t.Action != "" {
+						act := toast.ActionButton().Label(t.Action).Padding(4, 10).Radius(8).Shrink(0).Cursor(ui.CursorPointer)
+						if act.Pressed() {
+							act.Background(k.pressed)
+						} else if act.Hovered() || act.FocusVisible() {
+							act.Background(k.hover)
+						}
+						act.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
+						act.Children(func() {
+							ui.Text(c, t.Action).FontSize(13).FontWeight(600).TextColor(k.accent).SingleLine()
+						})
+					}
+					cl := toast.CloseButton().Label(locales.Dismiss()).Size(24, 24).Radius(7).Center().Shrink(0).Cursor(ui.CursorPointer)
+					if cl.Pressed() {
+						cl.Background(k.pressed)
+					} else if cl.Hovered() || cl.FocusVisible() {
+						cl.Background(k.hover)
+					}
+					cl.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
+					cl.Children(func() {
+						ui.Icon(c, icon("x")).Size(13, 13).TextColor(k.iconMuted)
+					})
+				})
+		}
+	})
 }
 
 // page lays out a view on the window's gradient, under the title bar.
@@ -187,8 +257,8 @@ func (a *app) tabKeys(c *ui.Context) {
 
 // dialog shows a dialog of the app's look while *open is true; clicking
 // outside it or pressing Escape closes it.
-func dialog(c *ui.Context, k *colors, open *bool, label string, width float32, fn func()) {
-	ui.DialogBase(c, open, func(back, panel ui.Element) {
+func dialog(c *ui.Context, k *colors, open *bool, label string, width float32, fn func()) ui.Element {
+	return ui.DialogBase(c, open, func(back, panel ui.Element) {
 		back.Background(k.backdrop)
 		w, h := c.Size()
 		panelLook(panel, k).Label(label).Width(min(width, w-32)).MaxHeight(h - 32).Padding(20).Gap(14)

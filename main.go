@@ -34,6 +34,92 @@ import (
 
 const appName = "MyVNC"
 
+const saveDebounce = 250 * time.Millisecond
+
+type pendingToast struct {
+	msg    string
+	action string
+	onAct  func()
+}
+
+// settingsSnapshot captures every scalar persisted field of viewer.Config so
+// syncSettings detects any control change reliably.
+type settingsSnapshot struct {
+	Theme               string
+	Language            string
+	Scaling             string
+	Zoom                int
+	Profile             string
+	Encoding            string
+	Quality             int
+	Compress            int
+	MaxFPS              int
+	MaxKbps             int
+	GOP                 int
+	Orientation         int
+	VideoDecoding       string
+	ClipboardKiB        int
+	AcceptClipboard     bool
+	SendClipboard       bool
+	ViewOnly            bool
+	EmulateMiddleButton bool
+	WheelLines          int
+	Shared              bool
+	Reconnect           bool
+	HighPerformance     bool
+	SecureOnly          bool
+	FullScreen          bool
+	DynamicResolution   bool
+	FullScreenDisplay   string
+	MCPEnabled          bool
+	Remember            bool
+	TwoDisplays         bool
+	Stats               bool
+}
+
+func cfgSnapshot(c viewer.Config) settingsSnapshot {
+	return settingsSnapshot{
+		Theme:               c.Theme,
+		Language:            c.Language,
+		Scaling:             c.Scaling,
+		Zoom:                c.Zoom,
+		Profile:             c.Profile,
+		Encoding:            c.Encoding,
+		Quality:             c.Quality,
+		Compress:            c.Compress,
+		MaxFPS:              c.MaxFPS,
+		MaxKbps:             c.MaxKbps,
+		GOP:                 c.GOP,
+		Orientation:         c.Orientation,
+		VideoDecoding:       c.VideoDecoding,
+		ClipboardKiB:        c.ClipboardKiB,
+		AcceptClipboard:     c.AcceptClipboard,
+		SendClipboard:       c.SendClipboard,
+		ViewOnly:            c.ViewOnly,
+		EmulateMiddleButton: c.EmulateMiddleButton,
+		WheelLines:          c.WheelLines,
+		Shared:              c.Shared,
+		Reconnect:           c.Reconnect,
+		HighPerformance:     c.HighPerformance,
+		SecureOnly:          c.SecureOnly,
+		FullScreen:          c.FullScreen,
+		DynamicResolution:   c.DynamicResolution,
+		FullScreenDisplay:   c.FullScreenDisplay,
+		MCPEnabled:          c.MCPEnabled,
+		Remember:            c.Remember,
+		TwoDisplays:         c.TwoDisplays,
+		Stats:               c.Stats,
+	}
+}
+
+func withoutSliders(s settingsSnapshot) settingsSnapshot {
+	s.Quality = 0
+	s.MaxFPS = 0
+	s.MaxKbps = 0
+	s.GOP = 0
+	return s
+}
+
 // app is the window's state. Everything in it belongs to the main thread;
 // connections run on goroutines that reach it through post.
 type app struct {
@@ -54,6 +140,9 @@ type app struct {
 	server, user, pass string
 	proto              viewer.Scheme // the Add computer dialog's protocol
 	addOpen            bool
+	addErr             string // inline validation message in the Add computer dialog
+	searchQuery        string
+	searchHandle       ui.Handle
 	editOpen           bool // the Edit dialog of a saved computer
 	editFor            string
 	editIsRDP          bool
@@ -61,6 +150,13 @@ type app struct {
 	editErr            string
 	settingsOpen       bool
 	settingsPage       string // the settings page shown
+	settingsSnap       settingsSnapshot
+	saveTimer          *time.Timer
+	saveDirty          bool
+	saveGen            int
+	autoUpdate         bool
+	autoUpdateLoaded   bool
+	videoAdvanced      bool
 	quality, compress  float64
 	maxFPS, maxKbps    float64
 	gop                float64
@@ -72,6 +168,7 @@ type app struct {
 	wheelLines         float64
 	errText            string                // the home page's own error: a bad address, an import
 	thumbs             map[string]*ui.Bitmap // by server, nil for none
+	pendingToasts      []pendingToast
 
 	// The connections, one a tab.
 	tabs     []*tab
@@ -125,9 +222,9 @@ type app struct {
 
 	perf *perfTest // -perftest, else nil
 
-	touch                touchState
-	pillBox              ui.Handle
-	screenRect, pillRect ui.Rect // of the last frame, in window DIPs, for touch
+	touch                                        touchState
+	pillBox, hpBannerBox, chipBox                ui.Handle
+	screenRect, pillRect, hpBannerRect, chipRect ui.Rect // of the last frame, in window DIPs, for touch
 }
 
 // setThemeSource applies the saved appearance: system, light or dark.
@@ -166,6 +263,7 @@ func newApp(dir string) *app {
 			a.proto = t.Scheme // the dialog opens on the protocol last saved
 		}
 	}
+	a.settingsSnap = cfgSnapshot(a.cfg)
 	return a
 }
 
@@ -193,9 +291,74 @@ func logLevel(args []string, env string) slog.Level {
 }
 
 func (a *app) saveConfig() {
+	if a.saveTimer != nil {
+		a.saveTimer.Stop()
+		a.saveTimer = nil
+	}
+	a.saveDirty = false
+	a.saveGen++
+	a.settingsSnap = cfgSnapshot(a.cfg)
 	if err := a.cfg.Save(filepath.Join(a.dir, "config.json")); err != nil {
 		a.log.Error("saving the config", "err", err)
 	}
+}
+
+// scheduleConfigSave debounces disk writes for continuous slider edits.
+func (a *app) scheduleConfigSave() {
+	a.saveDirty = true
+	a.saveGen++
+	gen := a.saveGen
+	if a.saveTimer != nil {
+		a.saveTimer.Stop()
+	}
+	a.saveTimer = time.AfterFunc(saveDebounce, func() {
+		if a.post != nil {
+			a.post(func() {
+				if a.saveGen == gen {
+					a.flushConfigSave()
+				}
+			})
+		}
+	})
+}
+
+// flushConfigSave immediately writes any debounced config edits to disk.
+func (a *app) flushConfigSave() {
+	if a.saveTimer != nil {
+		a.saveTimer.Stop()
+		a.saveTimer = nil
+	}
+	if !a.saveDirty {
+		return
+	}
+	a.saveDirty = false
+	a.saveConfig()
+}
+
+// notify queues a non-blocking toast message to show on the next frame.
+func (a *app) notify(msg string) {
+	if msg == "" {
+		return
+	}
+	a.pendingToasts = append(a.pendingToasts, pendingToast{msg: msg})
+	a.svc.Invalidate()
+}
+
+// notifyAction queues a non-blocking toast with an action button.
+func (a *app) notifyAction(msg, action string, onAct func()) {
+	if msg == "" {
+		return
+	}
+	a.pendingToasts = append(a.pendingToasts, pendingToast{msg: msg, action: action, onAct: onAct})
+	a.svc.Invalidate()
+}
+
+// openSettingsFromSession opens Settings while keeping active sessions alive.
+func (a *app) openSettingsFromSession() {
+	if t := a.active; t != nil {
+		t.menuOpen = false
+	}
+	a.openSettings()
 }
 
 // sendClipboard sends the local clipboard to t's session; t may be nil.
@@ -241,7 +404,15 @@ func (a *app) sendFiles(t *tab, files []string) {
 func (a *app) dropFiles(paths []string) {
 	a.log.Info("files dropped", "n", len(paths))
 	t := a.active
-	if t == nil || t.sess == nil || a.cfg.ViewOnly || !t.sess.FileCopyAvailable() {
+	if len(paths) == 0 || t == nil || t.sess == nil {
+		return
+	}
+	if !t.sess.FileCopyAvailable() {
+		a.notify(locales.TransferUnavailable())
+		return
+	}
+	if a.cfg.ViewOnly {
+		a.notify(locales.TransferBlockedViewOnly())
 		return
 	}
 	a.sendFiles(t, paths)
@@ -252,9 +423,20 @@ func (a *app) dropFiles(paths []string) {
 // viewer-initiated half of the ARD file transfer; the Mac streams the
 // records over the session (#43).
 func (a *app) startDownload(t *tab) {
+	if t == nil {
+		return
+	}
 	p := strings.TrimSpace(t.dlPath)
 	t.dlOpen = false
-	if p == "" || t.sess == nil || !t.sess.FileCopyAvailable() {
+	if p == "" || t.sess == nil {
+		return
+	}
+	if !t.sess.FileCopyAvailable() {
+		a.notify(locales.TransferUnavailable())
+		return
+	}
+	if a.cfg.ViewOnly {
+		a.notify(locales.TransferBlockedViewOnly())
 		return
 	}
 	home, err := os.UserHomeDir()
@@ -417,6 +599,7 @@ func main() {
 			}
 		})
 		win.OnClosed(func() {
+			a.flushConfigSave()
 			win32.UnregisterFileDrop()
 			for _, t := range a.tabs {
 				t.xfers.Close() // staged downloads go; nothing is kept across runs

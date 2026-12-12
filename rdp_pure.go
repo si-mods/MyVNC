@@ -37,9 +37,10 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.connecting, t.cancel = true, cancel
-	t.step, t.target = locales.StepConnecting, server
+	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
 	if !again {
 		t.errText = ""
+		t.errKind = errKindNone
 	}
 
 	cfg, user, pass := a.cfg, "", t.pass
@@ -144,8 +145,10 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 						return
 					}
 					if phase == "authenticating" {
+						t.stage = stageAuthenticate
 						t.step = locales.StepAuthenticating
 					} else {
+						t.stage = stageConnect
 						t.step = locales.StepConnecting
 					}
 				})

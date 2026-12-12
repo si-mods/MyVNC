@@ -93,6 +93,9 @@ func authPrompt(c *ui.Context, t *tab) {
 	}
 	if ui.Modal(c, &t.authOpen, func() {
 		ui.Text(c, locales.AuthTitle()).Bold()
+		if t.target != "" {
+			ui.Text(c, locales.SignInToServer(t.target)).FontSize(12.5).TextColor(colorsOf(c).textMuted).Wrap()
+		}
 		if t.authMsg != "" {
 			ui.Text(c, t.authMsg).FontSize(12).Wrap()
 		}

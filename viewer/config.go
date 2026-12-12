@@ -34,6 +34,9 @@ var encodingNumbers = map[string]int32{
 	"AV1": rfb.EncodingAV1,
 }
 
+// MaxServers is the maximum number of saved servers kept in Config.Servers.
+const MaxServers = 50
+
 // Config is what MyVNC saves between runs.
 type Config struct {
 	Servers    []string // most recent first
@@ -232,12 +235,23 @@ func LoadConfig(path string) (Config, error) {
 // Save writes the config to path.
 func (c *Config) Save(path string) error { return writeJSON(path, c) }
 
+// ServerEntry is a snapshot of a saved server and its optional metadata,
+// used to restore a removed entry on undo.
+type ServerEntry struct {
+	Address  string
+	Computer Computer
+	HasMeta  bool
+}
+
 // AddServer moves server to the front of the recent list.
 func (c *Config) AddServer(server string) {
 	c.Servers = slices.DeleteFunc(c.Servers, func(s string) bool { return s == server })
 	c.Servers = slices.Insert(c.Servers, 0, server)
-	if len(c.Servers) > 10 {
-		c.Servers = c.Servers[:10]
+	if len(c.Servers) > MaxServers {
+		for _, evicted := range c.Servers[MaxServers:] {
+			delete(c.Computers, evicted)
+		}
+		c.Servers = c.Servers[:MaxServers]
 	}
 }
 
@@ -245,6 +259,46 @@ func (c *Config) AddServer(server string) {
 func (c *Config) RemoveServer(server string) {
 	c.Servers = slices.DeleteFunc(c.Servers, func(s string) bool { return s == server })
 	delete(c.Computers, server)
+}
+
+// RemoveServerEntry removes addr from Servers and Computers and returns the
+// removed snapshot and its original index so the deletion can be undone.
+func (c *Config) RemoveServerEntry(addr string) (ServerEntry, int, bool) {
+	idx := slices.Index(c.Servers, addr)
+	if idx < 0 {
+		return ServerEntry{}, -1, false
+	}
+	meta, hasMeta := c.Computers[addr]
+	c.RemoveServer(addr)
+	return ServerEntry{
+		Address:  addr,
+		Computer: meta,
+		HasMeta:  hasMeta,
+	}, idx, true
+}
+
+// RestoreServerEntry reinserts a previously removed server at idx (clamped to
+// [0, len(Servers)]) if entry.Address is non-empty and not already in Servers.
+// It returns true if the entry is restored and retained within MaxServers.
+func (c *Config) RestoreServerEntry(entry ServerEntry, idx int) bool {
+	if entry.Address == "" || slices.Contains(c.Servers, entry.Address) {
+		return false
+	}
+	idx = min(max(idx, 0), len(c.Servers))
+	c.Servers = slices.Insert(c.Servers, idx, entry.Address)
+	if entry.HasMeta || entry.Computer != (Computer{}) {
+		if c.Computers == nil {
+			c.Computers = map[string]Computer{}
+		}
+		c.Computers[entry.Address] = entry.Computer
+	}
+	if len(c.Servers) > MaxServers {
+		for _, evicted := range c.Servers[MaxServers:] {
+			delete(c.Computers, evicted)
+		}
+		c.Servers = c.Servers[:MaxServers]
+	}
+	return slices.Contains(c.Servers, entry.Address)
 }
 
 // RenameServer updates a saved connection's address in place, keeping its

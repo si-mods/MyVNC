@@ -59,6 +59,12 @@ func TestFullScreenMenuSwitch(t *testing.T) {
 func TestViewOnlyMenuSwitchToggles(t *testing.T) {
 	a, _ := fullscreenSession(t)
 
+	// Record the popover's switch row bounds before turning View only on
+	// (turning it on adds a "View only" status pill in the title bar).
+	r, ok := a.tt.Find("View only")
+	if !ok {
+		t.Fatalf("no view only row; texts %q", a.tt.Texts())
+	}
 	if err := a.tt.Click("View only"); err != nil {
 		t.Fatal(err)
 	}
@@ -66,11 +72,7 @@ func TestViewOnlyMenuSwitchToggles(t *testing.T) {
 	if !a.cfg.ViewOnly {
 		t.Error("cfg.ViewOnly still false after clicking its switch")
 	}
-	// The switch itself, right of its label, flips it once.
-	r, ok := a.tt.Find("View only")
-	if !ok {
-		t.Fatalf("no view only row; texts %q", a.tt.Texts())
-	}
+	// The switch itself, right of its label in the popover, flips it back.
 	a.tt.ClickAt(r.X+r.W+12+18, r.Y+r.H/2)
 	a.tt.Frame()
 	if a.cfg.ViewOnly {

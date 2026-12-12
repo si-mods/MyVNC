@@ -76,7 +76,7 @@ func TestVideoPipe(t *testing.T) {
 	p := newVideoPipe(mf.Hardware, 0, func() { keys <- struct{}{} },
 		func(img *image.RGBA, mode string, _ mf.Info) { shown <- mode },
 		func(err error) { noCodec <- err }, nil, nil, &n)
-	defer p.close()
+	t.Cleanup(p.close)
 
 	unit := func(c media.Codec) *media.Unit { return &media.Unit{Codec: c, NALs: [][]byte{{0x26, 1}}} }
 	// The first Decode blocks: one unit in the decoder, a queue full, the
@@ -215,7 +215,7 @@ func runScripted(t *testing.T, mode mf.Mode, units int, key func(i int) bool, mk
 	shown := make(chan mf.Info, 100)
 	p := newVideoPipe(mode, 0, func() { keyC <- struct{}{} },
 		func(_ *image.RGBA, _ string, info mf.Info) { shown <- info }, func(error) {}, nil, nil, &n)
-	defer p.close()
+	t.Cleanup(p.close)
 	for i := range units {
 		p.push(&media.Unit{Codec: media.HEVC, Key: key(i), NALs: [][]byte{{0x26, 1}}})
 		for len(p.units) > 0 {

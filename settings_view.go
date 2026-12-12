@@ -21,44 +21,74 @@ func (a *app) openSettings() {
 	a.orient, a.orient0 = a.cfg.Orientation/90, a.cfg.Orientation/90
 	a.zoom, a.clipKiB = float64(a.cfg.Zoom), float64(a.cfg.ClipboardKiB)
 	a.wheelLines = float64(a.cfg.WheelLines)
+	a.autoUpdateLoaded = false
 	if a.settingsPage == "" {
 		a.settingsPage = "interface"
 	}
+	a.settingsSnap = cfgSnapshot(a.cfg)
 	a.settingsOpen = true
 }
 
-// syncSettings applies the values of the settings' controls to the config
-// and saves them when they changed, as the settings have no OK button.
-// Those a session takes at once, as its rotation, it takes here.
+// syncSettings applies every control's value to a.cfg and saves changes:
+// discrete toggles/selects save immediately; continuous video sliders debounce
+// (~250ms) and flush on close/discrete change.
 func (a *app) syncSettings() {
-	changed := a.cfg.Quality != int(a.quality) || a.cfg.Compress != int(a.compress) ||
-		a.cfg.MaxFPS != int(a.maxFPS) || a.cfg.MaxKbps != int(a.maxKbps/100)*100 ||
-		a.cfg.GOP != int(a.gop) || a.cfg.Orientation != a.orient*90 ||
-		a.cfg.Zoom != int(a.zoom) || a.cfg.ClipboardKiB != int(a.clipKiB) ||
-		a.cfg.WheelLines != int(a.wheelLines) || a.videoMode != a.videoMode0
+	prev := a.settingsSnap
 	a.cfg.Quality, a.cfg.Compress = int(a.quality), int(a.compress)
 	if a.videoMode != a.videoMode0 {
 		a.cfg.SetVideoMode(a.videoMode)
+		a.videoMode0 = a.videoMode
+	} else if a.cfg.HighPerformance != prev.HighPerformance || a.cfg.Encoding != prev.Encoding {
+		a.videoMode = a.cfg.VideoMode()
 		a.videoMode0 = a.videoMode
 	}
 	a.cfg.MaxFPS, a.cfg.MaxKbps = int(a.maxFPS), int(a.maxKbps/100)*100
 	a.cfg.GOP = int(a.gop)
 	a.cfg.Orientation = a.orient * 90
-	if t := a.active; t != nil && t.sess != nil && a.cfg.Orientation != a.orient0*90 {
-		t.sess.SetRotation(a.cfg.Orientation)
+	if a.orient != a.orient0 {
+		for _, t := range a.tabs {
+			if t.sess != nil {
+				t.sess.SetRotation(a.cfg.Orientation)
+			}
+		}
 		a.orient0 = a.orient
+	}
+	if a.cfg.DynamicResolution != prev.DynamicResolution {
+		for _, t := range a.tabs {
+			if t.sess != nil {
+				t.dyn.Forget()
+				t.dynUrgent = true
+			}
+		}
+	}
+	if t := a.active; t != nil && t.sess != nil {
+		if a.cfg.FullScreen != prev.FullScreen {
+			t.dynUrgent = true
+			a.fullScreen(a.cfg.FullScreen)
+		}
+		if a.cfg.ViewOnly && !prev.ViewOnly && a.sc != nil {
+			a.sendKeys(a.sc.Reset())
+		}
 	}
 	a.cfg.Zoom, a.cfg.ClipboardKiB = int(a.zoom), int(a.clipKiB)
 	a.cfg.WheelLines = int(a.wheelLines)
-	if changed {
+
+	cur := cfgSnapshot(a.cfg)
+	if cur == prev {
+		return
+	}
+	a.settingsSnap = cur
+	if withoutSliders(cur) != withoutSliders(prev) {
 		a.saveConfig()
+	} else {
+		a.scheduleConfigSave()
 	}
 }
 
-// closeSettings returns to the home view; the settings are applied as
-// they are changed.
+// closeSettings leaves Settings after flushing any debounced config edits.
 func (a *app) closeSettings() {
 	a.syncSettings()
+	a.flushConfigSave()
 	a.settingsOpen = false
 }
 
@@ -116,21 +146,23 @@ type settingsPage struct {
 	build            func(c *ui.Context, k *colors)
 }
 
-// sidebarItem is a page's chip in the settings' sidebar; the chosen one
-// has a face of its own.
+// sidebarItem is a keyboard-accessible page chip in the settings sidebar.
 func (a *app) sidebarItem(c *ui.Context, k *colors, p settingsPage, narrow bool) {
 	active := a.settingsPage == p.id
-	e := ui.Row(c.Key(p.id)).Height(34).Padding(0, 12, 0, 10).Gap(9).AlignItems(ui.Center).Radius(17).
-		Cursor(ui.CursorPointer).Role(ui.RoleTab).Selected(active).Label(p.title)
+	e := ui.ButtonBase(c.Key(p.id)).Height(34).Padding(0, 12, 0, 10).Gap(9).AlignItems(ui.Center).Justify(ui.Start).
+		Radius(17).Cursor(ui.CursorPointer).Role(ui.RoleTab).Selected(active).Label(p.title)
 	if narrow {
 		e.Padding(0).Justify(ui.Center).Tooltip(p.title)
 	}
-	if active {
+	switch {
+	case active:
 		e.Background(k.tabActive).Shadow(0, 1, 2, 0, k.shadow).Shadow(0, 2, 8, 0, k.shadow)
-	} else if e.Hovered() {
+	case e.Pressed():
+		e.Background(k.pressed)
+	case e.Hovered() || e.FocusVisible():
 		e.Background(k.hover)
 	}
-	e.Transition(ui.ElementTransition{Colors: true, Duration: 160 * time.Millisecond})
+	e.Transition(ui.ElementTransition{Colors: true, Shadows: true, Duration: 160 * time.Millisecond})
 	if e.Clicked() {
 		a.settingsPage = p.id
 	}
@@ -149,7 +181,15 @@ func (a *app) sidebarItem(c *ui.Context, k *colors, p settingsPage, narrow bool)
 // settingRow lays out a setting on a card: its label and hint, and its
 // control beside them.
 func settingRow(c *ui.Context, k *colors, label, hint string, control func()) {
-	card(ui.Row(c).Gap(16).AlignItems(ui.Center).Padding(11, 14), k).Children(func() {
+	settingRowState(c, k, label, hint, false, control)
+}
+
+func settingRowState(c *ui.Context, k *colors, label, hint string, disabled bool, control func()) {
+	row := card(ui.Row(c).Gap(16).AlignItems(ui.Center).Padding(11, 14), k)
+	if disabled {
+		row.Disabled(true)
+	}
+	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(k.text).Wrap()
 			if hint != "" {
@@ -185,8 +225,21 @@ func settingAction(c *ui.Context, k *colors, glyph, label string, act func()) {
 // settingStack lays out a setting whose control is too wide to sit beside
 // its label, as a slider or a segmented control, below it.
 func settingStack(c *ui.Context, k *colors, label string, control func()) {
-	card(ui.Column(c).Gap(10).Padding(11, 14), k).Children(func() {
-		ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(k.text).Wrap()
+	settingStackState(c, k, label, "", false, control)
+}
+
+func settingStackState(c *ui.Context, k *colors, label, hint string, disabled bool, control func()) {
+	col := card(ui.Column(c).Gap(8).Padding(11, 14), k)
+	if disabled {
+		col.Disabled(true)
+	}
+	col.Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontSize(13.5).FontWeight(600).TextColor(k.text).Wrap().Grow(1).MinWidth(0)
+			if hint != "" {
+				ui.Text(c, hint).FontSize(11.5).TextColor(k.textFaint).SingleLine()
+			}
+		})
 		control()
 	})
 }
@@ -229,24 +282,141 @@ func selectOf[T comparable](c *ui.Context, value *T, values []T, label func(T) s
 			shown = labels[i]
 		}
 	}
-	e := ui.Select(c, &shown, labels).Width(200)
+	w, _ := c.Size()
+	selW := min(float32(200), max(w-280, 120))
+	e := ui.Select(c, &shown, labels).Width(selW)
 	if i := slices.Index(labels, shown); i >= 0 {
 		*value = values[i]
 	}
 	return e
 }
 
+// Outcome-first video presets mapped cleanly onto viewer.Config without extra
+// persisted schema fields.
+type videoPreset uint8
+
+const (
+	presetAuto videoPreset = iota
+	presetCrisp
+	presetSmooth
+	presetLowData
+	presetCustom
+)
+
+func detectVideoPreset(cfg viewer.Config) videoPreset {
+	if !cfg.HighPerformance || cfg.Encoding != "Auto" {
+		return presetCustom
+	}
+	switch {
+	case cfg.Quality == 8 && cfg.Compress == 2 && cfg.MaxFPS == 0 && cfg.MaxKbps == 0 && cfg.GOP == 0:
+		return presetAuto
+	case cfg.Quality == 9 && cfg.Compress == 1 && cfg.MaxFPS == 0 && cfg.MaxKbps == 0 && cfg.GOP == 0:
+		return presetCrisp
+	case cfg.Quality == 6 && cfg.Compress == 4 && cfg.MaxFPS == 30 && cfg.MaxKbps == 15000 && cfg.GOP == 60:
+		return presetSmooth
+	case cfg.Quality == 4 && cfg.Compress == 6 && cfg.MaxFPS == 30 && cfg.MaxKbps == 8000 && cfg.GOP == 120:
+		return presetLowData
+	default:
+		return presetCustom
+	}
+}
+
+func (a *app) applyVideoPreset(p videoPreset) {
+	switch p {
+	case presetAuto:
+		a.cfg.ApplyProfile("LAN")
+	case presetCrisp:
+		a.cfg.ApplyProfile("LAN")
+		a.cfg.Quality, a.cfg.Compress = 9, 1
+	case presetSmooth:
+		a.cfg.ApplyProfile("WAN")
+	case presetLowData:
+		a.cfg.ApplyProfile("Mobile")
+	default:
+		return
+	}
+	a.quality, a.compress = float64(a.cfg.Quality), float64(a.cfg.Compress)
+	a.maxFPS, a.maxKbps, a.gop = float64(a.cfg.MaxFPS), float64(a.cfg.MaxKbps), float64(a.cfg.GOP)
+	a.videoMode, a.videoMode0 = a.cfg.VideoMode(), a.cfg.VideoMode()
+	a.saveConfig()
+}
+
+func videoPresetLabel(p videoPreset) string {
+	switch p {
+	case presetAuto:
+		return locales.PresetAutomatic()
+	case presetCrisp:
+		return locales.PresetCrisperText()
+	case presetSmooth:
+		return locales.PresetSmoother()
+	case presetLowData:
+		return locales.PresetLowData()
+	default:
+		return locales.ProfileCustom()
+	}
+}
+
+func videoModeName(mode int) string {
+	switch mode {
+	case 0:
+		return locales.ModeWebRTC()
+	case 1:
+		return locales.ModeDirect()
+	default:
+		return locales.ModeLegacy()
+	}
+}
+
+func presetOptionCard(c *ui.Context, k *colors, title, desc string, selected bool, onSelect func()) {
+	accent := toneOf(c, toneAccent)
+	el := ui.ButtonBase(c).Label(title).Grow(1).MinWidth(0).Padding(9, 11).Radius(10).Gap(9).AlignItems(ui.Start).Justify(ui.Start).Cursor(ui.CursorPointer)
+	bg, border := k.hover.Alpha(0.35), k.panelBorder
+	switch {
+	case selected:
+		bg, border = accent.bg, accent.border
+	case el.Pressed():
+		bg = k.pressed
+	case el.Hovered() || el.FocusVisible():
+		bg = k.hover
+	}
+	el.Background(bg).Border(1, border).
+		Transition(ui.ElementTransition{Colors: true, Duration: 140 * time.Millisecond})
+	el.Children(func() {
+		dotBg, dotBorder := ui.Color{}, k.panelBorder
+		if selected {
+			dotBg, dotBorder = k.accent, k.accent
+		}
+		ui.Box(c).Size(16, 16).Radius(8).Center().Shrink(0).Margin(2, 0, 0, 0).
+			Background(dotBg).Border(1.5, dotBorder).
+			Children(func() {
+				if selected {
+					ui.Icon(c, icon("check")).Size(10, 10).TextColor(ui.Hex("#ffffff"))
+				}
+			})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(k.text).Wrap()
+			ui.Text(c, desc).FontSize(11.5).TextColor(k.textMuted).LineHeight(1.28).Wrap()
+		})
+	})
+	if el.Clicked() {
+		onSelect()
+	}
+}
+
 // settingsPages are the settings: one page per category, one card per
 // setting.
 func (a *app) settingsPages() []settingsPage {
+	liveSession := a.active != nil && a.active.sess != nil
 	interfacePage := settingsPage{"interface", "sliders-horizontal", locales.Interface(), func(c *ui.Context, k *colors) {
-		settingRow(c, k, locales.Appearance(), "", func() {
+		settingsSummaryCard(c, "sliders-horizontal", locales.SummaryInterfaceTitle(),
+			locales.SummaryInterfaceDetail(themeName(a.cfg.Theme), scalingName(a.cfg.Scaling)), false)
+		settingRow(c, k, locales.Appearance(), locales.AppliesImmediately(), func() {
 			if selectValue(c, &a.cfg.Theme, []string{"", "light", "dark"}, themeName) {
 				setThemeSource(a.cfg.Theme)
 				a.saveConfig()
 			}
 		})
-		settingRow(c, k, locales.Language(), "", func() {
+		settingRow(c, k, locales.Language(), locales.AppliesImmediately(), func() {
 			if selectValue(c, &a.cfg.Language, languages, languageName) {
 				a.saveConfig()
 				if a.setLocale != nil {
@@ -254,115 +424,145 @@ func (a *app) settingsPages() []settingsPage {
 				}
 			}
 		})
-		settingRow(c, k, locales.Scaling(), "", func() {
-			if selectValue(c, &a.cfg.Scaling, viewer.Scalings, scalingName) {
-				a.saveConfig()
-			}
+		scalingHint := locales.AppliesImmediately()
+		if a.cfg.DynamicResolution {
+			scalingHint = locales.DynamicResolutionScalingNote()
+		}
+		settingRow(c, k, locales.Scaling(), scalingHint, func() {
+			selectValue(c, &a.cfg.Scaling, viewer.Scalings, scalingName)
 		})
-		settingRow(c, k, locales.ZoomPercent(), "", func() {
+		settingRowState(c, k, locales.ZoomPercent(), locales.AppliesImmediately(), a.cfg.Scaling != "Zoom", func() {
 			ui.NumberInput(c, &a.zoom, 50, 200, 10).Label(locales.ZoomPercent())
 		})
 	}}
 	videoPage := settingsPage{"video", "monitor-play", locales.Video(), func(c *ui.Context, k *colors) {
-		settingRow(c, k, locales.Profile(), "", func() {
-			if selectValue(c, &a.cfg.Profile, viewer.Profiles, profileName) {
-				a.cfg.ApplyProfile(a.cfg.Profile)
-				a.quality, a.compress = float64(a.cfg.Quality), float64(a.cfg.Compress)
-				a.maxFPS, a.maxKbps, a.gop = float64(a.cfg.MaxFPS), float64(a.cfg.MaxKbps), float64(a.cfg.GOP)
-				a.videoMode, a.videoMode0 = a.cfg.VideoMode(), a.cfg.VideoMode()
-				a.saveConfig()
+		activePreset := detectVideoPreset(a.cfg)
+		settingsSummaryCard(c, "monitor-play", locales.SummaryVideoTitle(),
+			locales.SummaryVideoDetail(videoPresetLabel(activePreset), videoModeName(a.videoMode)), liveSession)
+		card(ui.Column(c).Gap(8).Padding(11, 14), k).Children(func() {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, locales.Profile()).FontSize(13.5).FontWeight(600).TextColor(k.text).Grow(1).MinWidth(0)
+				if activePreset == presetCustom {
+					pillBadge(c, "", locales.ProfileCustom(), toneAccent)
+				}
+				ui.Text(c, locales.AppliesNextConnection()).FontSize(11.5).TextColor(k.textFaint).SingleLine()
+			})
+			presets := []struct {
+				id          videoPreset
+				title, desc string
+			}{
+				{presetAuto, locales.PresetAutomatic(), locales.PresetAutomaticDesc()},
+				{presetCrisp, locales.PresetCrisperText(), locales.PresetCrisperTextDesc()},
+				{presetSmooth, locales.PresetSmoother(), locales.PresetSmootherDesc()},
+				{presetLowData, locales.PresetLowData(), locales.PresetLowDataDesc()},
+			}
+			w, _ := c.Size()
+			if w < 640 {
+				for _, pr := range presets {
+					presetOptionCard(c.Key(pr.id), k, pr.title, pr.desc, activePreset == pr.id, func() {
+						a.applyVideoPreset(pr.id)
+					})
+				}
+			} else {
+				for i := 0; i < len(presets); i += 2 {
+					ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Stretch).Children(func() {
+						for _, pr := range presets[i:min(i+2, len(presets))] {
+							presetOptionCard(c.Key(pr.id), k, pr.title, pr.desc, activePreset == pr.id, func() {
+								a.applyVideoPreset(pr.id)
+							})
+						}
+					})
+				}
+			}
+			if activePreset == presetCustom {
+				ui.Text(c, locales.PresetCustomDesc()).FontSize(12).TextColor(k.textMuted).Padding(2, 2, 0, 2).Wrap()
 			}
 		})
-		settingStack(c, k, locales.VideoMode(), func() {
+		settingStackState(c, k, locales.VideoMode(), locales.AppliesNextConnection(), false, func() {
 			ui.Segmented(c, &a.videoMode, locales.ModeWebRTC(), locales.ModeDirect(), locales.ModeLegacy()).Label(locales.VideoMode())
 			if a.videoMode == 2 {
 				ui.Text(c, locales.LegacyBandwidthWarning()).FontSize(12.5).TextColor(k.warn).Wrap()
 			}
 		})
-		settingRow(c, k, locales.PreferredEncoding(), "", func() {
-			if selectValue(c, &a.cfg.Encoding, viewer.Encodings(), encodingLabel) {
-				a.saveConfig()
-			}
-		})
-		settingStack(c, k, locales.JpegQuality()+": "+strconv.Itoa(int(a.quality)*10)+" %", func() {
-			ui.Slider(c, &a.quality, 0, 9).Step(1).Label(locales.JpegQuality())
-		})
-		settingRow(c, k, locales.CompressionLevel(), "", func() {
-			ui.NumberInput(c, &a.compress, 0, 9, 1).Label(locales.CompressionLevel())
-		})
-		settingStack(c, k, locales.MaxFPS()+": "+fpsText(a.maxFPS), func() {
-			ui.Slider(c, &a.maxFPS, 0, 60).Step(1).Label(locales.MaxFPS())
-		})
-		settingStack(c, k, locales.H264Kbps()+": "+kbpsText(a.maxKbps), func() {
-			ui.Slider(c, &a.maxKbps, 0, 60000).Step(500).Label(locales.H264Kbps())
-		})
-		settingStack(c, k, locales.H264GOP()+": "+gopText(a.gop), func() {
-			ui.Slider(c, &a.gop, 0, 300).Step(1).Label(locales.H264GOP())
-		})
-		settingStack(c, k, locales.Orientation(), func() {
+		settingStackState(c, k, locales.Orientation(), locales.AppliesImmediately(), false, func() {
 			ui.Segmented(c, &a.orient, locales.Default(), "90°", "180°", "270°").Label(locales.Orientation())
 		})
-		settingRow(c, k, locales.VideoDecoding(), "", func() {
-			if selectValue(c, &a.cfg.VideoDecoding, viewer.VideoDecodings, videoDecodingName) {
-				a.saveConfig()
+		legacyJPEG := a.videoMode == 2
+		directH264 := a.videoMode == 1
+		card(ui.Column(c).Gap(6).Padding(11, 14), k).Children(func() {
+			ui.Collapsible(c, locales.Advanced(), &a.videoAdvanced, func() {
+				ui.Column(c).Gap(10).Padding(6, 0, 2, 0).Children(func() {
+					settingRow(c, k, locales.PreferredEncoding(), locales.AppliesNextConnection(), func() {
+						selectValue(c, &a.cfg.Encoding, viewer.Encodings(), encodingLabel)
+					})
+					settingStackState(c, k, locales.JpegQuality()+": "+strconv.Itoa(int(a.quality)*10)+" %", locales.AppliesNextConnection(), directH264, func() {
+						ui.Slider(c, &a.quality, 0, 9).Step(1).Label(locales.JpegQuality())
+					})
+					settingRow(c, k, locales.CompressionLevel(), locales.AppliesNextConnection(), func() {
+						ui.NumberInput(c, &a.compress, 0, 9, 1).Label(locales.CompressionLevel())
+					})
+					settingStackState(c, k, locales.MaxFPS()+": "+fpsText(a.maxFPS), locales.AppliesNextConnection(), legacyJPEG, func() {
+						ui.Slider(c, &a.maxFPS, 0, 60).Step(1).Label(locales.MaxFPS())
+					})
+					settingStackState(c, k, locales.H264Kbps()+": "+kbpsText(a.maxKbps), locales.AppliesNextConnection(), legacyJPEG, func() {
+						ui.Slider(c, &a.maxKbps, 0, 60000).Step(500).Label(locales.H264Kbps())
+					})
+					settingStackState(c, k, locales.H264GOP()+": "+gopText(a.gop), locales.AppliesNextConnection(), legacyJPEG, func() {
+						ui.Slider(c, &a.gop, 0, 300).Step(1).Label(locales.H264GOP())
+					})
+					settingRowState(c, k, locales.VideoDecoding(), locales.AppliesNextConnection(), legacyJPEG, func() {
+						selectValue(c, &a.cfg.VideoDecoding, viewer.VideoDecodings, videoDecodingName)
+					})
+				})
+			})
+			if !a.videoAdvanced {
+				ui.Text(c, locales.AdvancedVideoHint()).FontSize(12).TextColor(k.textFaint).Padding(0, 0, 0, 22).Wrap()
 			}
 		})
 	}}
 	clipboardPage := settingsPage{"clipboard", "clipboard", locales.Clipboard(), func(c *ui.Context, k *colors) {
-		settingRow(c, k, locales.ClipboardLimit(), "", func() {
+		settingRow(c, k, locales.ClipboardLimit(), locales.AppliesNextConnection(), func() {
 			ui.NumberInput(c, &a.clipKiB, 1, 64*1024, 64).Label(locales.ClipboardLimit())
 		})
-		if settingSwitch(c, k, locales.AcceptClipboard(), "", &a.cfg.AcceptClipboard) {
-			a.saveConfig()
-		}
-		if settingSwitch(c, k, locales.SendClipboard(), "", &a.cfg.SendClipboard) {
-			a.saveConfig()
-		}
+		settingSwitch(c, k, locales.AcceptClipboard(), locales.AppliesImmediately(), &a.cfg.AcceptClipboard)
+		settingSwitch(c, k, locales.SendClipboard(), locales.AppliesImmediately(), &a.cfg.SendClipboard)
 	}}
 	inputPage := settingsPage{"input", "keyboard", locales.Input(), func(c *ui.Context, k *colors) {
-		if settingSwitch(c, k, locales.ViewOnly(), "", &a.cfg.ViewOnly) {
-			a.saveConfig()
-		}
-		if settingSwitch(c, k, locales.EmulateMiddleButton(), "", &a.cfg.EmulateMiddleButton) {
-			a.saveConfig()
-		}
-		settingRow(c, k, locales.WheelLines(), "", func() {
+		settingSwitch(c, k, locales.ViewOnly(), locales.AppliesImmediately(), &a.cfg.ViewOnly)
+		settingSwitch(c, k, locales.EmulateMiddleButton(), locales.AppliesNextConnection(), &a.cfg.EmulateMiddleButton)
+		settingRow(c, k, locales.WheelLines(), locales.AppliesImmediately(), func() {
 			ui.NumberInput(c, &a.wheelLines, 0, 15, 1).Label(locales.WheelLines())
 		})
 	}}
 	connectionPage := settingsPage{"connection", "plug", locales.Connection(), func(c *ui.Context, k *colors) {
-		if settingSwitch(c, k, locales.Shared(), "", &a.cfg.Shared) {
-			a.saveConfig()
+		rcText := locales.SummaryReconnectOff()
+		if a.cfg.Reconnect {
+			rcText = locales.SummaryReconnectOn()
 		}
-		if settingSwitch(c, k, locales.Reconnect(), "", &a.cfg.Reconnect) {
-			a.saveConfig()
+		secText := locales.SummarySecurityStandard()
+		if a.cfg.SecureOnly {
+			secText = locales.SummarySecurityStrict()
 		}
-		if settingSwitch(c, k, locales.HighPerformance(), "", &a.cfg.HighPerformance) {
-			a.saveConfig()
-		}
-		if settingSwitch(c, k, locales.SecureOnly(), "", &a.cfg.SecureOnly) {
-			a.saveConfig()
-		}
+		settingsSummaryCard(c, "plug", locales.SummaryConnectionTitle(),
+			locales.SummaryConnectionDetail(rcText, secText), liveSession)
+		settingSwitch(c, k, locales.Shared(), locales.AppliesNextConnection(), &a.cfg.Shared)
+		settingSwitch(c, k, locales.Reconnect(), locales.AppliesImmediately(), &a.cfg.Reconnect)
+		settingSwitch(c, k, locales.HighPerformance(), locales.AppliesNextConnection(), &a.cfg.HighPerformance)
+		settingSwitch(c, k, locales.SecureOnly(), locales.AppliesNextConnection(), &a.cfg.SecureOnly)
 	}}
 	credentialsPage := settingsPage{"credentials", "lock", locales.Credentials(), a.credentialsView}
 	windowPage := settingsPage{"window", "app-window", locales.Window(), func(c *ui.Context, k *colors) {
-		if settingSwitch(c, k, locales.FullScreen(), "", &a.cfg.FullScreen) {
-			a.saveConfig()
-		}
-		if settingSwitch(c, k, locales.DynamicResolution(), "", &a.cfg.DynamicResolution) {
-			a.saveConfig()
-		}
+		settingSwitch(c, k, locales.FullScreen(), locales.AppliesImmediately(), &a.cfg.FullScreen)
+		settingSwitch(c, k, locales.DynamicResolution(), locales.AppliesImmediately(), &a.cfg.DynamicResolution)
 		if a.displays != nil {
 			if ds := a.displays(); len(ds) > 1 {
-				settingRow(c, k, locales.FullScreenOn(), "", func() {
-					if selectValue(c, &a.cfg.FullScreenDisplay, append([]string{""}, ds...), func(d string) string {
+				settingRow(c, k, locales.FullScreenOn(), locales.AppliesNextConnection(), func() {
+					selectValue(c, &a.cfg.FullScreenDisplay, append([]string{""}, ds...), func(d string) string {
 						if d == "" {
 							return locales.DisplayCurrent()
 						}
 						return d
-					}) {
-						a.saveConfig()
-					}
+					})
 				})
 			}
 		}
@@ -435,16 +635,6 @@ func (a *app) credentialRow(c *ui.Context, k *colors, r credRow) {
 			a.credRows = nil
 		}
 	})
-}
-
-func profileName(s string) string {
-	switch s {
-	case "WAN":
-		return locales.ProfileWAN()
-	case "Mobile":
-		return locales.ProfileMobile()
-	}
-	return locales.ProfileLAN()
 }
 
 func encodingLabel(s string) string {

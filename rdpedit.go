@@ -413,6 +413,8 @@ func (a *app) saveEdit() {
 		t.server = newServer
 		if t.failed() {
 			t.target = newServer
+			t.user = c.Username
+			t.pass = ""
 		}
 		if t.rdp != nil || (t.sess == nil && newTarget.Scheme == viewer.SchemeRDP) {
 			t.name = rdpTabName(newServer, c)
