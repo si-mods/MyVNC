@@ -16,10 +16,15 @@ jobs:
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    # si-mods runs no jobs on GitHub-hosted runners (ubuntu-latest stays queued);
+    # use the org's ephemeral instabox runner, matching si-mods/gorex.
+    runs-on: instabox-medium
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
+      - name: Clean release directory
+        run: rm -rf release
       - uses: actions/download-artifact@v4
         with:
           pattern: MyVNC-*
@@ -34,6 +39,12 @@ jobs:
           # SHA256SUMS.txt itself and hash whatever was written so far.
           for f in *; do sha256sum "$f"; done > .sums
           mv .sums SHA256SUMS.txt
+      - name: Ensure gh is installed
+        run: |
+          command -v gh >/dev/null && exit 0
+          sudo=; [ "$(id -u)" = 0 ] || sudo="sudo -n"
+          $sudo apt-get update -q
+          $sudo apt-get install -y -q gh
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
