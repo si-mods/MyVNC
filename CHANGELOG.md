@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.4.0
+
+- Core rendering and decoding performance rewrite: zero-copy O(1) triple-buffer framebuffer swap for full-screen RFB updates, precomputed format-pair lookup tables and byte-lane shuffles for pixel conversion, O(1) open-addressed Unicode-to-keysym lookup, zero-allocation direct-to-framebuffer Raw/Hextile/ZRLE/Tight/ARD decoders, lazy on-demand MVS tile cache with 10-bit Huffman fast table, cache-blocked contiguous-write image rotation, lock-decoupled tile cache, and reusable AES-EAX record buffers (#114).
+- Protocol invariant, security, and concurrency fixes: reject zero-width true-color channel formats, fix multi-band HEVC minimum DON selection and stale-timestamp handling, prevent SRTP ROC underflow at ROC 0, guard presentation clock zero rate, stream oversized rectangle payloads to prevent pre-allocation OOM, and fix `videoPipe` startup data race (#114).
+
 ## 0.3.1
 
 - RSA-AES no-authentication support: handle RSA-AES subtype `0` (`subtypeNone`) for `RA2`, `RA2ne`, `RA2_256`, and `RAne256` servers configured with encryption and no password, skipping credential prompts and proceeding straight to `SecurityResult` (#109).
