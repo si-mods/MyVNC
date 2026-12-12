@@ -3,6 +3,10 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.4.1
+
+- macOS VideoToolbox hardware video decoding: pure-Go VideoToolbox backend (`CGO_ENABLED=0`) for Apple Remote Desktop High Performance HEVC (4:4:4 and 4:2:0) and H.264 streams as well as standard VNC H.264, with automatic software fallback, mid-stream resolution/chroma switching, multi-threaded CoreVideo YCbCr-to-RGBA conversion, and accurate HUD chroma mode display (#117).
+
 ## 0.4.0
 
 - Core rendering and decoding performance rewrite: zero-copy O(1) triple-buffer framebuffer swap for full-screen RFB updates, precomputed format-pair lookup tables and byte-lane shuffles for pixel conversion, O(1) open-addressed Unicode-to-keysym lookup, zero-allocation direct-to-framebuffer Raw/Hextile/ZRLE/Tight/ARD decoders, lazy on-demand MVS tile cache with 10-bit Huffman fast table, cache-blocked contiguous-write image rotation, lock-decoupled tile cache, and reusable AES-EAX record buffers (#114).
