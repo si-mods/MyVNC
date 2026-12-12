@@ -147,6 +147,11 @@ func (a *app) activate(t *tab) {
 	if old != nil && a.has(old) {
 		a.leave(old)
 	}
+	a.editOpen, a.editForm.pass = false, ""
+	if a.addOpen && a.errText == a.addErr {
+		a.errText = ""
+	}
+	a.addOpen, a.pass, a.addErr = false, "", ""
 	a.active = t
 	title := appName
 	if t != nil {
@@ -154,9 +159,13 @@ func (a *app) activate(t *tab) {
 			title = t.title
 		}
 		if t.rdp != nil {
-			// rdpView fits and raises it in the next frame.
-			t.rdp.Show(true)
-			t.rdp.Focus()
+			if a.settingsOpen {
+				t.rdpAside = true
+			} else {
+				// rdpView fits and raises it in the next frame.
+				t.rdp.Show(true)
+				t.rdp.Focus()
+			}
 		}
 		if s := t.sess; s != nil {
 			s.SetBackground(false)

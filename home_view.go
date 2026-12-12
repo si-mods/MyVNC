@@ -75,7 +75,7 @@ func (a *app) homeView(c *ui.Context) {
 		}
 		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
 			ui.Column(c).MaxWidth(1120).WidthPercent(100).AlignSelf(ui.Center).Padding(8, 24, 24, 24).Gap(16).Children(func() {
-				if a.errText != "" {
+				if a.errText != "" && !(a.addOpen && a.errText == a.addErr) {
 					banner(c, k, k.danger, a.errText, locales.Dismiss(), func() { a.errText = "" })
 				}
 				if len(a.cfg.Servers) == 0 {
@@ -240,6 +240,7 @@ func (a *app) removeServerWithUndo(c *ui.Context, server string) {
 	if !ok {
 		return
 	}
+	a.credRows = nil
 	title := entry.Computer.DisplayName()
 	if title == "" {
 		title = entry.Address
@@ -266,6 +267,7 @@ func (a *app) removeServerWithUndo(c *ui.Context, server string) {
 			}
 			restored = true
 			a.cfg.RestoreServerEntry(entry, idx)
+			a.credRows = nil
 			if hasThumb && thumb != nil {
 				a.thumbs[server] = thumb
 			}
@@ -290,6 +292,7 @@ func (a *app) removeServerWithUndo(c *ui.Context, server string) {
 // removeServer forgets a saved connection: its card, metadata and thumbnail.
 func (a *app) removeServer(server string) {
 	a.cfg.RemoveServer(server)
+	a.credRows = nil
 	delete(a.thumbs, server)
 	if err := os.Remove(viewer.ThumbnailPath(a.dir, server)); err != nil && !os.IsNotExist(err) {
 		a.log.Warn("removing the thumbnail", "err", err)
@@ -362,6 +365,9 @@ func (a *app) addView(c *ui.Context, k *colors) {
 		ui.Field(c, locales.Server(), func() {
 			in := ui.TextInput(c, &a.server).Placeholder(locales.ServerPlaceholder()).AutoFocus()
 			if in.Changed() {
+				if a.errText == a.addErr {
+					a.errText = ""
+				}
 				a.addErr = ""
 			}
 			submit = in.Submitted() || submit
@@ -401,8 +407,10 @@ func (a *app) addView(c *ui.Context, k *colors) {
 				ui.Spacer(c)
 			}
 			if ui.Button(c, locales.Cancel()).Clicked() {
-				a.addOpen = false
-				a.addErr = ""
+				if a.errText == a.addErr {
+					a.errText = ""
+				}
+				a.addOpen, a.pass, a.addErr = false, "", ""
 			}
 			if ui.PrimaryButton(c, locales.Connect()).Clicked() || submit {
 				// Keep the form open on a bad address, showing the reason inline.
@@ -442,7 +450,10 @@ func (a *app) addView(c *ui.Context, k *colors) {
 		})
 	})
 	if d.Dismissed() {
-		a.addErr = ""
+		if a.errText == a.addErr {
+			a.errText = ""
+		}
+		a.pass, a.addErr = "", ""
 	}
 }
 

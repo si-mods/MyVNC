@@ -44,7 +44,9 @@ func (a *app) titleBar(c *ui.Context, k *colors, fn func()) {
 
 // rdpShown reports whether a Remote Desktop control covers the window
 // under the title bar.
-func (a *app) rdpShown() bool { return a.active != nil && a.active.rdp != nil }
+func (a *app) rdpShown() bool {
+	return a.active != nil && a.active.rdp != nil && !a.settingsOpen && !a.modal()
+}
 
 // barTip is e's tooltip in the title bar. Under the title bar a Remote
 // Desktop control, a native window, would cover it: then it goes beside
@@ -138,10 +140,13 @@ func iconButton(c *ui.Context, k *colors, name, label string, size, iconSize flo
 
 // sessionToolButton is a compact, tactile icon button for the session title
 // bar with an active accent tint, keyboard focus support, and tooltip.
-func sessionToolButton(c *ui.Context, iconName, tip string, active bool, onClick func()) ui.Element {
+func sessionToolButton(c *ui.Context, iconName, label, tip string, active bool, onClick func()) ui.Element {
 	k := colorsOf(c)
 	b := ui.ButtonBase(c).Size(30, 30).Shrink(0).Center().Radius(9).
-		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(tip)
+		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(label)
+	if tip == "" {
+		tip = label
+	}
 	if tip != "" {
 		b.Tooltip(tip)
 	}

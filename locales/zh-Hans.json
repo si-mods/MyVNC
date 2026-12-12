@@ -279,7 +279,7 @@
   "errTitleAuth": "登录失败",
   "errHintAuth": "用户名或密码未被接受。请核对凭据后重试。",
   "errTitleSecurity": "安全协议不匹配",
-  "errHintSecurity": "服务器不支持当前设置要求的安全级别。请检查服务器加密配置，或在“设置 → 安全”中调整。",
+  "errHintSecurity": "服务器不支持当前设置要求的安全级别。请检查服务器加密配置，或在“设置 → 连接”中调整。",
   "errTitleDropped": "连接已中断",
   "errHintDropped": "会话意外结束。这通常发生在网络切换、远程计算机进入睡眠或网络短暂波动时。",
   "errTitleGeneric": "无法连接",

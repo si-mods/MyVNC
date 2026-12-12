@@ -1205,3 +1205,92 @@ func TestHomeShowsVersion(t *testing.T) {
 		t.Errorf("no version on the home view; texts %q", a.tt.Texts())
 	}
 }
+
+func TestAddDialogCancelDismissClearsErrorAndPassword(t *testing.T) {
+	a := newTestApp(t)
+	a.openAddDialog()
+	a.pass = "topsecret"
+	a.tt.Frame()
+
+	// Blank submit keeps dialog open, hides duplicate Home banner, and typing clears both errors.
+	if err := a.tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !a.addOpen || a.addErr == "" || a.errText != a.addErr {
+		t.Fatalf("blank submit state: open=%v addErr=%q errText=%q", a.addOpen, a.addErr, a.errText)
+	}
+	if a.tt.HasText("Dismiss") {
+		t.Fatalf("home error banner leaked behind open Add dialog: texts=%q", a.tt.Texts())
+	}
+	a.typeInto("Server", "host.local")
+	a.tt.Frame()
+	if a.addErr != "" || a.errText != "" {
+		t.Fatalf("typing into Server did not clear addErr/errText: addErr=%q errText=%q", a.addErr, a.errText)
+	}
+
+	// Cancel clears password and inline/home validation error.
+	a.server = ""
+	a.pass = "secret-cancel"
+	a.tt.Frame()
+	if err := a.tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.addOpen || a.pass != "" || a.addErr != "" || a.errText != "" {
+		t.Fatalf("Cancel did not clear Add dialog state: open=%v pass=%q addErr=%q errText=%q", a.addOpen, a.pass, a.addErr, a.errText)
+	}
+
+	// Escape dismiss clears password and validation error too.
+	a.openAddDialog()
+	a.pass = "secret-esc"
+	a.tt.Frame()
+	if err := a.tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	a.tt.Key(0, ui.KeyEscape)
+	a.tt.Frame()
+	if a.addOpen || a.pass != "" || a.addErr != "" || a.errText != "" {
+		t.Fatalf("Escape did not clear Add dialog state: open=%v pass=%q addErr=%q errText=%q", a.addOpen, a.pass, a.addErr, a.errText)
+	}
+}
+
+func TestRemoveAndUndoInvalidatesCredRows(t *testing.T) {
+	a := newTestApp(t)
+	const srv = "192.0.2.55"
+	a.cfg.AddServer(srv)
+	a.cfg.Computers[srv] = viewer.Computer{Alias: "Lab Box"}
+	a.refreshCreds()
+	if a.credRows == nil {
+		t.Fatal("expected populated credRows")
+	}
+	a.tt.Frame()
+
+	if err := a.tt.RightClick("Lab Box"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.tt.ChooseMenuItem("Remove computer"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.credRows != nil {
+		t.Fatalf("credRows not invalidated after Remove: %+v", a.credRows)
+	}
+
+	a.refreshCreds()
+	if a.credRows == nil {
+		t.Fatal("expected repopulated credRows before Undo")
+	}
+	if err := a.tt.Click("Undo"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if a.credRows != nil {
+		t.Fatalf("credRows not invalidated after Undo: %+v", a.credRows)
+	}
+}

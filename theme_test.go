@@ -150,7 +150,7 @@ func TestSessionToolButtonKeyboard(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) {
 		c.SetTheme(themeFor(true, 1))
 		ui.Row(c).Fill().Padding(12).Gap(8).AlignItems(ui.Center).Children(func() {
-			sessionToolButton(c, "activity", "Connection stats", active, func() {
+			sessionToolButton(c, "activity", "Connection stats", "Connection stats  Ctrl+Alt+S", active, func() {
 				active = !active
 				toggles++
 			})
@@ -191,7 +191,7 @@ func TestUXComponents(t *testing.T) {
 		c.SetTheme(themeFor(dark, 1))
 		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				sessionToolButton(c, "activity", "Connection stats", toolActive, func() {
+				sessionToolButton(c, "activity", "Connection stats", "", toolActive, func() {
 					toolActive = !toolActive
 					toolClicks++
 				})

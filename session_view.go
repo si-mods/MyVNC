@@ -295,7 +295,7 @@ func (a *app) sessionTitle(c *ui.Context, k *colors, t *tab) {
 		}
 	}
 	ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-		sessionToolButton(c, "activity", locales.TipConnectionStats(), a.cfg.Stats, func() {
+		sessionToolButton(c, "activity", locales.TipConnectionStats(), "", a.cfg.Stats, func() {
 			a.cfg.Stats = !a.cfg.Stats
 			a.saveConfig()
 		})
@@ -303,15 +303,15 @@ func (a *app) sessionTitle(c *ui.Context, k *colors, t *tab) {
 		if a.cfg.FullScreen {
 			fsIcon, fsTip = "minimize-2", locales.TipExitFullscreen()
 		}
-		sessionToolButton(c, fsIcon, fsTip, a.cfg.FullScreen, func() {
+		sessionToolButton(c, fsIcon, fsTip, tipWithShortcut(fsTip, a.shortcutHint("Enter")), a.cfg.FullScreen, func() {
 			a.toggleFullScreen()
-		}).Tooltip(tipWithShortcut(fsTip, a.shortcutHint("Enter")))
-		menuBtn := sessionToolButton(c, "ellipsis", locales.SessionMenu(), t.menuOpen, func() {
+		})
+		menuBtn := sessionToolButton(c, "ellipsis", locales.SessionMenu(), tipWithShortcut(locales.SessionMenu(), a.shortcutHint("M")), t.menuOpen, func() {
 			a.toggleMenu(t)
-		}).Tooltip(tipWithShortcut(locales.SessionMenu(), a.shortcutHint("M")))
+		})
 		a.panelPopover(c, k, menuBtn, t)
 		ui.Box(c).Size(1, 16).Margin(0, 3).Background(k.tabSep)
-		sessionToolButton(c, "power", locales.TipDisconnect(), false, func() {
+		sessionToolButton(c, "power", locales.TipDisconnect(), "", false, func() {
 			a.disconnect()
 		})
 	})
@@ -869,11 +869,11 @@ func (a *app) sampleStats(c *ui.Context, t *tab) {
 func (a *app) statsTopOffset(t *tab) float32 {
 	if t != nil && t.hpNote != "" {
 		if a.hpBannerRect.H > 0 {
-			rel := a.hpBannerRect.Y - a.screenRect.Y
-			if rel < 0 {
-				rel = 8
+			bannerTop := float32(8)
+			if a.cfg.FullScreen {
+				bannerTop += pillH
 			}
-			return rel + a.hpBannerRect.H + 8
+			return bannerTop + a.hpBannerRect.H + 8
 		}
 		top := float32(68)
 		if a.cfg.FullScreen {

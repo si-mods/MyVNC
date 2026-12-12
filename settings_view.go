@@ -45,18 +45,26 @@ func (a *app) syncSettings() {
 	a.cfg.MaxFPS, a.cfg.MaxKbps = int(a.maxFPS), int(a.maxKbps/100)*100
 	a.cfg.GOP = int(a.gop)
 	a.cfg.Orientation = a.orient * 90
-	if t := a.active; t != nil && t.sess != nil {
-		if a.cfg.Orientation != a.orient0*90 {
-			t.sess.SetRotation(a.cfg.Orientation)
-			a.orient0 = a.orient
+	if a.orient != a.orient0 {
+		for _, t := range a.tabs {
+			if t.sess != nil {
+				t.sess.SetRotation(a.cfg.Orientation)
+			}
 		}
+		a.orient0 = a.orient
+	}
+	if a.cfg.DynamicResolution != prev.DynamicResolution {
+		for _, t := range a.tabs {
+			if t.sess != nil {
+				t.dyn.Forget()
+				t.dynUrgent = true
+			}
+		}
+	}
+	if t := a.active; t != nil && t.sess != nil {
 		if a.cfg.FullScreen != prev.FullScreen {
 			t.dynUrgent = true
 			a.fullScreen(a.cfg.FullScreen)
-		}
-		if a.cfg.DynamicResolution != prev.DynamicResolution {
-			t.dyn.Forget()
-			t.dynUrgent = true
 		}
 		if a.cfg.ViewOnly && !prev.ViewOnly && a.sc != nil {
 			a.sendKeys(a.sc.Reset())

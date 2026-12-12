@@ -45,6 +45,8 @@ func TestSettingsMCPSwitch(t *testing.T) {
 // collapsible Advanced section, Custom preset detection, and HP/encoding sync.
 func TestSettingsVideoControls(t *testing.T) {
 	a := newTestApp(t)
+	a.tt.SetSize(900, 900)
+	a.tt.Frame()
 	if err := a.tt.Click("Settings"); err != nil {
 		t.Fatal(err)
 	}
@@ -422,4 +424,32 @@ func TestOpenSettingsFromSession(t *testing.T) {
 		t.Fatalf("closing settings did not return to live session: open=%v sess=%v", a.settingsOpen, a.tab().sess)
 	}
 	a.disconnect()
+}
+
+func TestSyncSettingsBackgroundTabsAndOrient0(t *testing.T) {
+	server, _ := fakeServer(t, 1, 64, 32)
+	a := newTestApp(t)
+	a.add(server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+	bg := a.active
+	bg.dynUrgent = false
+
+	// Switch to Home so a.active == nil and bg is a background tab.
+	a.activate(nil)
+	a.openSettings()
+	a.orient = 1 // 90°
+	a.cfg.DynamicResolution = false
+	a.syncSettings()
+
+	if a.orient0 != 1 {
+		t.Fatalf("orient0 = %d with nil active tab, want 1", a.orient0)
+	}
+	if !bg.dynUrgent {
+		t.Fatal("background tab dynUrgent not set after DynamicResolution toggle")
+	}
+	a.until("background tab rotated", func() bool {
+		w, h := bg.sess.Size()
+		return w == 32 && h == 64
+	})
+	a.closeTab(bg)
 }

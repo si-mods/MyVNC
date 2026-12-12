@@ -574,3 +574,92 @@ func TestCloseTabFlushesPendingConfigSave(t *testing.T) {
 		t.Fatalf("flushed config Quality=%d err=%v, want 9", loaded.Quality, err)
 	}
 }
+
+func TestFailedTabEditSyncsCredentialsForRetry(t *testing.T) {
+	a := newTestApp(t)
+	const srv = "studio.local:5900"
+	a.cfg.AddServer(srv)
+	a.cfg.Computers[srv] = viewer.Computer{Alias: "Studio Mac", Username: "olduser"}
+	tb := a.newTab()
+	tb.target, tb.server, tb.user, tb.pass = srv, srv, "olduser", "stale-secret"
+	tb.errKind = errKindAuth
+	tb.errText = "bad password"
+	if !tb.failed() {
+		t.Fatal("expected tab to be in failed state")
+	}
+
+	a.editComputer(srv)
+	a.editForm.user = "newuser"
+	a.editForm.pass = "new-secret"
+	a.saveEdit()
+
+	if tb.user != "newuser" || tb.pass != "" {
+		t.Fatalf("after saveEdit on failed tab: user=%q pass=%q, want newuser and empty", tb.user, tb.pass)
+	}
+}
+
+func TestStatsTopOffsetNoScrollDrift(t *testing.T) {
+	a := newTestApp(t)
+	tb := a.newTab()
+	tb.hpNote = "fallback"
+	a.hpBannerRect = ui.Rect{X: 16, Y: 52, W: 600, H: 40}
+	a.screenRect = ui.Rect{X: 0, Y: -240, W: 1920, H: 1080}
+
+	if got, want := a.statsTopOffset(tb), float32(8+40+8); got != want {
+		t.Errorf("windowed statsTopOffset with negative screenRect.Y = %v, want %v", got, want)
+	}
+	a.cfg.FullScreen = true
+	if got, want := a.statsTopOffset(tb), float32(8+pillH+40+8); got != want {
+		t.Errorf("fullscreen statsTopOffset with negative screenRect.Y = %v, want %v", got, want)
+	}
+}
+
+func TestModalHookKeyAndTabActivateCleanup(t *testing.T) {
+	a := newTestApp(t)
+	tb1 := a.newTab()
+	tb2 := a.newTab()
+	tb2.rdp = &win32.RDP{}
+
+	// editOpen, addOpen, and credOpen all report modal() and suppress hookKey and rdpShown().
+	for _, tc := range []struct {
+		name string
+		set  func(bool)
+	}{
+		{"editOpen", func(v bool) { a.editOpen = v }},
+		{"addOpen", func(v bool) { a.addOpen = v }},
+		{"credOpen", func(v bool) { a.credOpen = v }},
+	} {
+		tc.set(true)
+		if !a.modal() {
+			t.Errorf("%s: modal() = false, want true", tc.name)
+		}
+		if a.rdpShown() {
+			t.Errorf("%s: rdpShown() = true while modal open, want false", tc.name)
+		}
+		k := keymap.WinKey{VK: 'Q'}
+		k.State[keymap.VK_CONTROL], k.State[keymap.VK_MENU], k.State[keymap.VK_SHIFT] = 0x80, 0x80, 0x80
+		if a.hookKey(k) {
+			t.Errorf("%s: hookKey intercepted Ctrl+Alt+Shift+Q while modal open", tc.name)
+		}
+		tc.set(false)
+	}
+
+	// Activating another tab clears edit/add dialogs and passwords, and keeps RDP aside when Settings is open.
+	a.editOpen, a.editForm.pass = true, "edit-secret"
+	a.addOpen, a.pass, a.addErr, a.errText = true, "add-secret", "bad host", "bad host"
+	a.settingsOpen = true
+	a.activate(tb1)
+	if a.editOpen || a.editForm.pass != "" || a.addOpen || a.pass != "" || a.addErr != "" || a.errText != "" {
+		t.Fatalf("activate did not clear modal state: editOpen=%v editPass=%q addOpen=%v pass=%q addErr=%q errText=%q",
+			a.editOpen, a.editForm.pass, a.addOpen, a.pass, a.addErr, a.errText)
+	}
+	a.activate(tb2)
+	if !tb2.rdpAside || a.rdpShown() {
+		t.Fatalf("activate RDP tab while settingsOpen: rdpAside=%v rdpShown=%v, want true, false", tb2.rdpAside, a.rdpShown())
+	}
+	tb2.rdp = nil // avoid nil-handle native cleanup on close
+
+	if got := locales.ErrHintSecurity(); got == "" || got != "This server does not support the security level required by your settings. Review the server's encryption settings or adjust Connection in Settings." {
+		t.Errorf("ErrHintSecurity = %q", got)
+	}
+}

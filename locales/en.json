@@ -465,7 +465,7 @@
   "@errHintAuth": { "description": "Recovery guidance for an authentication failure." },
   "errTitleSecurity": "Security mismatch",
   "@errTitleSecurity": { "description": "Actionable error headline when TLS or security negotiation fails." },
-  "errHintSecurity": "This server does not support the security level required by your settings. Review the server's encryption settings or adjust Security in Settings.",
+  "errHintSecurity": "This server does not support the security level required by your settings. Review the server's encryption settings or adjust Connection in Settings.",
   "@errHintSecurity": { "description": "Recovery guidance for a security or TLS mismatch." },
   "errTitleDropped": "Connection dropped",
   "@errTitleDropped": { "description": "Actionable error headline when an active session disconnects unexpectedly." },
