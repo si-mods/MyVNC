@@ -5,6 +5,7 @@ package rfb
 
 import (
 	"bytes"
+	"compress/flate"
 	"compress/zlib"
 	"context"
 	"errors"
@@ -446,7 +447,11 @@ func (c *Client) fileCopyUpload(ctx context.Context, destPath string, r io.Reade
 
 	buf := make([]byte, ardFileCopyChunkSize)
 	comp := new(bytes.Buffer)
-	zw, _ := zlib.NewWriterLevel(comp, zlib.BestCompression)
+	fw, _ := flate.NewWriter(comp, flate.BestCompression)
+	// hdr: the zlib header (78 DA) has gone out with a 0x67 record. The
+	// header is added by hand because flate.Writer has none, and a header
+	// that rode on a discarded trial would never reach the receiver.
+	hdr := false
 	var sent int64
 	for sent < size {
 		if ctx.Err() != nil {
@@ -476,20 +481,29 @@ func (c *Client) fileCopyUpload(ctx context.Context, destPath string, r io.Reade
 			// receiver inflates them in sequence and only resets
 			// its state when the session ends. comp.Reset only
 			// drops the previous chunk's bytes; the writer keeps
-			// its deflate state.
+			// its deflate state. A chunk sent as 0x66 below is
+			// never seen by the receiver's inflate, so the writer
+			// is reset then, or later blocks would point into it.
 			comp.Reset()
-			if _, err := zw.Write(chunk); err != nil {
+			if _, err := fw.Write(chunk); err != nil {
 				return err
 			}
 			// The Mac's sender ends each chunk with Z_SYNC_FLUSH, not
 			// Z_FINISH: the receiver inflates exactly one chunk and
 			// compares the output length. Close would append an end
 			// marker and make that check fail.
-			if err := zw.Flush(); err != nil {
+			if err := fw.Flush(); err != nil {
 				return err
 			}
-			if comp.Len() < int(n)-int(n)/32 {
-				rec = ardFileCopyCompressedData(sessionID, comp.Bytes(), int(n))
+			payload := comp.Bytes()
+			if !hdr {
+				payload = append([]byte{0x78, 0xDA}, payload...)
+			}
+			if len(payload) < int(n)-int(n)/32 {
+				rec = ardFileCopyCompressedData(sessionID, payload, int(n))
+				hdr = true
+			} else {
+				fw.Reset(comp)
 			}
 		}
 		if err := c.fcWrite(ctx, rec); err != nil {

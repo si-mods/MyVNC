@@ -289,6 +289,10 @@ log).
   never resets its state.
 - A chunk is compressed only when it pays off (`IsBufferWorthCompressing`);
   otherwise it goes as an uncompressed `0x66`.
+- A chunk sent as `0x66` after a trial compression must not stay in the deflate
+  window: the receiver's inflate never saw it, so later blocks that point into it
+  decode to wrong bytes. MyVNC resets the deflater then (issue #121), and adds
+  the zlib header `78 DA` by hand to the first `0x67` record that is sent.
 
 MyVNC does the same (level 9, continuous stream, 3% saving threshold), which
 cut a 200000-byte text upload from 200000 to ~650 bytes of payload; incompressible
