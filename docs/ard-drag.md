@@ -289,6 +289,10 @@ log).
   never resets its state.
 - A chunk is compressed only when it pays off (`IsBufferWorthCompressing`);
   otherwise it goes as an uncompressed `0x66`.
+- A chunk sent as `0x66` after a trial compression must not stay in the deflate
+  window: the receiver's inflate never saw it, so later blocks that point into it
+  decode to wrong bytes. MyVNC resets the deflater then (issue #121), and adds
+  the zlib header `78 DA` by hand to the first `0x67` record that is sent.
 
 MyVNC does the same (level 9, continuous stream, 3% saving threshold), which
 cut a 200000-byte text upload from 200000 to ~650 bytes of payload; incompressible
@@ -484,6 +488,8 @@ a path on it. The drop handler uses the plain upload.
 `MYVNC_E2E_PASS`) uploads a 200000-byte file through the real
 `Client.FileCopyUploadContext`, waits for the Mac's result record (it fails
 unless the Mac answers 200) and logs the SHA-256; verify it on the Mac.
+`MYVNC_FC_MIXED=1` sends text and random chunks in turn, so raw and
+compressed records alternate (issue #121).
 
 `TestMacFileCopyDownload` (env `MYVNC_FILECOPY_DOWNLOAD=1`, `MYVNC_E2E_PASS`,
 `MYVNC_FC_PATH` defaulting to `/Users/jdoe/myvnc-drag-test/dl_dir`) runs the

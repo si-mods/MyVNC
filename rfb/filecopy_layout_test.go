@@ -10,6 +10,7 @@ import (
 	"compress/zlib"
 	"errors"
 	"io"
+	"math/rand"
 	"testing"
 	"time"
 )
@@ -203,6 +204,84 @@ func TestFileCopyUploadSequence(t *testing.T) {
 	got := make([]byte, rawTotal)
 	if _, err := io.ReadFull(zr, got); err != nil {
 		t.Fatal(err)
+	}
+	if !bytes.Equal(got, data) {
+		t.Error("reassembled data differs")
+	}
+}
+
+// TestFileCopyUploadMixedCompression checks that a chunk sent as 0x66 after
+// a trial compression does not stay in the deflate window, and that the
+// zlib header still reaches the receiver when the first trial is discarded
+// (#121). The receiver is emulated with one continuous inflate stream.
+func TestFileCopyUploadMixedCompression(t *testing.T) {
+	fastFileCopy(t)
+	oldChunk := ardFileCopyChunkSize
+	ardFileCopyChunkSize = 16 << 10
+	t.Cleanup(func() { ardFileCopyChunkSize = oldChunk })
+
+	cs := ardFileCopyChunkSize
+	rnd := rand.New(rand.NewSource(1))
+	random := func() []byte {
+		b := make([]byte, cs)
+		rnd.Read(b)
+		return b
+	}
+	text := func(s string) []byte {
+		return bytes.Repeat([]byte(s), cs/len(s)+1)[:cs]
+	}
+	r2 := random()
+	var data []byte
+	for _, c := range [][]byte{random(), text("compressible text "), r2, r2, text("more text, other words ")} {
+		data = append(data, c...)
+	}
+
+	var out bytes.Buffer
+	c := &Client{out: &out, appleARD: true, ardEnabled: true}
+	if err := c.FileCopyUpload("/Users/jdoe/myvnc-drag-test/mixed.bin", bytes.NewReader(data), int64(len(data))); err != nil {
+		t.Fatal(err)
+	}
+
+	var recs [][]byte
+	var zstream []byte
+	var raw, comp int
+	rawBeforeComp := false
+	for _, r := range splitFileCopyRecords(t, out.Bytes()) {
+		switch be.Uint16(r[8:]) {
+		case fileCopyCmdFileData:
+			raw++
+			if comp == 0 {
+				rawBeforeComp = true
+			}
+			recs = append(recs, r)
+		case fileCopyCmdCompressed:
+			comp++
+			zstream = append(zstream, r[0x18:]...)
+			recs = append(recs, r)
+		}
+	}
+	if raw == 0 || comp == 0 || !rawBeforeComp {
+		t.Fatalf("record mix: %d raw, %d compressed, raw first = %v", raw, comp, rawBeforeComp)
+	}
+
+	var zr io.Reader
+	var got []byte
+	for _, r := range recs {
+		if be.Uint16(r[8:]) == fileCopyCmdFileData {
+			got = append(got, r[0x12:]...) // 0x66 payload follows the 0x12-byte header
+			continue
+		}
+		if zr == nil {
+			var err error
+			if zr, err = zlib.NewReader(bytes.NewReader(zstream)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		chunk := make([]byte, be.Uint32(r[0x10:]))
+		if _, err := io.ReadFull(zr, chunk); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, chunk...)
 	}
 	if !bytes.Equal(got, data) {
 		t.Error("reassembled data differs")
