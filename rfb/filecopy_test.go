@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"image"
 	"log/slog"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -288,7 +289,23 @@ func TestMacFileCopyUpload(t *testing.T) {
 	// Deterministic, incompressible-ish content so a wrong offset or a
 	// chunking bug changes the hash.
 	data := make([]byte, 200000)
-	if os.Getenv("MYVNC_FC_TEXT") == "1" {
+	if os.Getenv("MYVNC_FC_MIXED") == "1" {
+		// Text, random, the random tail again and then text, random,
+		// text: a chunk that goes out raw (0x66) sits right before
+		// compressed chunks that could point back into it (#121).
+		cs := ardFileCopyChunkSize
+		rnd := rand.New(rand.NewSource(121))
+		text := bytes.Repeat([]byte("myvnc file copy mixed compression test\n"), cs/39+1)[:cs]
+		r1, r2 := make([]byte, cs), make([]byte, cs)
+		rnd.Read(r1)
+		rnd.Read(r2)
+		data = append(data[:0], text...)
+		data = append(data, r1...)
+		data = append(data, r1[cs-cs/4:]...)
+		data = append(data, text[:cs-cs/4]...)
+		data = append(data, r2...)
+		data = append(data, text...)
+	} else if os.Getenv("MYVNC_FC_TEXT") == "1" {
 		data = bytes.Repeat([]byte("myvnc file copy compression test\n"), 10000)[:200000]
 	} else {
 		for i := range data {

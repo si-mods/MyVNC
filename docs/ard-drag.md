@@ -488,6 +488,8 @@ a path on it. The drop handler uses the plain upload.
 `MYVNC_E2E_PASS`) uploads a 200000-byte file through the real
 `Client.FileCopyUploadContext`, waits for the Mac's result record (it fails
 unless the Mac answers 200) and logs the SHA-256; verify it on the Mac.
+`MYVNC_FC_MIXED=1` sends text and random chunks in turn, so raw and
+compressed records alternate (issue #121).
 
 `TestMacFileCopyDownload` (env `MYVNC_FILECOPY_DOWNLOAD=1`, `MYVNC_E2E_PASS`,
 `MYVNC_FC_PATH` defaulting to `/Users/jdoe/myvnc-drag-test/dl_dir`) runs the
