@@ -3,6 +3,10 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.5.0
+
+- Apple Remote Desktop file upload integrity: a file with both compressible and incompressible parts, such as a PDF, dropped on a Mac no longer arrives with the right size and wrong bytes while the transfer reports success. A chunk sent uncompressed after a trial compression stayed in the deflate window, so later compressed chunks pointed into data the Mac never inflated; the deflater is now reset after such a chunk and the zlib header goes out with the first compressed record. Verified against macOS 27.2 by SHA-256 (#121, #122).
+
 ## 0.4.2
 
 - Visual polish, home library, and recovery UX: platform-native UI typography on macOS/Linux, Oklab gradient blending, keyboard-focusable chrome and sidebar controls, calm empty-state onboarding, live home computer search and shortcuts, protocol badges (`VNC` / `ARD` / `RDP`), visible card popover menus with 6-second Undo toast on removal, 50-server cap, 3-step connecting progress with `Esc` cancel, calm diagnostic error cards with Retry / Edit connection / Reconnect now, and server address context in authentication prompts (#119).
