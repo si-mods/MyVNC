@@ -18,6 +18,7 @@ import (
 	"flag"
 	"fmt"
 	"image"
+	"log/slog"
 	"net"
 	"os"
 	"sort"
@@ -137,7 +138,7 @@ func main() {
 	}
 	p := &probe{w: w, h: h}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	c, err := rdp.Dial(ctx, a, rdp.Options{Username: *user, Password: pass, DesktopWidth: w, DesktopHeight: h}, p)
+	c, err := rdp.Dial(ctx, a, rdp.Options{Username: *user, Password: pass, DesktopWidth: w, DesktopHeight: h, Logger: debugLogger()}, p)
 	cancel()
 	if err != nil {
 		fatal("connect: %v", err)
@@ -242,3 +243,11 @@ func (n *nullH264) Decode(au []byte, pic *rdp.YUV420) (bool, error) {
 }
 
 func (n *nullH264) Close() {}
+
+// debugLogger writes the client's debug log to stderr when RDPPROBE_DEBUG is set.
+func debugLogger() *slog.Logger {
+	if os.Getenv("RDPPROBE_DEBUG") == "" {
+		return nil
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug}))
+}
