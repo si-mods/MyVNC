@@ -70,7 +70,8 @@ type credential struct {
 func storedCredential(addr string) (credential, string, bool) {
 	host, _, _ := net.SplitHostPort(addr)
 	for _, a := range []string{addr, "rdp://" + addr, "rdp://" + host, host} {
-		b, err := mygo.Secrets.Get("password " + a)
+		// The probe is not the app: name the app's store (mygo.json identifier).
+		b, err := mygo.Secrets.Service("simods.myvnc").Get("password " + a)
 		if err != nil || len(b) == 0 {
 			continue
 		}
