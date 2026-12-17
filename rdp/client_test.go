@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"image"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"sync"
@@ -675,4 +676,228 @@ func TestClientEmptyPasswordNLAAfterPrompt(t *testing.T) {
 	_ = client.Close()
 	<-serverDone
 	<-serverDone
+}
+
+// fastPathPDU wraps fast-path update records into one fast-path output PDU.
+func fastPathPDU(records ...[]byte) []byte {
+	var body []byte
+	for _, r := range records {
+		body = append(body, r...)
+	}
+	totalLen := 3 + len(body) // header + two-byte length
+	out := []byte{0x00, 0x80 | byte(totalLen>>8), byte(totalLen)}
+	return append(out, body...)
+}
+
+// fastPathRecord builds one unfragmented fast-path update record.
+func fastPathRecord(code byte, payload []byte) []byte {
+	w := newWireWriter(len(payload) + 3)
+	w.u8(code)
+	w.u16le(uint16(len(payload)))
+	w.bytes(payload)
+	return w.data
+}
+
+// bitmapRecord builds a fast-path bitmap update that fills one 8x8 tile.
+func bitmapRecord(x, y int, r, g, b byte) []byte {
+	const n = 8
+	rgba := make([]byte, n*n*4)
+	for i := 0; i < len(rgba); i += 4 {
+		rgba[i], rgba[i+1], rgba[i+2], rgba[i+3] = r, g, b, 0xFF
+	}
+	planar := encodePlanarRGBA(rgba, n, n, true)
+	w := newWireWriter(len(planar) + 24)
+	w.u16le(0x0001) // UPDATETYPE_BITMAP
+	w.u16le(1)
+	w.u16le(uint16(x))
+	w.u16le(uint16(y))
+	w.u16le(uint16(x + n - 1))
+	w.u16le(uint16(y + n - 1))
+	w.u16le(n)
+	w.u16le(n)
+	w.u16le(32)
+	w.u16le(0x0001 | 0x0400) // BITMAP_COMPRESSION | NO_BITMAP_COMPRESSION_HDR
+	w.u16le(uint16(len(planar)))
+	w.bytes(planar)
+	return fastPathRecord(0x1, w.data)
+}
+
+// frameMarkerRecord builds a surface-commands record with one frame marker.
+func frameMarkerRecord(begin bool, id uint32) []byte {
+	w := newWireWriter(8)
+	w.u16le(0x0004) // CMDTYPE_FRAME_MARKER
+	if begin {
+		w.u16le(0)
+	} else {
+		w.u16le(1)
+	}
+	w.u32le(id)
+	return fastPathRecord(0x4, w.data)
+}
+
+// newActiveTestClient returns a client in the active state on conn, as Dial
+// would leave it, with a 32x16 framebuffer.
+func newActiveTestClient(conn net.Conn, h Handler) *Client {
+	c := &Client{
+		log:           slog.New(slog.DiscardHandler),
+		handler:       h,
+		conn:          conn,
+		state:         stateActive,
+		fb:            image.NewRGBA(image.Rect(0, 0, 32, 16)),
+		channelIDs:    map[string]uint16{},
+		pointerCache:  map[int]PointerImage{},
+		channelChunks: map[uint16][]byte{},
+		kbd:           newRDPKeyboard(),
+		userChannel:   1007,
+		shareID:       0x000103EA,
+	}
+	c.srvData.ioChannel = 1003
+	c.srvCaps.supportsFrameAcknowledge = true
+	return c
+}
+
+func (h *testHandler) updateCount() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.updates
+}
+
+func waitUpdate(t *testing.T, h *testHandler, what string) {
+	t.Helper()
+	select {
+	case <-h.updated:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for UpdateDone (%s)", what)
+	}
+}
+
+func startRun(t *testing.T, c *Client, serverConn net.Conn) {
+	t.Helper()
+	runErr := make(chan error, 1)
+	go func() { runErr <- c.Run() }()
+	t.Cleanup(func() {
+		_ = serverConn.Close()
+		select {
+		case <-runErr:
+		case <-time.After(2 * time.Second):
+			t.Errorf("Run did not return after the server closed")
+		}
+	})
+}
+
+func TestBitmapBurstPresentsOneFrame(t *testing.T) {
+	clientPipe, serverPipe := net.Pipe()
+	defer clientPipe.Close()
+	h := newTestHandler()
+	c := newActiveTestClient(clientPipe, h)
+	startRun(t, c, serverPipe)
+
+	// Six strips of one screen change, sent as separate PDUs back to back.
+	var burst []byte
+	for i := range 6 {
+		burst = append(burst, fastPathPDU(bitmapRecord((i%3)*8, (i/3)*8, 0x10, 0xE0, 0x20))...)
+	}
+	if _, err := serverPipe.Write(burst); err != nil {
+		t.Fatalf("server write: %v", err)
+	}
+	waitUpdate(t, h, "burst")
+	time.Sleep(150 * time.Millisecond)
+	if n := h.updateCount(); n != 1 {
+		t.Fatalf("UpdateDone calls = %d, want 1 for one burst", n)
+	}
+	if px := c.Framebuffer().RGBAAt(20, 12); px.G != 0xE0 {
+		t.Fatalf("fb pixel(20,12) = %+v, want last strip painted", px)
+	}
+}
+
+func TestBitmapBurstTailFlushesOverTLS(t *testing.T) {
+	cert := makeSelfSignedCert(t)
+	clientPipe, serverPipe := net.Pipe()
+	defer clientPipe.Close()
+
+	tlsSrv := tls.Server(serverPipe, &tls.Config{Certificates: []tls.Certificate{cert}})
+	tlsCli := tls.Client(clientPipe, &tls.Config{InsecureSkipVerify: true})
+	hsErr := make(chan error, 1)
+	go func() { hsErr <- tlsSrv.Handshake() }()
+	if err := tlsCli.Handshake(); err != nil {
+		t.Fatalf("client TLS handshake: %v", err)
+	}
+	if err := <-hsErr; err != nil {
+		t.Fatalf("server TLS handshake: %v", err)
+	}
+
+	h := newTestHandler()
+	c := newActiveTestClient(tlsCli, h)
+	startRun(t, c, serverPipe)
+
+	// A burst followed by silence must still be presented: the read deadline
+	// fires, the client flushes, and reading on the TLS conn goes on.
+	start := time.Now()
+	if _, err := tlsSrv.Write(append(fastPathPDU(bitmapRecord(0, 0, 0xFF, 0, 0)), fastPathPDU(bitmapRecord(8, 0, 0xFF, 0, 0))...)); err != nil {
+		t.Fatalf("server write: %v", err)
+	}
+	waitUpdate(t, h, "first burst tail")
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("tail flush took %v", d)
+	}
+
+	time.Sleep(60 * time.Millisecond) // silence well past the flush deadline
+	if _, err := tlsSrv.Write(fastPathPDU(bitmapRecord(16, 8, 0, 0, 0xFF))); err != nil {
+		t.Fatalf("server write after timeout: %v", err)
+	}
+	waitUpdate(t, h, "second burst after read timeout")
+	if n := h.updateCount(); n != 2 {
+		t.Fatalf("UpdateDone calls = %d, want 2", n)
+	}
+	if px := c.Framebuffer().RGBAAt(20, 12); px.B != 0xFF {
+		t.Fatalf("fb pixel(20,12) = %+v, want blue from second burst", px)
+	}
+}
+
+func TestFrameMarkersFlushAndAcknowledge(t *testing.T) {
+	clientPipe, serverPipe := net.Pipe()
+	defer clientPipe.Close()
+	h := newTestHandler()
+	c := newActiveTestClient(clientPipe, h)
+	startRun(t, c, serverPipe)
+
+	const frameID = 0x0A0B0C0D
+	// The frame begins and paints, then the server pauses mid-frame: a partial
+	// frame must not be presented.
+	if _, err := serverPipe.Write(fastPathPDU(frameMarkerRecord(true, frameID), bitmapRecord(0, 0, 0, 0xFF, 0))); err != nil {
+		t.Fatalf("server write: %v", err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := h.updateCount(); n != 0 {
+		t.Fatalf("UpdateDone calls inside frame = %d, want 0", n)
+	}
+
+	ack := make(chan []byte, 1)
+	go func() {
+		hdr := make([]byte, 4)
+		if _, err := readFullConn(serverPipe, hdr); err != nil {
+			return
+		}
+		body := make([]byte, int(hdr[2])<<8|int(hdr[3])-4)
+		if _, err := readFullConn(serverPipe, body); err != nil {
+			return
+		}
+		ack <- body
+	}()
+	if _, err := serverPipe.Write(fastPathPDU(bitmapRecord(8, 0, 0, 0xFF, 0), frameMarkerRecord(false, frameID))); err != nil {
+		t.Fatalf("server write: %v", err)
+	}
+	waitUpdate(t, h, "frame end")
+	select {
+	case body := <-ack:
+		want := binary.LittleEndian.AppendUint32(nil, frameID)
+		if !bytes.HasSuffix(body, want) {
+			t.Fatalf("frame ack PDU %x does not end with frame id %x", body, want)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for frame acknowledge")
+	}
+	if n := h.updateCount(); n != 1 {
+		t.Fatalf("UpdateDone calls = %d, want 1 per frame", n)
+	}
 }

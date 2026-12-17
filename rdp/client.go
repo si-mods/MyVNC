@@ -101,6 +101,7 @@ type Client struct {
 	framesToAck   []uint32
 	insideFrame   bool
 	dirtyCount    int
+	pendingSince  time.Time // first unflushed update outside a frame; zero when none
 	lastErrorInfo uint32
 	channelChunks map[uint16][]byte
 
@@ -614,9 +615,7 @@ func (c *Client) readAndDispatchOne() error {
 				return err
 			}
 		}
-		if c.state == stateActive && !c.insideFrame && c.dirtyCount > 0 {
-			c.flushUpdates()
-		}
+		c.scheduleFlush()
 	case frameTPKT:
 		payload, err := parseX224Data(frame.body)
 		if err != nil {
@@ -710,6 +709,10 @@ func (c *Client) confirmActive(shareID uint32, caps serverCapabilities) error {
 		return err
 	}
 
+	// Present coalesced updates before the framebuffer can be replaced.
+	if !c.pendingSince.IsZero() {
+		c.flushUpdates()
+	}
 	if c.fb == nil || c.fb.Rect.Dx() != w || c.fb.Rect.Dy() != h {
 		c.fb = image.NewRGBA(image.Rect(0, 0, w, h))
 		if c.handler != nil {
@@ -735,9 +738,7 @@ func (c *Client) handleShareData(dataType byte, body []byte) error {
 		if err := c.applyUpdate(u); err != nil {
 			return err
 		}
-		if c.state == stateActive && !c.insideFrame && c.dirtyCount > 0 {
-			c.flushUpdates()
-		}
+		c.scheduleFlush()
 	case shareDataPointer:
 		u, err := parseSlowPathPointer(body)
 		if err != nil {
@@ -830,11 +831,37 @@ func (c *Client) applyUpdate(u outputUpdate) error {
 	return nil
 }
 
+// Legacy bitmap updates carry no frame markers, and Windows servers split one
+// screen change over many PDUs. To present a burst as one frame, a flush is
+// postponed until the input goes quiet for up to coalesceDelay after the first
+// unflushed update, or until the burst has run for coalesceMaxDelay.
+const (
+	coalesceDelay    = 16 * time.Millisecond
+	coalesceMaxDelay = 33 * time.Millisecond
+)
+
+// scheduleFlush marks updates outside a frame as pending. It flushes at once
+// only when a continuous burst has been pending for coalesceMaxDelay.
+func (c *Client) scheduleFlush() {
+	if c.state != stateActive || c.insideFrame || c.dirtyCount == 0 {
+		return
+	}
+	now := time.Now()
+	if c.pendingSince.IsZero() {
+		c.pendingSince = now
+		return
+	}
+	if now.Sub(c.pendingSince) >= coalesceMaxDelay {
+		c.flushUpdates()
+	}
+}
+
 func (c *Client) flushUpdates() {
 	if c.dirtyCount > 0 && c.handler != nil {
 		c.handler.UpdateDone()
 	}
 	c.dirtyCount = 0
+	c.pendingSince = time.Time{}
 	if len(c.framesToAck) > 0 {
 		last := c.framesToAck[len(c.framesToAck)-1]
 		c.framesToAck = c.framesToAck[:0]
@@ -1192,10 +1219,41 @@ func (c *Client) readFrame() (pduFrame, error) {
 		if ok {
 			return f, nil
 		}
-		if err := c.readMore(64 * 1024); err != nil {
+		if err := c.readMoreOrFlush(); err != nil {
 			return pduFrame{}, err
 		}
 	}
+}
+
+// readMoreOrFlush reads more input. While a coalesced flush is pending, the
+// read gets a deadline at the flush point; on timeout the pending updates are
+// presented and reading goes on, so the tail of a burst is never left unshown.
+// A read timeout is recoverable on both the raw conn and *tls.Conn (tls only
+// records non-temporary read errors; only a write timeout corrupts its state).
+func (c *Client) readMoreOrFlush() error {
+	if c.pendingSince.IsZero() || c.insideFrame {
+		return c.readMore(64 * 1024)
+	}
+	due := c.pendingSince.Add(coalesceDelay)
+	if !time.Now().Before(due) {
+		c.flushUpdates()
+		return c.readMore(64 * 1024)
+	}
+	c.writeMu.Lock()
+	conn := c.conn
+	c.writeMu.Unlock()
+	if conn == nil {
+		return ErrConnectionClosed
+	}
+	_ = conn.SetReadDeadline(due)
+	err := c.readMore(64 * 1024)
+	_ = conn.SetReadDeadline(time.Time{})
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		c.flushUpdates()
+		return nil
+	}
+	return err
 }
 
 func (c *Client) readExactly(n int) ([]byte, error) {
