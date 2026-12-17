@@ -56,8 +56,8 @@ const (
 
 // RDPGFX_CODECID_* ([MS-RDPEGFX] 2.2.1.1).
 const (
-	// CAVIDEO (0x0003), ClearCodec (0x0008), Progressive (0x0009) and Alpha
-	// (0x000C) are not decoded yet; they count as skipped.
+	// CAVIDEO (0x0003), Progressive (0x0009) and Alpha (0x000C) are not
+	// decoded yet; they count as skipped. ClearCodec is in codec_clear.go.
 	gfxCodecUncompressed uint16 = 0x0000
 	gfxCodecPlanar       uint16 = 0x000A
 	gfxCodecAVC420       uint16 = 0x000B
@@ -129,6 +129,7 @@ type gfxPipeline struct {
 	cache         map[uint16]*gfxCacheEntry
 	cacheBytes    int
 	framesDecoded uint32
+	clearCodec    *clearCodec // created on the first ClearCodec update
 }
 
 func newGFXPipeline() *gfxPipeline {
@@ -518,6 +519,7 @@ func (c *Client) gfxResetGraphics(r *wireReader) error {
 	}
 	clear(g.cache)
 	g.cacheBytes = 0
+	g.clearCodec = nil
 	if c.fb == nil || c.fb.Rect.Dx() != int(w) || c.fb.Rect.Dy() != int(h) {
 		c.fb = image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
 		if c.handler != nil {
@@ -784,6 +786,8 @@ func (c *Client) gfxWireToSurface1(r *wireReader) error {
 			return err
 		}
 		c.gfxBlit(s, dest, rgba)
+	case gfxCodecClearCodec:
+		c.gfxClearCodec(id, s, dest, data)
 	case gfxCodecAVC420:
 		c.gfxStats.avc420.Add(1)
 		stream, err := parseAVC420Stream(data)
