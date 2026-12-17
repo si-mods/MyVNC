@@ -29,7 +29,8 @@ type Session struct {
 	Screen      *ui.Bitmap // nil until the first update
 	CursorImage *ui.Bitmap // the remote cursor, nil for none
 	Hotspot     image.Point
-	Shown       *image.RGBA // what Screen shows; the read loop leaves it alone
+	Shown       *image.RGBA // what Screen shows; the read loop leaves it alone; nil for a YUV picture (Snapshot)
+	Presented   int64       // counts the pictures Screen has shown
 	// Media says how High Performance pictures come, as "HEVC 4:4:4
 	// 1920×1080", while they do; "" in Standard mode.
 	Media string
@@ -81,6 +82,8 @@ type Session struct {
 	rotation   atomic.Int32 // display rotation, degrees clockwise
 	disp       *image.RGBA  // reused rotated copy, UI thread
 	lastSrc    *image.RGBA  // the unrotated picture shown last, UI thread
+	lastYUV    *rdp.YUV420  // the YUV picture shown last instead, UI thread
+	yuvRGBA    *image.RGBA  // a YUV picture converted to rotate it, UI thread
 
 	// Run's goroutine.
 	imgs     [2]*image.RGBA
@@ -92,6 +95,8 @@ type Session struct {
 	fbSource *image.RGBA   // last complete immutable frame while fbStale is true
 	cover    cover         // of the framebuffer since a resize
 	free     chan struct{} // a token while imgs[back] is not shown
+	yuv      [2]rdp.YUV420 // RDP H.264 pictures for the UI (VideoFrame)
+	yuvBack  int
 	audio    *audioOut
 
 	muted      atomic.Bool // the audio plays silence
@@ -993,13 +998,16 @@ func (s *Session) SetRotation(deg int) {
 	s.post(func() {
 		if s.lastSrc != nil {
 			s.present(s.lastSrc)
+		} else if s.lastYUV != nil {
+			s.presentYUV(s.lastYUV)
 		}
 	})
 }
 
 // present uploads img to the UI, rotated as set. UI thread only.
 func (s *Session) present(img *image.RGBA) {
-	s.lastSrc = img
+	s.lastSrc, s.lastYUV = img, nil
+	s.Presented++
 	if deg := int(s.rotation.Load()); deg != 0 {
 		img = rotateImage(s.disp, img, deg)
 		s.disp = img

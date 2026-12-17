@@ -4,7 +4,6 @@ package main
 
 import (
 	"fmt"
-	"image"
 	"net"
 	"os"
 	"regexp"
@@ -32,7 +31,7 @@ type perfTest struct {
 	start, lastT time.Time
 	cpu0         time.Duration
 	upd0         int64
-	last         *image.RGBA
+	last         int64     // Session.Presented when last painted
 	gaps         []float64 // ms between frames painted
 	done         bool
 
@@ -104,13 +103,13 @@ func (p *perfTest) fail(err error) {
 }
 
 // painted notes a frame drawn, on the main thread.
-func (a *app) painted(t *tab, img *image.RGBA) {
+func (a *app) painted(t *tab, frame int64) {
 	p := a.perf
-	if p.done || img == p.last {
+	if p.done || frame == p.last {
 		return
 	}
 	now := time.Now()
-	p.last = img
+	p.last = frame
 	if p.start.IsZero() {
 		p.start, p.lastT, p.cpu0, p.upd0 = now, now, win32.ProcessCPU(), t.sess.Stats().Updates
 		time.AfterFunc(p.dur, func() { a.post(a.perfReport) })

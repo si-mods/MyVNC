@@ -12,15 +12,21 @@ import (
 // fakeH264 stands in for a platform H.264 decoder: each Decode hands out the
 // next queued picture, copied into the caller's planes as a real one does.
 type fakeH264 struct {
-	pics    []*YUV420
-	err     error
-	decoded int
-	closed  bool
+	pics     []*YUV420
+	err      error
+	scribble bool // a failing Decode overwrites the caller's luma first
+	decoded  int
+	closed   bool
 }
 
 func (f *fakeH264) Decode(au []byte, pic *YUV420) (bool, error) {
 	f.decoded++
 	if f.err != nil {
+		if f.scribble {
+			for i := range pic.Y {
+				pic.Y[i] = 0xEE
+			}
+		}
 		return false, f.err
 	}
 	if len(f.pics) == 0 {

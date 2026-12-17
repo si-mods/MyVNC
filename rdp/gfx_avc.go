@@ -13,6 +13,13 @@ import "image"
 type gfxVideoDecoder interface {
 	DecodeAVC420(surfaceID uint16, size image.Point, bitstream []byte, rects []image.Rectangle) (*image.RGBA, error)
 	DecodeAVC444(surfaceID uint16, size image.Point, frame gfxAVC444Frame) (*image.RGBA, error)
+	// DecodeAVC420YUV decodes as DecodeAVC420 does but converts nothing: it
+	// returns the picture, as Picture does, or nil when none came out.
+	DecodeAVC420YUV(surfaceID uint16, size image.Point, bitstream []byte) (*YUV420, error)
+	// Picture returns the last YUV420 picture of the surface, the main view
+	// for AVC444, or nil before one. It is valid until the surface's next
+	// decode; a failed or empty decode leaves it as it was.
+	Picture(surfaceID uint16) *YUV420
 	// DeleteSurface releases the decoder state of a deleted surface.
 	DeleteSurface(surfaceID uint16)
 }
