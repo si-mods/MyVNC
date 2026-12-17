@@ -173,6 +173,7 @@ type mft struct {
 	bt709      bool
 	haveOutput bool
 	hidden     bool    // no conversion
+	yuvDst     *YUV420 // DecodeYUV's destination; nil for RGBA
 	out        uintptr // the output buffer, see outputSample
 	outFor     uint32  // the output size out was made for
 	staging    uintptr // the ID3D11Texture2D pictures are read back through
@@ -497,6 +498,16 @@ func (d *mft) Decode(au []byte, t int64, hidden bool) ([]Frame, error) {
 	return d.drain(frames)
 }
 
+// DecodeYUV feeds au as Decode does and copies its picture into dst as
+// 4:2:0 planes, cropped to the visible area. NV12 holds the samples as
+// decoded, in the range the SPS signals, so nothing is converted.
+func (d *mft) DecodeYUV(au []byte, dst *YUV420) (bool, error) {
+	d.yuvDst = dst
+	defer func() { d.yuvDst = nil }()
+	frames, err := d.Decode(au, 0, false)
+	return len(frames) > 0, err
+}
+
 // outputSample is a new sample for the MFT to decode into, on a buffer
 // made once per output size and reused: a new 8 MB buffer per picture
 // costs the HEVC decoder some 2 ms of page faults. Each picture is copied
@@ -639,18 +650,25 @@ func (d *mft) convert(f Frame, base uintptr, pitch, length int) (Frame, error) {
 	}
 	data := unsafe.Slice((*byte)(native(base)), length)
 	vis := d.visible.Intersect(image.Rect(0, 0, d.frameW, d.frameH))
+	if d.yuvDst != nil {
+		if d.sub != subtypeNV12 {
+			return f, fmt.Errorf("mf: output %s is not 4:2:0", d.sub.fourCC())
+		}
+		yp, uv, err := nv12Planes(data, pitch, d.frameH, vis)
+		if err == nil {
+			copyNV12Area(d.yuvDst, yp, uv, pitch, vis)
+		}
+		return f, err
+	}
 	f.RGBA = image.NewRGBA(image.Rect(0, 0, vis.Dx(), vis.Dy()))
 	m := newYUV(d.bt709, d.fullRange)
 	switch d.sub {
 	case subtypeNV12:
-		planeH := d.frameH
-		if h := length * 2 / (3 * pitch); h >= vis.Max.Y && h < d.frameH+64 {
-			planeH = h
+		yp, uv, err := nv12Planes(data, pitch, d.frameH, vis)
+		if err != nil {
+			return f, err
 		}
-		if pitch*planeH+pitch*((vis.Max.Y+1)/2) > length {
-			return f, errors.New("mf: NV12 buffer is too small")
-		}
-		nv12ToRGBA(f.RGBA, data[:pitch*planeH], data[pitch*planeH:], pitch, vis.Min, m)
+		nv12ToRGBA(f.RGBA, yp, uv, pitch, vis.Min, m)
 	case subtypeAYUV:
 		if pitch*vis.Max.Y > length {
 			return f, errors.New("mf: AYUV buffer is too small")

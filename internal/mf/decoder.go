@@ -270,8 +270,8 @@ func (d *Decoder) DecodeHidden(au []byte, t int64) (int, error) {
 // into dst as 4:2:0 planes, the samples as decoded, without converting to
 // RGBA: for callers that convert or combine pictures themselves. It
 // reports false when no picture came out, and ErrNoYUV where the backend
-// cannot (only VideoToolbox can). A decoder used so gives no RGBA
-// pictures. There is no fallback to software on a GPU error here; the
+// cannot (VideoToolbox and Media Foundation's NV12 output can). A decoder
+// used so gives no RGBA pictures. There is no fallback to software on a GPU error here; the
 // caller sees the error.
 func (d *Decoder) DecodeYUV(au []byte, dst *YUV420) (bool, error) {
 	var ok bool

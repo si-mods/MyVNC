@@ -4,6 +4,7 @@ package mf
 
 import (
 	"bytes"
+	"image"
 	"testing"
 )
 
@@ -37,6 +38,69 @@ func TestCopyNV12(t *testing.T) {
 	}
 	if !bytes.Equal(dst.Cb, []byte{100, 101, 102, 110, 111, 112}) || !bytes.Equal(dst.Cr, []byte{200, 201, 202, 210, 211, 212}) {
 		t.Fatalf("Cb = %v, Cr = %v", dst.Cb, dst.Cr)
+	}
+}
+
+func TestNV12Area(t *testing.T) {
+	// A 9x7 area at (2, 2) of a 12x10 picture whose Y plane the decoder
+	// aligned to 12 rows, in rows of 13 bytes: Y = 16*row+col, Cb and Cr
+	// 100 and 200 plus 10*row+col of the chroma sample.
+	const pitch, frameH, alignedH = 13, 10, 12
+	data := make([]byte, pitch*alignedH+pitch*alignedH/2)
+	for y := range alignedH {
+		for x := range 12 {
+			data[y*pitch+x] = byte(16*y + x)
+		}
+	}
+	uvAt := pitch * alignedH
+	for y := range alignedH / 2 {
+		for x := range 6 {
+			data[uvAt+y*pitch+2*x] = byte(100 + 10*y + x)
+			data[uvAt+y*pitch+2*x+1] = byte(200 + 10*y + x)
+		}
+	}
+	vis := image.Rect(2, 2, 11, 9)
+	yp, uv, err := nv12Planes(data, pitch, frameH, vis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(yp) != pitch*alignedH {
+		t.Fatalf("Y plane of %d bytes, want %d", len(yp), pitch*alignedH)
+	}
+	dst := &YUV420{Y: make([]byte, 0, 256), Cb: make([]byte, 0, 64), Cr: make([]byte, 0, 64)}
+	keep := &dst.Y[:1][0]
+	copyNV12Area(dst, yp, uv, pitch, vis)
+	if dst.Width != 9 || dst.Height != 7 || dst.YStride != 9 || dst.CStride != 5 || len(dst.Cb) != 20 {
+		t.Fatalf("geometry %dx%d strides %d, %d, chroma %d", dst.Width, dst.Height, dst.YStride, dst.CStride, len(dst.Cb))
+	}
+	if &dst.Y[0] != keep {
+		t.Fatalf("Y plane reallocated although large enough")
+	}
+	for y := range 7 {
+		for x := range 9 {
+			if got, want := dst.Y[y*9+x], byte(16*(y+2)+x+2); got != want {
+				t.Fatalf("Y(%d,%d) = %d, want %d", x, y, got, want)
+			}
+		}
+	}
+	for y := range 4 {
+		for x := range 5 {
+			if got, want := dst.Cb[y*5+x], byte(100+10*(y+1)+x+1); got != want {
+				t.Fatalf("Cb(%d,%d) = %d, want %d", x, y, got, want)
+			}
+			if got, want := dst.Cr[y*5+x], byte(200+10*(y+1)+x+1); got != want {
+				t.Fatalf("Cr(%d,%d) = %d, want %d", x, y, got, want)
+			}
+		}
+	}
+	// Without the aligned rows the planes split at frameH; a buffer too
+	// short for vis is refused.
+	short := data[:pitch*frameH+pitch*frameH/2]
+	if yp, _, err := nv12Planes(short, pitch, frameH, vis); err != nil || len(yp) != pitch*frameH {
+		t.Fatalf("unaligned: %d bytes, %v", len(yp), err)
+	}
+	if _, _, err := nv12Planes(data[:pitch*frameH+pitch*3], pitch, frameH, vis); err == nil {
+		t.Fatal("a buffer without the chroma rows vis needs is accepted")
 	}
 }
 
@@ -157,7 +221,7 @@ func (f *yuvFake) DecodeYUV(au []byte, dst *YUV420) (bool, error) {
 }
 
 func TestDecodeYUV(t *testing.T) {
-	// A Media Foundation MFT gives RGBA only.
+	// A backend without DecodeYUV gives RGBA only.
 	withFakes(t, nil, "", "")
 	d, err := NewDecoder(H264, Software)
 	if err != nil {

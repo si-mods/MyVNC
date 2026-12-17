@@ -6,6 +6,7 @@
 // interval.
 //
 //	rdpprobe -addr host[:port] [-user NAME] [-size WxH] [-seconds N] [-refresh 500ms] [-json]
+//	         [-gfx null|mf] [-png FILE] [-settle 1s]
 //
 // The password comes from RDPPROBE_PASSWORD, else from the credential store
 // the app uses (key "password host:port"). It is never printed.
@@ -18,6 +19,7 @@ import (
 	"flag"
 	"fmt"
 	"image"
+	"image/png"
 	"log/slog"
 	"net"
 	"os"
@@ -27,7 +29,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/rdp"
+	"github.com/si-mods/MyVNC/viewer"
 )
 
 // probe is the rdp.Handler; it only counts.
@@ -106,7 +110,9 @@ func main() {
 	refresh := flag.Duration("refresh", 500*time.Millisecond, "interval of full-screen Refresh Rect requests (0: none)")
 	asJSON := flag.Bool("json", false, "print the result as JSON")
 	startMenu := flag.Duration("startmenu", 0, "press the Windows key at this interval to open and close the Start menu, a changing workload (0: off)")
-	gfx := flag.Bool("gfx", false, "offer the graphics pipeline with a null H.264 decoder (measures the server's H.264 stream, not decoding)")
+	gfx := flag.String("gfx", "", `offer the graphics pipeline: "null" with a null H.264 decoder (measures the server's H.264 stream, not decoding), "mf" with the platform's decoder (Media Foundation, VideoToolbox); "" off`)
+	pngPath := flag.String("png", "", "write the final framebuffer to this PNG file")
+	settle := flag.Duration("settle", time.Second, "with -png: after the measurement, send no input for this long before the capture, so the screen is stable")
 	flag.Parse()
 	if *addr == "" {
 		flag.Usage()
@@ -134,8 +140,21 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "rdpprobe: password source: %s\n", source)
 
-	if *gfx {
+	switch *gfx {
+	case "":
+		rdp.SetH264Decoder(nil) // the viewer registers its decoder on macOS
+	case "null":
 		rdp.SetH264Decoder(func() (rdp.H264Decoder, error) { return &nullH264{}, nil })
+	case "mf":
+		mf.SetLogger(debugLogger())
+		d, err := viewer.OpenMFH264()
+		if err != nil {
+			fatal("-gfx mf: %v", err)
+		}
+		d.Close()
+		rdp.SetH264Decoder(viewer.OpenMFH264)
+	default:
+		fatal("bad -gfx %q: want null or mf", *gfx)
 	}
 	p := &probe{w: w, h: h}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -166,7 +185,7 @@ func main() {
 		defer tk.Stop()
 		menuTick = tk.C
 	}
-	refreshes := 0
+	refreshes, ended := 0, false
 loop:
 	for {
 		select {
@@ -181,6 +200,7 @@ loop:
 			_ = c.KeyEventCode(superCode, superL, false)
 		case err := <-runErr:
 			fmt.Fprintf(os.Stderr, "rdpprobe: session ended early: %v\n", err)
+			ended = true
 			break loop
 		case <-end:
 			break loop
@@ -212,8 +232,14 @@ loop:
 		"update_interval_p95_ms": float64(pct(gaps, 0.95)) / 1e6,
 		"cpu_s":                  cpu.Seconds(), "cpu_percent_of_one_core": cpu.Seconds() / secs * 100,
 	}
-	if *gfx {
+	if *gfx != "" {
 		res["gfx"] = c.GFXStats()
+	}
+	if *pngPath != "" {
+		if err := capture(c, runErr, ended, *settle, *pngPath); err != nil {
+			fatal("png: %v", err)
+		}
+		res["png"] = *pngPath
 	}
 	if fse > 0 {
 		res["decode_ms_per_fullscreen"] = float64(decNs) / 1e6 / fse
@@ -235,6 +261,39 @@ loop:
 		res["update_interval_p50_ms"], res["update_interval_p95_ms"])
 	fmt.Printf("dirty pixels      %d = %.1f full-screen equivalents, %.2f/s\n", dirty, fse, fse/secs)
 	fmt.Printf("process CPU       %.2f s = %.0f%% of one core\n", cpu.Seconds(), res["cpu_percent_of_one_core"])
+	if *pngPath != "" {
+		fmt.Printf("framebuffer       %s\n", *pngPath)
+	}
+}
+
+// capture waits settle with no input sent, ends the session and writes its
+// framebuffer to path. Run draws into the framebuffer, so it is read only
+// once Run has returned.
+func capture(c *rdp.Client, runErr <-chan error, ended bool, settle time.Duration, path string) error {
+	if !ended {
+		select {
+		case <-time.After(settle):
+		case <-runErr:
+			ended = true
+		}
+	}
+	c.Close()
+	if !ended {
+		<-runErr
+	}
+	fb := c.Framebuffer()
+	if fb == nil {
+		return fmt.Errorf("no framebuffer")
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err := png.Encode(f, fb); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // nullH264 stands in for a hardware decoder: it decodes nothing and gives a

@@ -3,6 +3,7 @@
 package mf
 
 import (
+	"errors"
 	"image"
 	"runtime"
 	"sync"
@@ -230,6 +231,30 @@ func copyNV12(dst *YUV420, yp []byte, yPitch int, uv []byte, uvPitch int, w, h i
 			cb[x], cr[x] = row[2*x], row[2*x+1]
 		}
 	}
+}
+
+// nv12Planes splits a contiguous NV12 buffer, rows pitch bytes apart, into
+// its Y and CbCr planes. The Y plane has frameH rows, or more when the
+// buffer's length shows the decoder aligned it; vis must lie in the planes.
+func nv12Planes(data []byte, pitch, frameH int, vis image.Rectangle) (yp, uv []byte, err error) {
+	if pitch <= 0 {
+		return nil, nil, errors.New("mf: NV12 buffer has no rows")
+	}
+	planeH := frameH
+	if h := len(data) * 2 / (3 * pitch); h >= vis.Max.Y && h < frameH+64 {
+		planeH = h
+	}
+	if pitch*planeH+pitch*((vis.Max.Y+1)/2) > len(data) {
+		return nil, nil, errors.New("mf: NV12 buffer is too small")
+	}
+	return data[:pitch*planeH], data[pitch*planeH:], nil
+}
+
+// copyNV12Area copies the area vis of the NV12 planes yp and uv, rows
+// pitch bytes apart, into dst. vis starts on even coordinates, as H.264
+// crops 4:2:0 pictures.
+func copyNV12Area(dst *YUV420, yp, uv []byte, pitch int, vis image.Rectangle) {
+	copyNV12(dst, yp[vis.Min.Y*pitch+vis.Min.X:], pitch, uv[vis.Min.Y/2*pitch+vis.Min.X&^1:], pitch, vis.Dx(), vis.Dy())
 }
 
 func growBytes(b []byte, n int) []byte {
