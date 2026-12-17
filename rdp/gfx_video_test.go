@@ -185,6 +185,31 @@ func TestYUVPixelSpecMatrix(t *testing.T) {
 	}
 }
 
+// convertAVC decodes f as surface 1 with d and converts its rects into
+// out, as the client's RGBA path does.
+func convertAVC(d *avcDecoder, out *image.RGBA, f gfxAVC444Frame, mode VideoMode) error {
+	ok, err := d.Decode(1, out.Rect.Size(), f)
+	if err != nil || !ok {
+		if err == nil {
+			err = errNoPicture
+		}
+		return err
+	}
+	main, aux := d.Pictures(1)
+	var luma, chroma []image.Rectangle
+	if f.lc != 2 {
+		luma = f.luma.rects
+	}
+	if f.lc != 1 {
+		chroma = f.chroma.rects
+	}
+	return drawVideo(out, mode, main, aux, luma, chroma)
+}
+
+func avc420Of(bitstream []byte, rects ...image.Rectangle) gfxAVC444Frame {
+	return gfxAVC444Frame{lc: 1, luma: gfxAVC420Stream{rects: rects, bitstream: bitstream}}
+}
+
 // The decoder pads pictures to whole macroblocks: the output is cropped to
 // the surface and only region rects are converted.
 func TestAVC420CropsToSurfaceAndRects(t *testing.T) {
@@ -192,12 +217,9 @@ func TestAVC420CropsToSurfaceAndRects(t *testing.T) {
 	dec := &fakeH264{pics: []*YUV420{packMain(src)}}
 	d := newAVCDecoder(func() (H264Decoder, error) { return dec, nil })
 	rects := []image.Rectangle{image.Rect(3, 5, 17, 11), image.Rect(20, 20, 40, 40)}
-	out, err := d.DecodeAVC420(1, image.Pt(30, 26), []byte{1}, rects)
-	if err != nil || out == nil {
-		t.Fatalf("DecodeAVC420: %v, %v", out, err)
-	}
-	if out.Rect != image.Rect(0, 0, 30, 26) {
-		t.Fatalf("frame bounds %v, want the 30x26 surface", out.Rect)
+	out := image.NewRGBA(image.Rect(0, 0, 30, 26))
+	if err := convertAVC(d, out, avc420Of([]byte{1}, rects...), VideoAVC420); err != nil {
+		t.Fatalf("AVC420: %v", err)
 	}
 	for y := range 26 {
 		for x := range 30 {
@@ -217,9 +239,9 @@ func TestAVC420CropsToSurfaceAndRects(t *testing.T) {
 func testAVC444Recombine(t *testing.T, v2 bool) {
 	const w, h = 32, 32
 	src := randomYUV444(w, h, 7)
-	aux := packAuxV1(src)
+	aux, mode := packAuxV1(src), VideoAVC444v1
 	if v2 {
-		aux = packAuxV2(src)
+		aux, mode = packAuxV2(src), VideoAVC444v2
 	}
 	dec := &fakeH264{pics: []*YUV420{packMain(src), aux}}
 	d := newAVCDecoder(func() (H264Decoder, error) { return dec, nil })
@@ -230,9 +252,9 @@ func testAVC444Recombine(t *testing.T, v2 bool) {
 	f := gfxAVC444Frame{v2: v2, lc: 0,
 		luma:   gfxAVC420Stream{rects: all, bitstream: []byte{1}},
 		chroma: gfxAVC420Stream{rects: []image.Rectangle{chroma}, bitstream: []byte{2}}}
-	out, err := d.DecodeAVC444(1, image.Pt(w, h), f)
-	if err != nil || out == nil {
-		t.Fatalf("DecodeAVC444: %v, %v", out, err)
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	if err := convertAVC(d, out, f, mode); err != nil {
+		t.Fatalf("AVC444: %v", err)
 	}
 	if dec.decoded != 2 {
 		t.Fatalf("%d subframes decoded, want both through one decoder", dec.decoded)
@@ -268,12 +290,12 @@ func TestAVC444SplitSubframes(t *testing.T) {
 	dec := &fakeH264{pics: []*YUV420{packMain(src), packAuxV2(src)}}
 	d := newAVCDecoder(func() (H264Decoder, error) { return dec, nil })
 	all := []image.Rectangle{image.Rect(0, 0, w, h)}
-	out, err := d.DecodeAVC444(1, image.Pt(w, h), gfxAVC444Frame{v2: true, lc: 1, luma: gfxAVC420Stream{rects: all}})
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	err := convertAVC(d, out, gfxAVC444Frame{v2: true, lc: 1, luma: gfxAVC420Stream{rects: all}}, VideoAVC444v2)
 	if err != nil || pixelAt(out, 2, 2) != src.want420(2, 2) {
 		t.Fatalf("LC=1: %v, (2,2) = %v, want %v", err, pixelAt(out, 2, 2), src.want420(2, 2))
 	}
-	out, err = d.DecodeAVC444(1, image.Pt(w, h), gfxAVC444Frame{v2: true, lc: 2, chroma: gfxAVC420Stream{rects: all}})
-	if err != nil {
+	if err := convertAVC(d, out, gfxAVC444Frame{v2: true, lc: 2, chroma: gfxAVC420Stream{rects: all}}, VideoAVC444v2); err != nil {
 		t.Fatalf("LC=2: %v", err)
 	}
 	for y := range h {
@@ -287,7 +309,7 @@ func TestAVC444SplitSubframes(t *testing.T) {
 	// A chroma subframe with no main view to combine with is skipped.
 	dec2 := &fakeH264{pics: []*YUV420{packAuxV2(src)}}
 	d2 := newAVCDecoder(func() (H264Decoder, error) { return dec2, nil })
-	if _, err := d2.DecodeAVC444(1, image.Pt(w, h), gfxAVC444Frame{v2: true, lc: 2, chroma: gfxAVC420Stream{rects: all}}); !errors.Is(err, errNoPicture) {
+	if _, err := d2.Decode(1, image.Pt(w, h), gfxAVC444Frame{v2: true, lc: 2, chroma: gfxAVC420Stream{rects: all}}); !errors.Is(err, errNoPicture) {
 		t.Fatalf("LC=2 without a main view: %v, want errNoPicture", err)
 	}
 }
@@ -303,14 +325,14 @@ func TestAVCDecoderPerSurfaceLifecycle(t *testing.T) {
 	})
 	sz := image.Pt(16, 16)
 	for _, id := range []uint16{1, 2, 1} {
-		if _, err := d.DecodeAVC420(id, sz, []byte{1}, nil); err != nil {
+		if _, err := d.Decode(id, sz, avc420Of([]byte{1})); err != nil {
 			t.Fatalf("surface %d: %v", id, err)
 		}
 	}
 	if len(opened) != 2 || opened[0].decoded != 2 || opened[1].decoded != 1 {
 		t.Fatalf("decoders opened %d, want 2 (one per surface)", len(opened))
 	}
-	if _, err := d.DecodeAVC420(1, image.Pt(32, 16), []byte{1}, nil); err != nil {
+	if _, err := d.Decode(1, image.Pt(32, 16), avc420Of([]byte{1})); err != nil {
 		t.Fatal(err)
 	}
 	if len(opened) != 3 || !opened[0].closed || opened[1].closed {
@@ -323,7 +345,7 @@ func TestAVCDecoderPerSurfaceLifecycle(t *testing.T) {
 	}
 
 	failing := newAVCDecoder(func() (H264Decoder, error) { return nil, errors.New("no decoder") })
-	if _, err := failing.DecodeAVC420(1, sz, nil, nil); err == nil {
+	if _, err := failing.Decode(1, sz, avc420Of(nil)); err == nil {
 		t.Fatalf("an open failure was not reported")
 	}
 }

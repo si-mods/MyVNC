@@ -504,34 +504,27 @@ func withVideoDecoder(t *testing.T) {
 	t.Cleanup(func() { newGFXVideoDecoder = saved })
 }
 
+// fakeVideoDecoder gives the same picture, pic, for every update, or none
+// while pic is nil.
 type fakeVideoDecoder struct {
-	fill    color.RGBA
+	pic     *YUV420
+	main    *picture
 	calls   int
 	deleted []uint16
 }
 
-func (f *fakeVideoDecoder) frame(rects []image.Rectangle) *image.RGBA {
+func (f *fakeVideoDecoder) Decode(uint16, image.Point, gfxAVC444Frame) (bool, error) {
 	f.calls++
-	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
-	for i := 0; i < len(img.Pix); i += 4 {
-		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = f.fill.R, f.fill.G, f.fill.B, 0x80
+	if f.pic == nil {
+		return false, nil
 	}
-	return img
+	if f.main == nil {
+		f.main = NewPlanesPicture(f.pic).p
+	}
+	return true, nil
 }
 
-func (f *fakeVideoDecoder) DecodeAVC420(_ uint16, _ image.Point, _ []byte, rects []image.Rectangle) (*image.RGBA, error) {
-	return f.frame(rects), nil
-}
-
-func (f *fakeVideoDecoder) DecodeAVC444(_ uint16, _ image.Point, fr gfxAVC444Frame) (*image.RGBA, error) {
-	return f.frame(nil), nil
-}
-
-func (f *fakeVideoDecoder) DecodeAVC420YUV(uint16, image.Point, []byte) (*YUV420, error) {
-	return nil, nil
-}
-
-func (f *fakeVideoDecoder) Picture(uint16) *YUV420 { return nil }
+func (f *fakeVideoDecoder) Pictures(uint16) (main, aux *picture) { return f.main, nil }
 
 func (f *fakeVideoDecoder) DeleteSurface(id uint16) { f.deleted = append(f.deleted, id) }
 
@@ -543,21 +536,22 @@ func TestGFXAVC420Decoder(t *testing.T) {
 	if st := c.GFXStats(); st.AVC420 != 1 || st.Skipped != 1 {
 		t.Fatalf("without decoder: stats %+v", st)
 	}
-	if got := c.fb.RGBAAt(5, 5); got == gfxGreen {
+	src := randomYUV444(16, 16, 9)
+	if got := pixelAt(c.fb, 5, 5); got == src.want420(5, 5) {
 		t.Fatalf("surface changed without a decoder")
 	}
 
-	dec := &fakeVideoDecoder{fill: gfxGreen}
+	dec := &fakeVideoDecoder{pic: packMain(src)}
 	c.gfx.video = dec
 	mustGFX(t, c, gfxStartFrame(2), gfxWireToSurface1(1, gfxCodecAVC420, image.Rect(0, 0, 16, 16), data), gfxEndFrame(2))
 	if dec.calls != 1 {
 		t.Fatalf("decoder calls = %d", dec.calls)
 	}
-	if got := c.fb.RGBAAt(5, 5); got != gfxGreen {
-		t.Fatalf("fb(5,5) = %v, want opaque green", got)
+	if got := pixelAt(c.fb, 5, 5); got != src.want420(5, 5) {
+		t.Fatalf("fb(5,5) = %v, want %v", got, src.want420(5, 5))
 	}
-	if got := c.fb.RGBAAt(8, 8); got == gfxGreen {
-		t.Fatalf("pixel outside region rects was copied")
+	if got := pixelAt(c.fb, 8, 8); got == src.want420(8, 8) {
+		t.Fatalf("pixel outside region rects was converted")
 	}
 	mustGFX(t, c, gfxTestPDU(gfxCmdDeleteSurface, func(w *wireWriter) { w.u16le(1) }))
 	if len(dec.deleted) != 1 || dec.deleted[0] != 1 {

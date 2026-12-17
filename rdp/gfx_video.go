@@ -8,7 +8,8 @@ import (
 )
 
 // H.264 surface decoding for the graphics pipeline ([MS-RDPEGFX] 3.3.8.3):
-// one H.264 decoder per surface, its 4:2:0 pictures converted to RGBA here.
+// one H.264 decoder per surface, its 4:2:0 pictures converted to RGBA here
+// or handed to a VideoFrameHandler as they are.
 
 // H264Decoder decodes one H.264 stream given as Annex B access units.
 type H264Decoder interface {
@@ -34,26 +35,30 @@ type YUV420 struct {
 func (p *YUV420) ToRGBA(dst *image.RGBA) { yuv420ToRGBA(dst, p, dst.Rect) }
 
 // VideoFrameHandler is an optional Handler extension that shows graphics
-// pipeline H.264 pictures without converting them to RGBA. While the output
-// is one unscaled surface the size of the desktop whose every block came
-// from AVC420 pictures, a frame that decodes a picture hands it to
-// VideoFrame, on Run's goroutine, in place of Updated and UpdateDone, and
-// Framebuffer falls behind. Once a frame is not such, the client converts
-// the last picture into the framebuffer and reports the whole desktop as
+// pipeline H.264 without converting it to RGBA. While the output is one
+// unscaled surface the size of the desktop whose every block came from
+// H.264 (AVC420 or AVC444), a frame of H.264 alone goes to VideoFrame, on
+// Run's goroutine, in place of Updated and UpdateDone, and Framebuffer
+// falls behind. Once a frame is not such, the client converts what the
+// handler showed into the framebuffer and reports the whole desktop as
 // Updated.
 //
-// pic is valid only during the call, as the decoder reuses its planes: the
-// handler copies what it keeps. Its samples are full-range BT.709, and it
-// can be larger than size, the desktop's, which it is cropped to. A false
-// return says the handler cannot show pictures so; the client then stops
-// calling VideoFrame.
+// updates are the frame's surface commands in decode order, to draw over
+// the desktop the last VideoFrame left; the first frame after the client
+// reported Updated redraws all of it (img.Updates). img is the desktop
+// after the frame as the client would convert it (VideoImage.RGBA), for a
+// handler that cannot keep what it drew, as for a snapshot. Both are valid
+// only during the call: the handler retains the pictures and the image it
+// keeps. A false return says the handler cannot show H.264 so; the client
+// then stops calling VideoFrame.
 type VideoFrameHandler interface {
-	VideoFrame(pic *YUV420, size image.Point) bool
+	VideoFrame(updates []VideoUpdate, img *VideoImage) bool
 }
 
 // SetH264Decoder makes the graphics pipeline decode H.264 surface updates
 // with decoders from open, one per surface, and so offers the pipeline to
-// servers. Call it before Dial; nil turns H.264, and the pipeline, off.
+// servers. Call it before Dial; nil turns H.264, and the pipeline, off. A
+// decoder that is an H264BufferDecoder leaves its pictures in its buffers.
 func SetH264Decoder(open func() (H264Decoder, error)) {
 	if open == nil {
 		newGFXVideoDecoder = nil
@@ -64,28 +69,50 @@ func SetH264Decoder(open func() (H264Decoder, error)) {
 
 var errNoPicture = errors.New("rdp gfx: the H.264 decoder gave no picture")
 
-// avcSurface is the video state of one surface. Memory: the RGBA output
-// plus three YUV pictures, about 17 MB for a 1920x1080 surface; all are
-// reused from frame to frame.
+// avcSurface is the video state of one surface: its decoder and its last
+// main (YUV420 subframe) and auxiliary (Chroma420 subframe) pictures.
+// Memory for 1920x1080 in planes: about 3 MB a picture, which a pool
+// reuses from frame to frame.
 type avcSurface struct {
 	size      image.Point
 	dec       H264Decoder
-	main, aux YUV420 // the last luma (YUV420) and chroma (Chroma420) pictures
-	spare     YUV420 // decodes the next main, so a failure leaves main whole
-	hasMain   bool
-	out       *image.RGBA // surface-sized; only region rects are written
+	buf       H264BufferDecoder // dec, when it leaves pictures in buffers
+	pool      picturePool
+	main, aux *picture
 }
 
-// decodeMain decodes a YUV420 subframe into the spare picture and makes it
-// main when a picture came out.
-func (s *avcSurface) decodeMain(au []byte) (bool, error) {
-	ok, err := s.dec.Decode(au, &s.spare)
-	if err != nil || !ok {
-		return false, err
+// decode decodes au into a new picture, one reference the caller's; nil
+// when none came out. A failure leaves the surface's pictures whole.
+func (s *avcSurface) decode(au []byte) (*picture, error) {
+	if s.buf != nil {
+		b, ok, err := s.buf.DecodeBuffer(au)
+		if err != nil || !ok {
+			return nil, err
+		}
+		p := s.pool.get()
+		p.buf = b
+		return p, nil
 	}
-	s.main, s.spare = s.spare, s.main
-	s.hasMain = true
-	return true, nil
+	p := s.pool.get()
+	ok, err := s.dec.Decode(au, &p.yuv)
+	if err != nil || !ok {
+		p.release()
+		return nil, err
+	}
+	return p, nil
+}
+
+func replacePicture(dst **picture, p *picture) {
+	if *dst != nil {
+		(*dst).release()
+	}
+	*dst = p
+}
+
+func (s *avcSurface) close() {
+	replacePicture(&s.main, nil)
+	replacePicture(&s.aux, nil)
+	s.dec.Close()
 }
 
 // avcDecoder is the gfxVideoDecoder over per-surface H264Decoders.
@@ -110,92 +137,65 @@ func (d *avcDecoder) surface(id uint16, size image.Point) (*avcSurface, error) {
 	if err != nil {
 		return nil, err
 	}
-	s = &avcSurface{size: size, dec: dec, out: image.NewRGBA(image.Rectangle{Max: size})}
+	s = &avcSurface{size: size, dec: dec}
+	s.buf, _ = dec.(H264BufferDecoder)
 	d.surfaces[id] = s
 	return s, nil
 }
 
 func (d *avcDecoder) DeleteSurface(id uint16) {
 	if s := d.surfaces[id]; s != nil {
-		s.dec.Close()
+		s.close()
 		delete(d.surfaces, id)
 	}
 }
 
-func (d *avcDecoder) DecodeAVC420(id uint16, size image.Point, bitstream []byte, rects []image.Rectangle) (*image.RGBA, error) {
+// Decode decodes both subframes with the surface's one decoder, as they
+// are one H.264 stream ([MS-RDPEGFX] 2.2.4.5); AVC420 has the luma one
+// alone (lc 1). Luma rects draw from the main picture; chroma rects
+// combine the last main picture with the new auxiliary one.
+func (d *avcDecoder) Decode(id uint16, size image.Point, f gfxAVC444Frame) (bool, error) {
 	s, err := d.surface(id, size)
 	if err != nil {
-		return nil, err
-	}
-	ok, err := s.decodeMain(bitstream)
-	if err != nil || !ok {
-		return nil, err
-	}
-	for _, r := range rects {
-		yuv420ToRGBA(s.out, &s.main, r)
-	}
-	return s.out, nil
-}
-
-func (d *avcDecoder) DecodeAVC420YUV(id uint16, size image.Point, bitstream []byte) (*YUV420, error) {
-	s, err := d.surface(id, size)
-	if err != nil {
-		return nil, err
-	}
-	ok, err := s.decodeMain(bitstream)
-	if err != nil || !ok {
-		return nil, err
-	}
-	return &s.main, nil
-}
-
-func (d *avcDecoder) Picture(id uint16) *YUV420 {
-	if s := d.surfaces[id]; s != nil && s.hasMain {
-		return &s.main
-	}
-	return nil
-}
-
-// DecodeAVC444 decodes both subframes with the surface's one decoder, as
-// they are one H.264 stream ([MS-RDPEGFX] 2.2.4.5). Luma rects convert as
-// YUV420p from the main view; chroma rects combine the last main view with
-// the new auxiliary view into 4:4:4 ([MS-RDPEGFX] 3.3.8.3.2, 3.3.8.3.3).
-func (d *avcDecoder) DecodeAVC444(id uint16, size image.Point, f gfxAVC444Frame) (*image.RGBA, error) {
-	s, err := d.surface(id, size)
-	if err != nil {
-		return nil, err
+		return false, err
 	}
 	if f.lc != 2 {
-		ok, err := s.decodeMain(f.luma.bitstream)
+		p, err := s.decode(f.luma.bitstream)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-		if !ok {
+		if p == nil {
 			// Before the first keyframe nothing decodes; the server
 			// sends one, so this is no failure.
-			return nil, nil
+			return false, nil
 		}
+		replacePicture(&s.main, p)
 	}
 	if f.lc != 1 {
-		ok, err := s.dec.Decode(f.chroma.bitstream, &s.aux)
+		p, err := s.decode(f.chroma.bitstream)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-		if !ok && f.lc == 2 {
-			return nil, nil
+		if p == nil && f.lc == 2 {
+			return false, nil
 		}
-		if !ok || !s.hasMain {
-			// Chroma rects need both views: skip the update.
-			return nil, errNoPicture
+		if p == nil || s.main == nil {
+			// Chroma rects need both pictures: skip the update.
+			if p != nil {
+				p.release()
+			}
+			return false, errNoPicture
 		}
+		replacePicture(&s.aux, p)
 	}
-	for _, r := range f.luma.rects {
-		yuv420ToRGBA(s.out, &s.main, r)
+	return true, nil
+}
+
+func (d *avcDecoder) Pictures(id uint16) (main, aux *picture) {
+	if s := d.surfaces[id]; s != nil {
+		return s.main, s.aux
 	}
-	for _, r := range f.chroma.rects {
-		yuv444ToRGBA(s.out, &s.main, &s.aux, r, f.v2)
-	}
-	return s.out, nil
+	return nil, nil
 }
 
 // Full-range BT.709 YUV to RGB with the integer coefficients of

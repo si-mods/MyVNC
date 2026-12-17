@@ -3,6 +3,7 @@
 package rdp
 
 import (
+	"bytes"
 	"image"
 	"slices"
 	"sync/atomic"
@@ -97,21 +98,36 @@ type gfxSurface struct {
 	dirty         []image.Rectangle
 	prog          *progSurface // RemoteFX Progressive tiles; nil until the first update
 
-	// For H.264 pictures shown without RGBA (VideoFrameHandler): video
-	// marks the gfxVideoBlock-sided blocks whose pixels came last from an
-	// AVC420 picture, and mixed counts the others. lagging says pix lacks
-	// the surface's last AVC420 picture, which only the handler showed;
-	// gfxSyncVideo converts it before anything uses pix. newPicture says
-	// the current frame decoded that picture.
-	video      []bool
-	mixed      int
-	lagging    bool
-	newPicture bool
+	// For H.264 shown without RGBA (VideoFrameHandler): video tells, for
+	// each gfxVideoBlock-sided block, where its pixels came from last:
+	// blockLuma, a main picture as 4:2:0, blockChroma, an AVC444 pair in
+	// the chromaV2 layout, or else blockOther, which mixed counts. lagging
+	// says pix lacks video the handler showed or is to show: gfxSyncVideo
+	// converts the last pictures into it before anything uses pix. queued
+	// are the frame's updates for the handler, in decode order; shown
+	// says the handler shows the surface as of the last frame.
+	video    []uint8
+	spare    []uint8 // the next video, while an update decodes
+	mixed    int
+	chromaV2 bool
+	lagging  bool
+	shown    bool
+	queued   []VideoUpdate
+	chroma   []image.Rectangle // the blockChroma blocks, while chromaOK
+	chromaOK bool
+	runs     [2][][3]int // chromaRects' rows of runs
 }
 
 // gfxVideoBlock is the side of the blocks a surface tracks the origin of its
-// pixels in: a block counts as video only once one AVC420 rect covers it.
+// pixels in: a block counts as video only once one H.264 rect covers it.
 const gfxVideoBlock = 16
+
+// Origins of a block's pixels (gfxSurface.video).
+const (
+	blockOther uint8 = iota
+	blockLuma
+	blockChroma
+)
 
 func newGFXSurface(w, h int, format uint8) *gfxSurface {
 	n := ((w + gfxVideoBlock - 1) / gfxVideoBlock) * ((h + gfxVideoBlock - 1) / gfxVideoBlock)
@@ -120,48 +136,187 @@ func newGFXSurface(w, h int, format uint8) *gfxSurface {
 		height: h,
 		format: format,
 		pix:    make([]byte, w*h*4),
-		video:  make([]bool, n),
+		video:  make([]uint8, n),
 		mixed:  n,
 	}
 }
 
 func (s *gfxSurface) bounds() image.Rectangle { return image.Rect(0, 0, s.width, s.height) }
 
-// setVideo marks the blocks r touches as not video (on false), or the blocks
-// r covers whole as video (on true).
-func (s *gfxSurface) setVideo(r image.Rectangle, on bool) {
+// markBlocks sets the origin of the blocks of video that r draws to o and
+// returns mixed updated: a block r covers whole comes from o, one it
+// covers in part only when it came from o already, else from several
+// origins, blockOther.
+func (s *gfxSurface) markBlocks(video []uint8, mixed int, r image.Rectangle, o uint8) int {
 	r = r.Intersect(s.bounds())
 	if r.Empty() {
+		return mixed
+	}
+	const b = gfxVideoBlock
+	cols := (s.width + b - 1) / b
+	// The blocks r touches, and those it covers whole: a block the
+	// surface's edge cuts is whole once r reaches the edge.
+	bx0, by0, bx1, by1 := r.Min.X/b, r.Min.Y/b, (r.Max.X+b-1)/b, (r.Max.Y+b-1)/b
+	fx0, fy0, fx1, fy1 := (r.Min.X+b-1)/b, (r.Min.Y+b-1)/b, r.Max.X/b, r.Max.Y/b
+	if r.Max.X == s.width {
+		fx1 = bx1
+	}
+	if r.Max.Y == s.height {
+		fy1 = by1
+	}
+	set := func(row []uint8, bx int, whole bool) {
+		old, next := row[bx], o
+		if old != o && !whole {
+			next = blockOther
+		}
+		if old == next {
+			return
+		}
+		if old == blockOther {
+			mixed--
+		} else if next == blockOther {
+			mixed++
+		}
+		row[bx] = next
+	}
+	for by := by0; by < by1; by++ {
+		row := video[by*cols : (by+1)*cols]
+		if by < fy0 || by >= fy1 || fx0 >= fx1 {
+			for bx := bx0; bx < bx1; bx++ {
+				set(row, bx, false)
+			}
+			continue
+		}
+		for bx := bx0; bx < fx0; bx++ {
+			set(row, bx, false)
+		}
+		whole := row[fx0:fx1]
+		mixed -= bytes.Count(whole, []byte{blockOther})
+		fill(whole, o)
+		for bx := fx1; bx < bx1; bx++ {
+			set(row, bx, false)
+		}
+	}
+	return mixed
+}
+
+// fill sets every byte of b to v.
+func fill(b []byte, v byte) {
+	if len(b) == 0 {
 		return
 	}
-	cols := (s.width + gfxVideoBlock - 1) / gfxVideoBlock
-	for by := r.Min.Y / gfxVideoBlock; by*gfxVideoBlock < r.Max.Y; by++ {
-		for bx := r.Min.X / gfxVideoBlock; bx*gfxVideoBlock < r.Max.X; bx++ {
-			i := by*cols + bx
-			if s.video[i] == on {
-				continue
-			}
-			if on {
-				b := image.Rect(bx*gfxVideoBlock, by*gfxVideoBlock, (bx+1)*gfxVideoBlock, (by+1)*gfxVideoBlock)
-				if !b.Intersect(s.bounds()).In(r) {
-					continue
-				}
-				s.mixed--
-			} else {
-				s.mixed++
-			}
-			s.video[i] = on
-		}
+	b[0] = v
+	for n := 1; n < len(b); n *= 2 {
+		copy(b[n:], b[:n])
 	}
 }
 
-// markDirty records a change of pix in r; what wrote it is not an AVC420
-// picture, unless the caller marks r as video again after.
+// markVideo returns the origins of the blocks once an H.264 update drew its
+// luma then its chroma rects, in a copy, and how many are then mixed.
+func (s *gfxSurface) markVideo(luma, chroma []image.Rectangle, v2 bool) ([]uint8, int) {
+	next, mixed := append(s.spare[:0], s.video...), s.mixed
+	if len(chroma) > 0 && v2 != s.chromaV2 {
+		// The other layout's chroma blocks would read the new auxiliary
+		// picture wrong.
+		for i, o := range next {
+			if o == blockChroma {
+				next[i] = blockOther
+				mixed++
+			}
+		}
+	}
+	for _, r := range luma {
+		mixed = s.markBlocks(next, mixed, r, blockLuma)
+	}
+	for _, r := range chroma {
+		mixed = s.markBlocks(next, mixed, r, blockChroma)
+	}
+	return next, mixed
+}
+
+// commitVideo makes next, from markVideo, the origins of the blocks.
+func (s *gfxSurface) commitVideo(next []uint8, mixed int, chroma, v2 bool) {
+	if !bytes.Equal(next, s.video) {
+		s.chromaOK = false
+	}
+	s.video, s.spare, s.mixed = next, s.video, mixed
+	if chroma {
+		s.chromaV2 = v2
+	}
+}
+
+// chromaRects returns the blockChroma blocks as rects, in rows of blocks
+// joined down where they line up. Callers do not change it.
+func (s *gfxSurface) chromaRects() []image.Rectangle {
+	if s.chromaOK {
+		return s.chroma
+	}
+	const b = gfxVideoBlock
+	s.chromaOK = true
+	var rects []image.Rectangle
+	cols := (s.width + b - 1) / b
+	// The runs of chroma blocks of the row above and of this one, by
+	// column: first and end column, and the rect they are in.
+	above, row := s.runs[0][:0], s.runs[1][:0]
+	for by := range len(s.video) / cols {
+		blocks := s.video[by*cols : (by+1)*cols]
+		maxY := min((by+1)*b, s.height)
+		row = row[:0]
+		j := 0
+		for bx := 0; bx < cols; {
+			if blocks[bx] != blockChroma {
+				bx++
+				continue
+			}
+			x0 := bx
+			for bx < cols && blocks[bx] == blockChroma {
+				bx++
+			}
+			for j < len(above) && above[j][0] < x0 {
+				j++
+			}
+			if j < len(above) && above[j][0] == x0 && above[j][1] == bx {
+				rects[above[j][2]].Max.Y = maxY
+				row = append(row, above[j])
+				continue
+			}
+			row = append(row, [3]int{x0, bx, len(rects)})
+			rects = append(rects, image.Rect(x0*b, by*b, min(bx*b, s.width), maxY))
+		}
+		above, row = row, above
+	}
+	s.runs = [2][][3]int{above, row}
+	s.chroma = rects
+	return rects
+}
+
+// dropQueued releases the updates queued for the handler.
+func (s *gfxSurface) dropQueued() {
+	for i, u := range s.queued {
+		u.Main.Release()
+		if !u.Aux.IsZero() {
+			u.Aux.Release()
+		}
+		s.queued[i] = VideoUpdate{}
+	}
+	s.queued = s.queued[:0]
+}
+
+// markDirty records a change of pix in r by anything but H.264.
 func (s *gfxSurface) markDirty(r image.Rectangle) {
 	if r.Empty() {
 		return
 	}
-	s.setVideo(r, false)
+	s.mixed = s.markBlocks(s.video, s.mixed, r, blockOther)
+	s.chromaOK = false
+	s.addDirty(r)
+}
+
+// addDirty records a change of pix in r.
+func (s *gfxSurface) addDirty(r image.Rectangle) {
+	if r.Empty() {
+		return
+	}
 	if len(s.dirty) >= 64 {
 		// Bound per-frame bookkeeping: fold the list into one covering rect.
 		u := r
@@ -209,9 +364,11 @@ func newGFXPipeline() *gfxPipeline {
 }
 
 func (g *gfxPipeline) deleteSurface(id uint16) {
-	if _, ok := g.surfaces[id]; !ok {
+	s, ok := g.surfaces[id]
+	if !ok {
 		return
 	}
+	s.dropQueued()
 	delete(g.surfaces, id)
 	if g.progressive != nil {
 		g.progressive.dropSurface(id)
@@ -273,8 +430,12 @@ func (c *Client) resetGFX() {
 
 // releaseGFX frees the video decoders of the pipeline's surfaces.
 func (c *Client) releaseGFX() {
-	if c.gfx != nil && c.gfx.video != nil {
-		for id := range c.gfx.surfaces {
+	if c.gfx == nil {
+		return
+	}
+	for id, s := range c.gfx.surfaces {
+		s.dropQueued()
+		if c.gfx.video != nil {
 			c.gfx.video.DeleteSurface(id)
 		}
 	}
@@ -854,7 +1015,7 @@ func (c *Client) gfxWireToSurface1(r *wireReader) error {
 		c.gfxSkip("WireToSurface1 on unknown surface", "surface", id)
 		return nil
 	}
-	if codec != gfxCodecAVC420 {
+	if codec != gfxCodecAVC420 && codec != gfxCodecAVC444 && codec != gfxCodecAVC444v2 {
 		c.gfxSyncVideo(id, s)
 	}
 	start := time.Now()
@@ -890,7 +1051,7 @@ func (c *Client) gfxWireToSurface1(r *wireReader) error {
 			c.gfxSkip("AVC420 without video decoder", "surface", id)
 			return nil
 		}
-		c.gfxAVC420(id, s, stream)
+		c.gfxAVC(id, s, gfxAVC444Frame{lc: 1, luma: stream}, VideoAVC420)
 	case gfxCodecAVC444, gfxCodecAVC444v2:
 		c.gfxStats.avc444.Add(1)
 		f, err := parseAVC444Stream(data, codec == gfxCodecAVC444v2)
@@ -901,12 +1062,11 @@ func (c *Client) gfxWireToSurface1(r *wireReader) error {
 			c.gfxSkip("AVC444 without video decoder", "surface", id)
 			return nil
 		}
-		frame, err := c.gfx.video.DecodeAVC444(id, s.bounds().Size(), f)
-		if err != nil {
-			c.gfxDecodeFailed(err, id)
-			return nil
+		mode := VideoAVC444v1
+		if f.v2 {
+			mode = VideoAVC444v2
 		}
-		c.gfxApplyVideo(s, frame, slices.Concat(f.luma.rects, f.chroma.rects))
+		c.gfxAVC(id, s, f, mode)
 	default:
 		c.gfxSkip("unsupported codec", "surface", id, "codec", codec)
 	}
@@ -951,40 +1111,51 @@ func (c *Client) gfxWireToSurface2(r *wireReader) error {
 	return nil
 }
 
-// gfxAVC420 decodes an AVC420 update of surface s. When the picture can go
-// to the VideoFrameHandler (gfxVideoTarget) and every block of s then holds
-// video, it is only decoded, and gfxPresent hands it over; otherwise its
-// rects are converted into s.
-func (c *Client) gfxAVC420(id uint16, s *gfxSurface, stream gfxAVC420Stream) {
-	for _, r := range stream.rects {
-		s.setVideo(r, true)
+// gfxAVC decodes an H.264 update of surface s: its luma rects show the
+// main picture as 4:2:0, its chroma rects (AVC444) the main and auxiliary
+// pictures combined. When the frame can go to the VideoFrameHandler
+// (gfxVideoTarget) and every block of s then holds video, the update is
+// only decoded and queued for gfxPresentVideo; otherwise s catches up with
+// what the handler showed, and the rects are converted into it.
+func (c *Client) gfxAVC(id uint16, s *gfxSurface, f gfxAVC444Frame, mode VideoMode) {
+	var luma, chroma []image.Rectangle
+	if f.lc != 2 {
+		luma = f.luma.rects
 	}
-	failed := func(err error) {
-		for _, r := range stream.rects {
-			s.setVideo(r, false)
-		}
-		if err != nil {
-			c.gfxDecodeFailed(err, id)
-		}
+	if f.lc != 1 {
+		chroma = f.chroma.rects
 	}
-	if s.mixed == 0 && c.gfxVideoTarget(id, s) {
-		pic, err := c.gfx.video.DecodeAVC420YUV(id, s.bounds().Size(), stream.bitstream)
-		if err != nil || pic == nil {
-			failed(err)
-			return
-		}
-		s.lagging, s.newPicture = true, true
+	next, mixed := s.markVideo(luma, chroma, mode == VideoAVC444v2)
+	fast := mixed == 0 && c.gfxVideoTarget(id, s)
+	if !fast {
+		c.gfxSyncVideo(id, s)
+	}
+	ok, err := c.gfx.video.Decode(id, s.bounds().Size(), f)
+	if err != nil {
+		c.gfxDecodeFailed(err, id)
+	}
+	if !ok {
+		s.spare = next
 		return
 	}
-	c.gfxSyncVideo(id, s)
-	frame, err := c.gfx.video.DecodeAVC420(id, s.bounds().Size(), stream.bitstream, stream.rects)
-	if err != nil || frame == nil {
-		failed(err)
+	s.commitVideo(next, mixed, len(chroma) > 0, mode == VideoAVC444v2)
+	main, aux := c.gfx.video.Pictures(id)
+	if len(chroma) == 0 {
+		aux = nil
+	}
+	if fast {
+		s.queued = append(s.queued, VideoUpdate{Mode: mode, Main: pictureOf(main), Aux: pictureOf(aux), Luma: luma, Chroma: chroma})
+		s.lagging = true
 		return
 	}
-	c.gfxApplyVideo(s, frame, stream.rects)
-	for _, r := range stream.rects {
-		s.setVideo(r, true)
+	dst := &image.RGBA{Pix: s.pix, Stride: 4 * s.width, Rect: s.bounds()}
+	if err := drawVideo(dst, mode, main, aux, luma, chroma); err != nil {
+		c.gfxDecodeFailed(err, id)
+	}
+	for _, rects := range [2][]image.Rectangle{luma, chroma} {
+		for _, r := range rects {
+			s.addDirty(r.Intersect(s.bounds()))
+		}
 	}
 }
 
@@ -1005,45 +1176,88 @@ func (c *Client) gfxVideoTarget(id uint16, s *gfxSurface) bool {
 	return true
 }
 
-// gfxSyncVideo converts the last AVC420 picture of a lagging surface into its
-// pixels, all of them: the handler showed the whole picture. The whole
-// surface is then to present again, as the framebuffer lags too.
+// gfxVideoImage returns what the H.264 of surface s adds up to, as the
+// handler shows it: nil before a picture. The caller releases it.
+func (c *Client) gfxVideoImage(id uint16, s *gfxSurface) *VideoImage {
+	main, aux := c.gfx.video.Pictures(id)
+	if main == nil {
+		return nil
+	}
+	mode, chroma := VideoAVC420, s.chromaRects()
+	switch {
+	case len(chroma) == 0 || aux == nil:
+		aux, chroma = nil, nil
+	case s.chromaV2:
+		mode = VideoAVC444v2
+	default:
+		mode = VideoAVC444v1
+	}
+	m := &VideoImage{Size: s.bounds().Size(), Mode: mode, Main: pictureOf(main), Aux: pictureOf(aux), Chroma: chroma}
+	m.refs.Store(1)
+	return m
+}
+
+// gfxSyncVideo converts what the handler showed of a lagging surface into
+// its pixels, all of them, from the last pictures: every block of s is
+// video. The whole surface is then to present again, as the framebuffer
+// lags too, and the handler's picture is stale.
 func (c *Client) gfxSyncVideo(id uint16, s *gfxSurface) {
 	if !s.lagging {
 		return
 	}
-	s.lagging = false
-	if pic := c.gfx.video.Picture(id); pic != nil {
-		dst := &image.RGBA{Pix: s.pix, Stride: 4 * s.width, Rect: s.bounds()}
-		yuv420ToRGBA(dst, pic, dst.Rect)
+	s.lagging, s.shown = false, false
+	s.dropQueued()
+	if img := c.gfxVideoImage(id, s); img != nil {
+		if err := img.draw(&image.RGBA{Pix: s.pix, Stride: 4 * s.width, Rect: s.bounds()}); err != nil {
+			c.gfxDecodeFailed(err, id)
+		}
+		img.Release()
 	}
 	s.dirty = append(s.dirty[:0], s.bounds())
 }
 
-// gfxPresentVideo hands the picture the frame decoded to the
-// VideoFrameHandler when it is still all the output shows, and otherwise
-// converts the pictures of lagging surfaces for the RGBA path.
+// gfxPresentVideo hands the frame's H.264 to the VideoFrameHandler when the
+// surface is still all the output shows, and otherwise converts what the
+// handler showed of lagging surfaces for the RGBA path.
 func (c *Client) gfxPresentVideo() {
 	for id, s := range c.gfx.surfaces {
-		fresh := s.newPicture
-		s.newPicture = false
 		if !s.lagging {
 			continue
 		}
+		fresh := len(s.queued) > 0
 		if s.mixed == 0 && c.gfxVideoTarget(id, s) {
 			if !fresh && len(s.dirty) == 0 {
-				continue // the handler still shows the last picture
+				continue // the handler still shows the last frame
 			}
-			if pic := c.gfx.video.Picture(id); fresh && pic != nil {
-				if c.handler.(VideoFrameHandler).VideoFrame(pic, s.bounds().Size()) {
-					s.dirty = s.dirty[:0]
-					continue
-				}
-				c.gfx.videoRefused = true
+			if fresh && c.gfxHandVideo(id, s) {
+				continue
 			}
 		}
 		c.gfxSyncVideo(id, s)
 	}
+}
+
+// gfxHandVideo hands the updates queued for surface s to the handler, or
+// all of the surface when it showed something else since; false when it
+// refused.
+func (c *Client) gfxHandVideo(id uint16, s *gfxSurface) bool {
+	img := c.gfxVideoImage(id, s)
+	if img == nil {
+		return false
+	}
+	defer img.Release()
+	updates := s.queued
+	if !s.shown {
+		updates = img.Updates()
+	}
+	if !c.handler.(VideoFrameHandler).VideoFrame(updates, img) {
+		c.gfx.videoRefused = true
+		return false
+	}
+	s.dropQueued()
+	s.shown = true
+	s.dirty = s.dirty[:0]
+	return true
 }
 
 // gfxBlit stores top-down RGBA pixels covering dest into surface s.
@@ -1065,25 +1279,6 @@ func forceOpaque(pix []byte, stride int, r image.Rectangle) {
 		for i := 3; i < len(row); i += 4 {
 			row[i] = 0xFF
 		}
-	}
-}
-
-// gfxApplyVideo copies the changed rects of a decoded video frame into s.
-func (c *Client) gfxApplyVideo(s *gfxSurface, frame *image.RGBA, rects []image.Rectangle) {
-	if frame == nil {
-		return
-	}
-	for _, rect := range rects {
-		rect = rect.Intersect(frame.Rect).Intersect(s.bounds())
-		if rect.Empty() {
-			continue
-		}
-		for y := rect.Min.Y; y < rect.Max.Y; y++ {
-			src := frame.Pix[frame.PixOffset(rect.Min.X, y):frame.PixOffset(rect.Max.X, y)]
-			copy(s.pix[(y*s.width+rect.Min.X)*4:], src)
-		}
-		forceOpaque(s.pix, s.width, rect)
-		s.markDirty(rect)
 	}
 }
 

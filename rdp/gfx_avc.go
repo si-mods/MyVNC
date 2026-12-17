@@ -5,21 +5,19 @@ package rdp
 import "image"
 
 // gfxVideoDecoder decodes MPEG-4 AVC/H.264 surface updates of the graphics
-// pipeline ([MS-RDPEGFX] 2.2.4.4 to 2.2.4.6). Implementations keep decoder state
-// per surface, sized to the surface; a new size starts it over. A returned frame
-// holds the decoded surface picture with bounds in surface coordinates, valid
-// until the next call; the pipeline copies only the changed rects out of it. A
-// nil frame with a nil error means the decoder produced no picture yet.
+// pipeline ([MS-RDPEGFX] 2.2.4.4 to 2.2.4.6) into pictures, converting
+// nothing. Implementations keep decoder state per surface, sized to the
+// surface; a new size starts it over.
 type gfxVideoDecoder interface {
-	DecodeAVC420(surfaceID uint16, size image.Point, bitstream []byte, rects []image.Rectangle) (*image.RGBA, error)
-	DecodeAVC444(surfaceID uint16, size image.Point, frame gfxAVC444Frame) (*image.RGBA, error)
-	// DecodeAVC420YUV decodes as DecodeAVC420 does but converts nothing: it
-	// returns the picture, as Picture does, or nil when none came out.
-	DecodeAVC420YUV(surfaceID uint16, size image.Point, bitstream []byte) (*YUV420, error)
-	// Picture returns the last YUV420 picture of the surface, the main view
-	// for AVC444, or nil before one. It is valid until the surface's next
-	// decode; a failed or empty decode leaves it as it was.
-	Picture(surfaceID uint16) *YUV420
+	// Decode decodes an update's subframes: the YUV420 one (unless lc is
+	// 2) becomes the surface's main picture, the Chroma420 one (unless lc
+	// is 1) its auxiliary one; AVC420 has lc 1. False, with a nil error,
+	// when there is nothing to draw yet, as before the first keyframe.
+	Decode(surfaceID uint16, size image.Point, f gfxAVC444Frame) (bool, error)
+	// Pictures returns the surface's last main and auxiliary pictures,
+	// nil before one. The decoder holds them until the next Decode:
+	// callers retain what they keep.
+	Pictures(surfaceID uint16) (main, aux *picture)
 	// DeleteSurface releases the decoder state of a deleted surface.
 	DeleteSurface(surfaceID uint16)
 }

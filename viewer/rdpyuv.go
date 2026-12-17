@@ -4,18 +4,19 @@ package viewer
 
 import (
 	"image"
+	"runtime"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/rdp"
 )
 
-// VideoFrame is rdp.VideoFrameHandler, on Run's goroutine. It copies the
-// picture into the back one of two buffers (1.5 bytes a pixel, where the
-// RGBA path converts and copies 4), which the UI shows with
-// Bitmap.UpdateYUV: the GPU converts it as it samples it. The free token
-// orders the buffers as it does the RGBA images: one is written only once
-// the UI has shown the other, so the planes the bitmap holds never change.
-func (s *Session) VideoFrame(pic *rdp.YUV420, size image.Point) bool {
+// VideoFrame is rdp.VideoFrameHandler, on Run's goroutine. It retains the
+// frame's pictures as the decoder left them, on macOS VideoToolbox's pixel
+// buffers, and has the UI draw them with Bitmap.UpdateVideo: the GPU
+// converts them, and keeps the desktop they add up to, without the CPU
+// touching a pixel. The free token bounds the frames in flight to one, as
+// it does the RGBA images.
+func (s *Session) VideoFrame(updates []rdp.VideoUpdate, img *rdp.VideoImage) bool {
 	if s.OnFrame != nil {
 		return false // headless: OnFrame reads the framebuffer
 	}
@@ -29,82 +30,148 @@ func (s *Session) VideoFrame(pic *rdp.YUV420, size image.Point) bool {
 	case <-s.done:
 		return true
 	}
-	buf := &s.yuv[s.yuvBack]
-	s.yuvBack ^= 1
-	copyYUV420(buf, pic, size)
-	// The RGBA images miss this picture; the client reports the whole
+	// The UI holds the token, and with it videoUps, until it drew them.
+	ups := s.videoUps[:0]
+	for _, u := range updates {
+		u.Main = u.Main.Retain()
+		if !u.Aux.IsZero() {
+			u.Aux = u.Aux.Retain()
+		}
+		ups = append(ups, u)
+	}
+	s.videoUps = ups
+	img = img.Retain()
+	// The RGBA images miss this frame; the client reports the whole
 	// desktop again before it goes back to them.
-	full := image.Rectangle{Max: size}
+	full := image.Rectangle{Max: img.Size}
 	for i := range s.pending {
 		s.pending[i] = append(s.pending[i][:0], full)
 	}
 	s.dirty, s.resized = s.dirty[:0], false
-	s.cover.on = false // the picture covers the desktop
+	s.cover.on = false // the video covers the desktop
 	s.post(func() {
-		s.presentYUV(buf)
+		s.presentVideo(ups, img)
+		releaseUpdates(ups)
 		s.free <- struct{}{}
 	})
 	return true
 }
 
-// copyYUV420 copies the size part of src into dst's planes, tightly packed,
-// reusing them when large enough.
-func copyYUV420(dst, src *rdp.YUV420, size image.Point) {
-	w, h := min(size.X, src.Width), min(size.Y, src.Height)
-	cw, ch := (w+1)/2, (h+1)/2
-	dst.Width, dst.Height, dst.YStride, dst.CStride = w, h, w, cw
-	dst.Y = grow(dst.Y, w*h)
-	dst.Cb = grow(dst.Cb, cw*ch)
-	dst.Cr = grow(dst.Cr, cw*ch)
-	for y := range h {
-		copy(dst.Y[y*w:][:w], src.Y[y*src.YStride:])
-	}
-	for y := range ch {
-		copy(dst.Cb[y*cw:][:cw], src.Cb[y*src.CStride:])
-		copy(dst.Cr[y*cw:][:cw], src.Cr[y*src.CStride:])
-	}
-}
-
-func grow(b []byte, n int) []byte {
-	if cap(b) < n {
-		return make([]byte, n)
-	}
-	return b[:n]
-}
-
-// presentYUV shows pic, a picture VideoFrame copied, on the UI thread. A
-// rotated display converts it to RGBA, as rotating needs pixels.
-func (s *Session) presentYUV(pic *rdp.YUV420) {
-	if s.rotation.Load() != 0 {
-		r := image.Rect(0, 0, pic.Width, pic.Height)
-		if s.yuvRGBA == nil || s.yuvRGBA.Rect != r {
-			s.yuvRGBA = image.NewRGBA(r)
+// releaseUpdates drops the references VideoFrame took to the pictures of
+// ups.
+func releaseUpdates(ups []rdp.VideoUpdate) {
+	for i, u := range ups {
+		u.Main.Release()
+		if !u.Aux.IsZero() {
+			u.Aux.Release()
 		}
-		pic.ToRGBA(s.yuvRGBA)
-		s.present(s.yuvRGBA)
+		ups[i] = rdp.VideoUpdate{}
+	}
+}
+
+// presentVideo draws a frame of H.264, ups over what Screen shows of the
+// stream, or all of img where Screen shows something else; UI thread. It
+// keeps img, a reference the caller gave it, for Snapshot and rotation. A
+// rotated display shows img converted to RGBA, as rotating needs pixels.
+func (s *Session) presentVideo(ups []rdp.VideoUpdate, img *rdp.VideoImage) {
+	if s.videoGone {
+		img.Release() // the session ended (ReleaseVideo)
 		return
 	}
+	if s.rotation.Load() != 0 {
+		if rgba, err := img.RGBA(s.videoRGBA); err == nil {
+			s.videoRGBA = rgba
+			s.present(rgba)
+		}
+		s.lastSrc = nil
+		s.keepVideo(img)
+		return
+	}
+	size := img.Size
 	if s.Screen == nil {
 		s.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
 	}
-	// [MS-RDPEGFX] 3.3.8.3.1: AVC samples are full-range BT.709.
-	s.Screen.UpdateYUV(&ui.YUVImage{
-		Format: ui.I420, Width: pic.Width, Height: pic.Height,
-		Planes:  [3][]byte{pic.Y, pic.Cb, pic.Cr},
-		Strides: [3]int{pic.YStride, pic.CStride, pic.CStride},
-		Matrix:  ui.BT709, FullRange: true,
-	})
-	s.lastSrc, s.lastYUV = nil, pic
-	s.Shown, s.w, s.h = nil, pic.Width, pic.Height
+	if !s.videoOn || s.w != size.X || s.h != size.Y {
+		ups = img.Updates() // the bitmap starts over
+	}
+	for _, u := range ups {
+		s.drawVideo(u, size)
+	}
+	s.keepVideo(img)
+	s.lastSrc, s.videoOn = nil, true
+	s.Shown, s.w, s.h = nil, size.X, size.Y
 	s.Presented++
 }
 
-// Snapshot returns the picture Screen shows as RGBA: Shown, or a
-// conversion of the YUV picture shown in its place; UI thread.
+// drawVideo draws one update into Screen: its luma rects as 4:2:0, then
+// its chroma rects in 4:4:4. [MS-RDPEGFX] 3.3.8.3.1: the samples are
+// full-range BT.709.
+func (s *Session) drawVideo(u rdp.VideoUpdate, size image.Point) {
+	main, ok := videoPicture(u.Main)
+	if !ok {
+		return
+	}
+	f := ui.VideoUpdate{Mode: ui.VideoYUV420, Width: size.X, Height: size.Y, Main: main, Matrix: ui.BT709, FullRange: true}
+	if len(u.Luma) > 0 {
+		f.Rects = u.Luma
+		s.Screen.UpdateVideo(&f)
+	}
+	if len(u.Chroma) == 0 || u.Aux.IsZero() || u.Mode == rdp.VideoAVC420 {
+		return
+	}
+	if f.Aux, ok = videoPicture(u.Aux); !ok {
+		return
+	}
+	f.Mode, f.Rects = ui.VideoAVC444v1, u.Chroma
+	if u.Mode == rdp.VideoAVC444v2 {
+		f.Mode = ui.VideoAVC444v2
+	}
+	s.Screen.UpdateVideo(&f)
+}
+
+// videoPicture returns p for Bitmap.UpdateVideo: its pixel buffer on
+// macOS, else its planes, read back from a pixel buffer elsewhere; false
+// when they cannot be read.
+func videoPicture(p rdp.VideoPicture) (ui.VideoPicture, bool) {
+	if b := p.PixelBuffer(); b.Handle != 0 && runtime.GOOS == "darwin" {
+		return ui.VideoPicture{PixelBuffer: b.Handle, Width: b.Width, Height: b.Height}, true
+	}
+	y, err := p.ReadPlanes()
+	if err != nil {
+		return ui.VideoPicture{}, false
+	}
+	return ui.VideoPicture{Planes: &ui.YUVImage{
+		Format: ui.I420, Width: y.Width, Height: y.Height,
+		Planes:  [3][]byte{y.Y, y.Cb, y.Cr},
+		Strides: [3]int{y.YStride, y.CStride, y.CStride},
+	}}, true
+}
+
+// keepVideo makes img, whose reference it takes, the H.264 desktop shown
+// last; UI thread.
+func (s *Session) keepVideo(img *rdp.VideoImage) {
+	if s.lastVideo != nil {
+		s.lastVideo.Release()
+	}
+	s.lastVideo = img
+}
+
+// ReleaseVideo lets go of the H.264 pictures the session keeps to show and
+// snapshot its desktop, once the session ended; UI thread.
+func (s *Session) ReleaseVideo() {
+	s.videoGone = true
+	s.keepVideo(nil)
+}
+
+// Snapshot returns the picture Screen shows as RGBA: Shown, or the
+// client's conversion of the H.264 that the GPU keeps in its place, as the
+// bitmap has no copy on the CPU; UI thread.
 func (s *Session) Snapshot() *image.RGBA {
-	if s.Shown == nil && s.lastYUV != nil {
-		img := image.NewRGBA(image.Rect(0, 0, s.lastYUV.Width, s.lastYUV.Height))
-		s.lastYUV.ToRGBA(img)
+	if s.Shown == nil && s.lastVideo != nil {
+		img, err := s.lastVideo.RGBA(nil)
+		if err != nil {
+			return nil
+		}
 		return img
 	}
 	return s.Shown
