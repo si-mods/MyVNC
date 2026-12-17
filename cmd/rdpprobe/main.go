@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// Command rdpprobe connects to an RDP server with the pure-Go client and
+// reports how fast it decodes. It shows no picture. To make the workload
+// repeatable it asks for a full-screen repaint (Refresh Rect PDU) at a fixed
+// interval.
+//
+//	rdpprobe -addr host[:port] [-user NAME] [-size WxH] [-seconds N] [-refresh 500ms] [-json]
+//
+// The password comes from RDPPROBE_PASSWORD, else from the credential store
+// the app uses (key "password host:port"). It is never printed.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"image"
+	"net"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/si-mods/MyVNC/rdp"
+)
+
+// probe is the rdp.Handler; it only counts.
+type probe struct {
+	mu     sync.Mutex
+	w, h   int
+	dirty  int64 // pixels reported by Updated
+	done   int
+	stamps []time.Time
+	resize int
+}
+
+func (p *probe) Resize(w, h int) {
+	p.mu.Lock()
+	p.w, p.h = w, h
+	p.resize++
+	p.mu.Unlock()
+}
+func (p *probe) Updated(r image.Rectangle) {
+	p.mu.Lock()
+	p.dirty += int64(r.Dx()) * int64(r.Dy())
+	p.mu.Unlock()
+}
+func (p *probe) UpdateDone() {
+	now := time.Now()
+	p.mu.Lock()
+	p.done++
+	p.stamps = append(p.stamps, now)
+	p.mu.Unlock()
+}
+func (*probe) Cursor(*image.RGBA, image.Point) {}
+func (*probe) Bell()                           {}
+func (*probe) Clipboard(string)                {}
+func (*probe) Name(string)                     {}
+
+type credential struct {
+	User string `json:"user"`
+	Pass string `json:"pass"`
+}
+
+// storedCredential tries the keys the app could have used for addr.
+func storedCredential(addr string) (credential, string, bool) {
+	host, _, _ := net.SplitHostPort(addr)
+	for _, a := range []string{addr, "rdp://" + addr, "rdp://" + host, host} {
+		// The probe is not the app: name the app's store (mygo.json identifier).
+		b, err := mygo.Secrets.Service("simods.myvnc").Get("password " + a)
+		if err != nil || len(b) == 0 {
+			continue
+		}
+		var c credential
+		if b[0] == '{' && json.Unmarshal(b, &c) == nil {
+			return c, a, true
+		}
+		return credential{Pass: string(b)}, a, true
+	}
+	return credential{}, "", false
+}
+
+func pct(d []time.Duration, p float64) time.Duration {
+	if len(d) == 0 {
+		return 0
+	}
+	return d[min(len(d)-1, int(p*float64(len(d))))]
+}
+
+func fatal(f string, a ...any) {
+	fmt.Fprintf(os.Stderr, "rdpprobe: "+f+"\n", a...)
+	os.Exit(1)
+}
+
+func main() {
+	addr := flag.String("addr", "", "server host[:port] (port 3389 by default)")
+	user := flag.String("user", "", "account name (default: the stored one)")
+	size := flag.String("size", "1920x1080", "desktop size WxH")
+	seconds := flag.Int("seconds", 20, "seconds to measure")
+	refresh := flag.Duration("refresh", 500*time.Millisecond, "interval of full-screen Refresh Rect requests (0: none)")
+	asJSON := flag.Bool("json", false, "print the result as JSON")
+	flag.Parse()
+	if *addr == "" {
+		flag.Usage()
+		os.Exit(2)
+	}
+	var w, h int
+	if _, err := fmt.Sscanf(*size, "%dx%d", &w, &h); err != nil || w <= 0 || h <= 0 {
+		fatal("bad -size %q", *size)
+	}
+	a := *addr
+	if _, _, err := net.SplitHostPort(a); err != nil {
+		a = net.JoinHostPort(strings.Trim(a, "[]"), "3389")
+	}
+
+	pass, source := os.Getenv("RDPPROBE_PASSWORD"), "env RDPPROBE_PASSWORD"
+	if pass == "" {
+		if c, key, ok := storedCredential(a); ok && c.Pass != "" {
+			pass, source = c.Pass, "credential store (key for "+key+")"
+			if *user == "" {
+				*user = c.User
+			}
+		} else {
+			source = "none"
+		}
+	}
+	fmt.Fprintf(os.Stderr, "rdpprobe: password source: %s\n", source)
+
+	p := &probe{w: w, h: h}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	c, err := rdp.Dial(ctx, a, rdp.Options{Username: *user, Password: pass, DesktopWidth: w, DesktopHeight: h}, p)
+	cancel()
+	if err != nil {
+		fatal("connect: %v", err)
+	}
+	defer c.Close()
+	runErr := make(chan error, 1)
+	go func() { runErr <- c.Run() }()
+
+	// The session is up: measure from here.
+	cpu0, bytes0, dec0, t0 := cpuTime(), c.BytesReceived(), c.DecodeNs(), time.Now()
+	p.mu.Lock()
+	p.dirty, p.done, p.stamps = 0, 0, nil
+	p.mu.Unlock()
+	end := time.After(time.Duration(*seconds) * time.Second)
+	var tick <-chan time.Time
+	if *refresh > 0 {
+		tk := time.NewTicker(*refresh)
+		defer tk.Stop()
+		tick = tk.C
+	}
+	refreshes := 0
+loop:
+	for {
+		select {
+		case <-tick:
+			if err := c.RefreshRect(image.Rect(0, 0, w, h)); err != nil {
+				fatal("refresh: %v", err)
+			}
+			refreshes++
+		case err := <-runErr:
+			fmt.Fprintf(os.Stderr, "rdpprobe: session ended early: %v\n", err)
+			break loop
+		case <-end:
+			break loop
+		}
+	}
+	wall := time.Since(t0)
+	cpu := cpuTime() - cpu0
+	recv, decNs := c.BytesReceived()-bytes0, c.DecodeNs()-dec0
+
+	p.mu.Lock()
+	done, dirty, fw, fh := p.done, p.dirty, p.w, p.h
+	var gaps []time.Duration
+	for i := 1; i < len(p.stamps); i++ {
+		gaps = append(gaps, p.stamps[i].Sub(p.stamps[i-1]))
+	}
+	p.mu.Unlock()
+	sort.Slice(gaps, func(i, j int) bool { return gaps[i] < gaps[j] })
+
+	secs := wall.Seconds()
+	fse := float64(dirty) / float64(fw*fh) // full-screen equivalents
+	res := map[string]any{
+		"addr": a, "size": fmt.Sprintf("%dx%d", fw, fh), "password_source": source,
+		"duration_s": secs, "refresh_requests": refreshes,
+		"bytes": recv, "mbit_per_s": float64(recv) * 8 / 1e6 / secs,
+		"decode_ms_total": float64(decNs) / 1e6,
+		"updates":         done, "updates_per_s": float64(done) / secs,
+		"dirty_pixels": dirty, "fullscreen_equivalents": fse, "fullscreen_equivalents_per_s": fse / secs,
+		"update_interval_p50_ms": float64(pct(gaps, 0.50)) / 1e6,
+		"update_interval_p95_ms": float64(pct(gaps, 0.95)) / 1e6,
+		"cpu_s":                  cpu.Seconds(), "cpu_percent_of_one_core": cpu.Seconds() / secs * 100,
+	}
+	if fse > 0 {
+		res["decode_ms_per_fullscreen"] = float64(decNs) / 1e6 / fse
+	}
+	if *asJSON {
+		b, _ := json.MarshalIndent(res, "", "  ")
+		fmt.Println(string(b))
+		return
+	}
+	fmt.Printf("server            %s (%s)\n", a, res["size"])
+	fmt.Printf("duration          %.1f s, %d refresh requests\n", secs, refreshes)
+	fmt.Printf("received          %d bytes, %.2f Mbit/s\n", recv, res["mbit_per_s"])
+	fmt.Printf("decode time       %.0f ms total", res["decode_ms_total"])
+	if fse > 0 {
+		fmt.Printf(", %.2f ms per full-screen equivalent", res["decode_ms_per_fullscreen"])
+	}
+	fmt.Println()
+	fmt.Printf("updates           %d, %.1f/s; interval p50 %.1f ms, p95 %.1f ms\n", done, res["updates_per_s"],
+		res["update_interval_p50_ms"], res["update_interval_p95_ms"])
+	fmt.Printf("dirty pixels      %d = %.1f full-screen equivalents, %.2f/s\n", dirty, fse, fse/secs)
+	fmt.Printf("process CPU       %.2f s = %.0f%% of one core\n", cpu.Seconds(), res["cpu_percent_of_one_core"])
+}

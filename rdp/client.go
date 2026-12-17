@@ -1040,6 +1040,19 @@ func (c *Client) WheelEvent(vertical, horizontal, x, y int) error {
 	return c.sendInputEvents(evs)
 }
 
+// RefreshRect asks the server to repaint r (a Refresh Rect PDU, MS-RDPBCGR
+// 2.2.11.2). r is clipped to the desktop.
+func (c *Client) RefreshRect(r image.Rectangle) error {
+	r = r.Intersect(image.Rect(0, 0, c.cfg.desktopWidth, c.cfg.desktopHeight))
+	if r.Empty() {
+		return nil
+	}
+	c.writeMu.Lock()
+	sid := c.shareID
+	c.writeMu.Unlock()
+	return c.sendIO(shareDataPDU(shareDataRefreshRect, sid, c.userChannel, refreshRectBody(r)))
+}
+
 func (c *Client) SetDesktopSize(w, h, scalePercent int) error {
 	if scalePercent <= 0 {
 		scalePercent = 100
