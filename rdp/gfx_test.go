@@ -501,6 +501,15 @@ func TestParseAVC444Stream(t *testing.T) {
 	}
 }
 
+// withVideoDecoder gives the client a video decoder for the test, as a
+// platform with H.264 decoding does: the graphics channel needs one.
+func withVideoDecoder(t *testing.T) {
+	t.Helper()
+	saved := newGFXVideoDecoder
+	newGFXVideoDecoder = func() gfxVideoDecoder { return &fakeVideoDecoder{} }
+	t.Cleanup(func() { newGFXVideoDecoder = saved })
+}
+
 type fakeVideoDecoder struct {
 	fill    color.RGBA
 	calls   int
@@ -579,6 +588,7 @@ func TestGFXUnsupportedCodecsSkipped(t *testing.T) {
 }
 
 func TestDynVCGraphicsChannel(t *testing.T) {
+	withVideoDecoder(t)
 	d := newDynamicChannels(1005)
 	create := append([]byte{0x10, 0x03}, []byte(graphicsChannelName+"\x00")...)
 	replies, err := d.receive(create)
@@ -626,10 +636,20 @@ func TestDynVCGraphicsChannel(t *testing.T) {
 }
 
 func TestClientDataAdvertisesGFX(t *testing.T) {
-	blocks := clientDataBlocks(clientConfig{desktopWidth: 800, desktopHeight: 600, clientName: "t"}, ProtoSSL, nil)
-	const earlyCapsOffset = 144 // CS_CORE earlyCapabilityFlags
-	flags := binary.LittleEndian.Uint16(blocks[earlyCapsOffset:])
-	if flags&0x0100 == 0 || flags&earlyCapSupportSkipChannelJoin == 0 {
+	earlyFlags := func() uint16 {
+		blocks := clientDataBlocks(clientConfig{desktopWidth: 800, desktopHeight: 600, clientName: "t"}, ProtoSSL, nil)
+		const earlyCapsOffset = 144 // CS_CORE earlyCapabilityFlags
+		return binary.LittleEndian.Uint16(blocks[earlyCapsOffset:])
+	}
+	// No video decoder: the graphics pipeline is not offered.
+	saved := newGFXVideoDecoder
+	newGFXVideoDecoder = nil
+	if flags := earlyFlags(); flags&0x0100 != 0 || flags&earlyCapSupportSkipChannelJoin == 0 {
+		t.Fatalf("without a video decoder earlyCapabilityFlags = %#x, want no RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL", flags)
+	}
+	newGFXVideoDecoder = saved
+	withVideoDecoder(t)
+	if flags := earlyFlags(); flags&0x0100 == 0 || flags&earlyCapSupportSkipChannelJoin == 0 {
 		t.Fatalf("earlyCapabilityFlags = %#x, want RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL", flags)
 	}
 }
@@ -654,6 +674,7 @@ func readDVCFromClient(t *testing.T, conn net.Conn) (uint16, []byte) {
 }
 
 func TestClientGraphicsChannelOverWire(t *testing.T) {
+	withVideoDecoder(t)
 	clientPipe, serverPipe := net.Pipe()
 	defer clientPipe.Close()
 	defer serverPipe.Close()

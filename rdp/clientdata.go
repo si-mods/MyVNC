@@ -27,7 +27,7 @@ const (
 	earlyCapSupportSkipChannelJoin uint16 = 0x0800
 
 	clientEarlyCaps = earlyCapSupportErrInfo | earlyCapWant32BPPSession |
-		earlyCapValidConnectionType | earlyCapSupportDynVCGFX | earlyCapSupportSkipChannelJoin
+		earlyCapValidConnectionType | earlyCapSupportSkipChannelJoin
 )
 
 // UsableSize clamps desktop dimensions to RDP's protocol limits: even width, 200..8192.
@@ -106,7 +106,7 @@ func clientDataBlocks(cfg clientConfig, selected SecurityProtocol, channels []st
 	w.u32le(0)
 	w.u16le(24)     // high color depth; 32 via WANT_32BPP_SESSION
 	w.u16le(0x000F) // 24, 16, 15, 32 bpp
-	w.u16le(clientEarlyCaps)
+	w.u16le(earlyCaps())
 	w.zeros(64) // clientDigProductId
 	w.u8(0x06)  // CONNECTION_TYPE_LAN
 	w.u8(0)
@@ -230,4 +230,13 @@ func timeZoneInfo(now time.Time) []byte {
 	w.zeros(16) // daylightDate
 	w.i32le(0)  // daylightBias
 	return w.data
+}
+
+// earlyCaps offers the graphics pipeline only where the channel is accepted
+// (see dynamicChannels.receive): with a bulk decompressor and a video decoder.
+func earlyCaps() uint16 {
+	if newGFXDecompressor != nil && newGFXVideoDecoder != nil {
+		return clientEarlyCaps | earlyCapSupportDynVCGFX
+	}
+	return clientEarlyCaps
 }

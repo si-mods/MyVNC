@@ -96,7 +96,10 @@ func (d *dynamicChannels) receive(msg []byte) ([][]byte, error) {
 			accepted = true
 			d.displayControlID = id
 			d.hasDisplayControl = true
-		case name == graphicsChannelName && newGFXDecompressor != nil:
+		// The graphics pipeline replaces the bitmap updates, and Windows
+		// sends most of its frames in H.264 there: without a video decoder
+		// the channel is refused and the bitmap path stays.
+		case name == graphicsChannelName && newGFXDecompressor != nil && newGFXVideoDecoder != nil:
 			accepted, graphics = true, true
 			d.graphicsID = id
 			d.hasGraphics = true

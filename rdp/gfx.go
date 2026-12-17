@@ -84,7 +84,7 @@ type gfxDecompressor interface {
 
 // newGFXDecompressor creates the per-channel bulk decompressor. When nil, the
 // client refuses the graphics channel and keeps the legacy bitmap path.
-var newGFXDecompressor func() gfxDecompressor
+var newGFXDecompressor = func() gfxDecompressor { return newZGFX() }
 
 type gfxSurface struct {
 	width, height int
