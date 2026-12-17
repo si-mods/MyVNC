@@ -105,6 +105,7 @@ func main() {
 	seconds := flag.Int("seconds", 20, "seconds to measure")
 	refresh := flag.Duration("refresh", 500*time.Millisecond, "interval of full-screen Refresh Rect requests (0: none)")
 	asJSON := flag.Bool("json", false, "print the result as JSON")
+	startMenu := flag.Duration("startmenu", 0, "press the Windows key at this interval to open and close the Start menu, a changing workload (0: off)")
 	gfx := flag.Bool("gfx", false, "offer the graphics pipeline with a null H.264 decoder (measures the server's H.264 stream, not decoding)")
 	flag.Parse()
 	if *addr == "" {
@@ -159,6 +160,12 @@ func main() {
 		defer tk.Stop()
 		tick = tk.C
 	}
+	var menuTick <-chan time.Time
+	if *startMenu > 0 {
+		tk := time.NewTicker(*startMenu)
+		defer tk.Stop()
+		menuTick = tk.C
+	}
 	refreshes := 0
 loop:
 	for {
@@ -168,6 +175,10 @@ loop:
 				fatal("refresh: %v", err)
 			}
 			refreshes++
+		case <-menuTick:
+			const superL, superCode = 0xFFEB, 0xDB // Windows key: X keysym, QEMU code
+			_ = c.KeyEventCode(superCode, superL, true)
+			_ = c.KeyEventCode(superCode, superL, false)
 		case err := <-runErr:
 			fmt.Fprintf(os.Stderr, "rdpprobe: session ended early: %v\n", err)
 			break loop
