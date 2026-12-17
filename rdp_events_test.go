@@ -195,6 +195,7 @@ func TestRDPUsernamePrecedenceAndAddDialog(t *testing.T) {
 	a.typeInto("Server", "rdp://192.0.2.23")
 	a.tt.Frame()
 	a.user = ""
+	a.tt.Frame() // the dialog shows the cleared name
 	a.typeInto("Username", "dialoguser")
 	a.typeInto("Password", "dialogpass")
 	if err := a.tt.Click("Connect"); err != nil {

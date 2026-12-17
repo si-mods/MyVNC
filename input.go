@@ -62,37 +62,55 @@ func (a *app) fullScreen(on bool) {
 // pointerMask maps ui buttons (primary, secondary, middle) to RFB bits.
 var pointerMask = [3]uint16{1, 4, 2}
 
-func (a *app) pointer(t *tab, c *ui.Context, ev ui.InputEvent) bool {
+// ptrKind is the kind of a ptrEvent.
+type ptrKind uint8
+
+const (
+	ptrDown ptrKind = iota + 1
+	ptrUp
+	ptrMove
+	ptrScroll
+)
+
+// ptrEvent is the pointer on the session's screen, or a handle over it:
+// X and Y in the element's box, DX and DY a scroll's DIPs, Precise a
+// touchpad's, and Canceled a release that ends a press the system took.
+type ptrEvent struct {
+	Kind     ptrKind
+	X, Y     float32
+	DX, DY   float32
+	Precise  bool
+	Button   int
+	Canceled bool
+}
+
+func (a *app) pointer(t *tab, ev ptrEvent) bool {
 	s := t.sess
 	if s == nil || s.Screen == nil {
 		return false
 	}
-	switch ev.Kind {
-	case ui.InputPointerDown, ui.InputPointerUp, ui.InputPointerMove, ui.InputScroll:
-		// Keys reach here too, without a position.
-		t.ptrX, t.ptrY = ev.X, ev.Y
-	}
+	t.ptrX, t.ptrY = ev.X, ev.Y
 	if a.cfg.ViewOnly {
 		return false
 	}
 	switch ev.Kind {
-	case ui.InputPointerDown, ui.InputPointerUp:
+	case ptrDown, ptrUp:
 		if ev.Button < 0 || ev.Button >= len(pointerMask) {
 			return false
 		}
-		if ev.Kind == ui.InputPointerDown {
+		if ev.Kind == ptrDown {
 			t.buttons |= pointerMask[ev.Button]
 		} else {
 			t.buttons &^= pointerMask[ev.Button]
 		}
-	case ui.InputPointerMove:
+	case ptrMove:
 		// At most one move a frame (RDP's cadence, TigerVNC's rate
 		// limit): flushPointer sends it when the frame is drawn.
 		t.ptrMove = true
 		return true
-	case ui.InputScroll:
+	case ptrScroll:
 		if s.IsRDP() {
-			x, y := a.toFramebuffer(t, t.screen.Bounds(c), ev.X, ev.Y)
+			x, y := a.toFramebuffer(t, t.screen.Bounds(), ev.X, ev.Y)
 			vert := int(math.Round(-float64(ev.DY) / scrollLineDIP * 120))
 			horiz := int(math.Round(float64(ev.DX) / scrollLineDIP * 120))
 			if vert != 0 || horiz != 0 {
@@ -134,24 +152,32 @@ func (a *app) pointer(t *tab, c *ui.Context, ev ui.InputEvent) bool {
 			t.wheelPend = append(t.wheelPend, a.wheel(t, ev)...)
 		}
 		return true
-	case ui.InputKeyDown, ui.InputKeyUp, ui.InputText:
-		if a.winHooked || a.modal() {
-			return false
-		}
-		if evs := uiKeyToEvents(ev); len(evs) > 0 {
-			a.keys(evs)
-			return true
-		}
-		return false
 	default:
 		return false
 	}
 	// A click carries its position, so the move waiting is its twin:
 	// one event is enough.
 	t.ptrMove = false
-	x, y := a.toFramebuffer(t, t.screen.Bounds(c), ev.X, ev.Y)
+	x, y := a.toFramebuffer(t, t.screen.Bounds(), ev.X, ev.Y)
 	a.flushAltGr()
 	a.sendPointer(t, x, y, t.buttons)
+	return true
+}
+
+// keyInput passes a key or text that reaches the screen to the session,
+// unless the keyboard hook takes the keys or a dialog shows; it reports
+// whether it took it.
+func (a *app) keyInput(t *tab, ev ui.InputEvent) bool {
+	s := t.sess
+	if s == nil || s.Screen == nil || a.cfg.ViewOnly || a.winHooked || a.modal() {
+		return false
+	}
+	evs := uiKeyToEvents(ev)
+	if len(evs) == 0 {
+		return false
+	}
+	a.keys(evs)
+	a.bump() // a shortcut can change what shows
 	return true
 }
 
@@ -207,7 +233,7 @@ const appleClicksPerLine = 10
 
 // wheelAccelFor reads the wheel's repeat acceleration without touching
 // the click conversion.
-func (a *app) wheelAccelFor(t *tab, ev ui.InputEvent) float64 {
+func (a *app) wheelAccelFor(t *tab, ev ptrEvent) float64 {
 	now := a.wheelNow()
 	if t.wheelLast.IsZero() || now.Sub(t.wheelLast) > 200*time.Millisecond {
 		t.wheelAccel = 1
@@ -221,7 +247,7 @@ func (a *app) wheelAccelFor(t *tab, ev ui.InputEvent) float64 {
 // scrollLines reads a scroll as the native lines the Mac's wheel event
 // takes: DY is DIPs, one scroll line is 33 of them (mygo's notch, see
 // scrollLineDIP); the position comes from the frame in flushPointer.
-func (a *app) scrollLines(ev ui.InputEvent) (lines float64, ok bool) {
+func (a *app) scrollLines(ev ptrEvent) (lines float64, ok bool) {
 	lines = float64(ev.DY) / scrollLineDIP
 	return lines, lines != 0
 }
@@ -241,7 +267,7 @@ func (a *app) scrollLines(ev ui.InputEvent) (lines float64, ok bool) {
 // times, and an idle wheel resets.
 const scrollLineDIP = 33
 
-func (a *app) wheel(t *tab, ev ui.InputEvent) []uint16 {
+func (a *app) wheel(t *tab, ev ptrEvent) []uint16 {
 	accel := a.wheelAccelFor(t, ev)
 	// A notch reports the system's lines-per-notch setting: |d| = lines*33.
 	if !ev.Precise {
@@ -443,7 +469,13 @@ func wireKeyboard(a *app, win *mygo.Window) {
 	a.sc = keymap.NewShortcuts(a.kb, a.mods)
 	a.localLED, a.setLED = win32.LEDState, win32.SetLEDState
 	hwnd := win.NativeHandle()
-	_, err := win32.Install(hwnd, a.hookKey)
+	_, err := win32.Install(hwnd, func(k keymap.WinKey) bool {
+		took := a.hookKey(k)
+		if took {
+			a.refresh() // a shortcut can change what shows
+		}
+		return took
+	})
 	if err != nil {
 		a.log.Warn("keyboard hook", "err", err)
 		return
@@ -465,6 +497,12 @@ func wireKeyboard(a *app, win *mygo.Window) {
 			release = nil
 		}
 	}
-	win.OnFocus(a.focus)
-	win.OnBlur(a.blur)
+	win.OnFocus(func() {
+		a.focus()
+		a.refresh()
+	})
+	win.OnBlur(func() {
+		a.blur()
+		a.refresh()
+	})
 }

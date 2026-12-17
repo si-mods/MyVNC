@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"io"
@@ -26,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/rfb"
@@ -102,15 +104,77 @@ func fakeServer(t *testing.T, secType byte, w, h int) (server string, got chan [
 type testApp struct {
 	*app
 	t      *testing.T
-	tt     *ui.Tester
+	tt     *testTester
 	posted chan func()
+}
+
+// testTester is the tests' window. Its Frame first tells the view that
+// the app's state changed (bump), as the window's handlers and posts do:
+// the tests change the state directly.
+type testTester struct {
+	*ui.Tester
+	a *app
+}
+
+func (t *testTester) Frame() {
+	t.a.bump()
+	t.Tester.Frame()
+}
+
+// menuItems are the items of the menu the window draws (PopoverMenus).
+func (t *testTester) menuItems() []ui.AccessInfo {
+	var items []ui.AccessInfo
+	for _, in := range t.AccessAll() {
+		switch in.Role {
+		case ui.RoleMenuItem, ui.RoleMenuItemCheckBox, ui.RoleMenuItemRadio:
+			items = append(items, in)
+		}
+	}
+	return items
+}
+
+// Menu returns the labels of the menu showing: the system's, or the one
+// the window draws, as the app's menus are.
+func (t *testTester) Menu() []string {
+	if m := t.Tester.Menu(); m != nil {
+		return m
+	}
+	var out []string
+	for _, in := range t.menuItems() {
+		out = append(out, in.Name)
+	}
+	return out
+}
+
+// ChooseMenuItem chooses the item labeled label of the menu showing.
+func (t *testTester) ChooseMenuItem(label string) error {
+	if t.SystemMenu() != nil {
+		return t.Tester.ChooseMenuItem(label)
+	}
+	items := t.menuItems()
+	if len(items) == 0 {
+		return fmt.Errorf("no menu shows")
+	}
+	for _, in := range items {
+		if in.Name == label {
+			if in.Disabled {
+				return fmt.Errorf("menu item %q is disabled", label)
+			}
+			b := in.Bounds
+			t.ClickAt(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
+			t.Frame()
+			return nil
+		}
+	}
+	return fmt.Errorf("no menu item %q", label)
 }
 
 func newTestApp(t *testing.T) *testApp {
 	a := &testApp{app: newApp(t.TempDir()), t: t, posted: make(chan func(), 1000)}
 	a.secrets = memSecrets{}
 	a.post = func(f func()) { a.posted <- f }
-	a.tt = ui.NewTester(a.view, 800, 600)
+	a.tt = &testTester{ui.NewTester(a.view, 800, 600), a.app}
+	a.tt.Frame()
 	return a
 }
 
@@ -555,28 +619,28 @@ func TestLocalCursorAndPointerPacing(t *testing.T) {
 	var sent []move
 	a.active.emb = emulatemb.New(false, func(x, y int, m uint16) { sent = append(sent, move{x, y, m}) })
 
-	a.tt.Move(100, 200)
+	a.tt.MoveTo(ui.Point{X: 100, Y: 200})
 	if !magenta(t, a, 110, 210) || magenta(t, a, 30, 30) {
 		t.Fatal("the cursor is not at the pointer")
 	}
-	if a.tt.Cursor() != ui.CursorNone {
+	if a.tt.Cursor() != style.CursorNone {
 		t.Errorf("system cursor %v over the remote image", a.tt.Cursor())
 	}
 	// No update from the server, the pointer moves: so does the sprite.
-	a.tt.Move(300, 350)
+	a.tt.MoveTo(ui.Point{X: 300, Y: 350})
 	if !magenta(t, a, 310, 360) || magenta(t, a, 110, 210) {
 		t.Error("the cursor did not follow the pointer")
 	}
 	// Over the bars around the image there is none; the system one shows.
-	a.tt.Move(300, 50)
-	if magenta(t, a, 310, 60) || a.tt.Cursor() == ui.CursorNone {
+	a.tt.MoveTo(ui.Point{X: 300, Y: 50})
+	if magenta(t, a, 310, 60) || a.tt.Cursor() == style.CursorNone {
 		t.Errorf("cursor over the bar: sprite %v, system %v", magenta(t, a, 310, 60), a.tt.Cursor())
 	}
 
 	// A burst of moves between two frames is one move, the last.
 	sent = nil
 	for i := range 20 {
-		a.pointer(a.active, nil, ui.InputEvent{Kind: ui.InputPointerMove, X: float32(100 + i*10), Y: 178})
+		a.pointer(a.active, ptrEvent{Kind: ptrMove, X: float32(100 + i*10), Y: 178})
 	}
 	if len(sent) != 0 {
 		t.Fatalf("moves sent before the frame: %v", sent)
@@ -591,10 +655,10 @@ func TestLocalCursorAndPointerPacing(t *testing.T) {
 	}
 	// Buttons go at once, in order, and take the move waiting with them.
 	sent = nil
-	a.pointer(a.active, nil, ui.InputEvent{Kind: ui.InputPointerMove, X: 50, Y: 150})
-	a.tt.Press(60, 160)
-	a.tt.Move(70, 170)
-	a.tt.Release(70, 170)
+	a.pointer(a.active, ptrEvent{Kind: ptrMove, X: 50, Y: 150})
+	a.tt.Press(ui.Point{X: 60, Y: 160}, 0)
+	a.tt.MoveTo(ui.Point{X: 70, Y: 170})
+	a.tt.Release(ui.Point{X: 70, Y: 170})
 	var masks []uint16
 	for _, m := range sent {
 		masks = append(masks, m.mask)
@@ -1050,7 +1114,7 @@ func TestTransferBlockedToasts(t *testing.T) {
 func TestWheelSteps(t *testing.T) {
 	a := &app{wheelNow: func() time.Time { return time.Time{} }} // never accelerating
 	tb := &tab{}
-	count := func(ev ui.InputEvent, bit uint16) int {
+	count := func(ev ptrEvent, bit uint16) int {
 		n := 0
 		for _, b := range a.wheel(tb, ev) {
 			if b == bit {
@@ -1060,15 +1124,15 @@ func TestWheelSteps(t *testing.T) {
 		return n
 	}
 	cases := []struct {
-		ev   ui.InputEvent
+		ev   ptrEvent
 		bit  uint16
 		want int
 	}{
-		{ui.InputEvent{DY: -99}, 8, 3},  // one Windows notch up -> three clicks
-		{ui.InputEvent{DY: 99}, 16, 3},  // and down
-		{ui.InputEvent{DY: -33}, 8, 1},  // one line
-		{ui.InputEvent{DY: -198}, 8, 6}, // fast wheel
-		{ui.InputEvent{DX: 66}, 64, 2},  // horizontal
+		{ptrEvent{DY: -99}, 8, 3},  // one Windows notch up -> three clicks
+		{ptrEvent{DY: 99}, 16, 3},  // and down
+		{ptrEvent{DY: -33}, 8, 1},  // one line
+		{ptrEvent{DY: -198}, 8, 6}, // fast wheel
+		{ptrEvent{DX: 66}, 64, 2},  // horizontal
 	}
 	for _, c := range cases {
 		if got := count(c.ev, c.bit); got != c.want {
@@ -1078,11 +1142,11 @@ func TestWheelSteps(t *testing.T) {
 	// A touchpad accumulates the same distance across small events: four
 	// 8-DIP steps are 32, one more reaches the 33-DIP line.
 	for range 4 {
-		if n := count(ui.InputEvent{DY: -8, Precise: true}, 8); n != 0 {
+		if n := count(ptrEvent{DY: -8, Precise: true}, 8); n != 0 {
 			t.Fatalf("precise partial step sent %d", n)
 		}
 	}
-	if n := count(ui.InputEvent{DY: -1, Precise: true}, 8); n != 1 {
+	if n := count(ptrEvent{DY: -1, Precise: true}, 8); n != 1 {
 		t.Errorf("precise accumulator did not reach one click: %d", n)
 	}
 }
@@ -1091,7 +1155,7 @@ func TestWheelLinesSetting(t *testing.T) {
 	a := &app{cfg: viewer.Config{WheelLines: 6}, wheelNow: func() time.Time { return time.Time{} }}
 	tb := &tab{}
 	n := 0
-	for _, b := range a.wheel(tb, ui.InputEvent{DY: -99}) { // one notch of a system set to three lines
+	for _, b := range a.wheel(tb, ptrEvent{DY: -99}) { // one notch of a system set to three lines
 		if b == 8 {
 			n++
 		}
@@ -1101,7 +1165,7 @@ func TestWheelLinesSetting(t *testing.T) {
 	}
 	// A touchpad crossing is a sixth of a notch: 33 DIPs is two clicks.
 	n = 0
-	for _, b := range a.wheel(tb, ui.InputEvent{DY: -33, Precise: true}) {
+	for _, b := range a.wheel(tb, ptrEvent{DY: -33, Precise: true}) {
 		if b == 8 {
 			n++
 		}
@@ -1117,7 +1181,7 @@ func TestWheelAcceleration(t *testing.T) {
 	tb := &tab{}
 	steps := func() int {
 		n := 0
-		for _, b := range a.wheel(tb, ui.InputEvent{DY: -99}) {
+		for _, b := range a.wheel(tb, ptrEvent{DY: -99}) {
 			if b == 8 {
 				n++
 			}
@@ -1151,7 +1215,7 @@ func TestWheelMacClicks(t *testing.T) {
 	a := &app{cfg: viewer.Config{}, wheelNow: func() time.Time { return time.Time{} },
 		log: slog.New(slog.DiscardHandler)}
 	tb := &tab{}
-	count := func(ev ui.InputEvent) int { return len(a.wheel(tb, ev)) }
+	count := func(ev ptrEvent) int { return len(a.wheel(tb, ev)) }
 	// A notional Mac path: scrollLines' lines*10 clicks per event.
 	lines := 3.0 // one notch of a three-line system
 	if n := int(math.Round(math.Abs(lines) * appleClicksPerLine)); n != 30 {
@@ -1162,7 +1226,7 @@ func TestWheelMacClicks(t *testing.T) {
 	// 6/3 = 2 clicks per line = 6 clicks, which 33-DIP rounding tips to
 	// 7 — the same off-by-one the pre-Mac path had.
 	a.cfg.WheelLines = 6
-	if n := count(ui.InputEvent{DY: -99}); n < 6 || n > 7 {
+	if n := count(ptrEvent{DY: -99}); n < 6 || n > 7 {
 		t.Errorf("WheelLines 6 notch = %d clicks, want 6-7", n)
 	}
 }

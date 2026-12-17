@@ -49,7 +49,7 @@ type tab struct {
 	title      string // shown in the title bar
 	emb        *emulatemb.Emulator
 	stats      statsSample
-	screen     ui.Handle
+	screen     ui.Element
 	buttons    uint16
 	ptrX, ptrY float32 // pointer in the screen box
 	ptrMove    bool    // a move to ptrX, ptrY waits for the next frame

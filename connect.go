@@ -76,7 +76,7 @@ func (a *app) followWindow(t *tab, p *ui.Painter, r ui.Rect) {
 	t.dynUrgent = false
 	size, ok, wait := t.dyn.Due(p.Now())
 	if wait > 0 {
-		p.After(wait)
+		p.RepaintAfter(wait)
 	}
 	if !ok {
 		return

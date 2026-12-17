@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,14 +14,14 @@ func TestAppTheme(t *testing.T) {
 	wantFont := themeFont(runtime.GOOS)
 	dark := themeFor(true, 1)
 	if !dark.Dark || dark.Background != darkColors.surface || dark.Text != darkColors.text ||
-		dark.Accent != ui.Hex("#6cb2ff") || dark.Radius != 9 || dark.Spacing != 4 ||
+		dark.Accent != style.Hex("#6cb2ff") || dark.Radius != 9 || dark.Spacing != 4 ||
 		dark.Font != wantFont || dark.FontSize != 14 ||
 		dark.FocusRingWidth != 2 || dark.FocusRingOffset != 1 {
 		t.Errorf("dark theme %+v", dark)
 	}
 	light := themeFor(false, 1.25)
 	if light.Dark || light.Background != lightColors.surface || light.Text != lightColors.text ||
-		light.Accent != ui.Hex("#2e6fd0") || light.Font != wantFont || light.FontSize != 17.5 ||
+		light.Accent != style.Hex("#2e6fd0") || light.Font != wantFont || light.FontSize != 17.5 ||
 		light.FocusRingWidth != 2 || light.FocusRingOffset != 1 {
 		t.Errorf("light theme %+v", light)
 	}
@@ -40,7 +41,7 @@ func TestAppTheme(t *testing.T) {
 	}
 }
 
-func relLuminance(col ui.Color) float64 {
+func relLuminance(col style.Color) float64 {
 	lin := func(u uint8) float64 {
 		s := float64(u) / 255
 		if s <= 0.03928 {
@@ -51,7 +52,7 @@ func relLuminance(col ui.Color) float64 {
 	return 0.2126*lin(col.R) + 0.7152*lin(col.G) + 0.0722*lin(col.B)
 }
 
-func contrastRatio(a, b ui.Color) float64 {
+func contrastRatio(a, b style.Color) float64 {
 	l1, l2 := relLuminance(a), relLuminance(b)
 	if l1 < l2 {
 		l1, l2 = l2, l1
@@ -112,13 +113,14 @@ func TestAllEmbeddedIconsParse(t *testing.T) {
 
 func TestIconButtonKeyboardAccessible(t *testing.T) {
 	clicks := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(themeFor(false, 1))
-		k := colorsOf(c)
-		ui.Row(c).Fill().Padding(16).Gap(8).Children(func() {
-			if iconButton(c, k, "settings", "Settings", 30, 17).Clicked() {
+		k := colorsOf()
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16), style.Gap(8)).Children(func() {
+			iconButton(k, "settings", "Settings", 30, 17).OnClick(func() {
 				clicks++
-			}
+			})
 		})
 	}, 320, 120)
 	tt.Frame()
@@ -147,14 +149,15 @@ func TestIconButtonKeyboardAccessible(t *testing.T) {
 func TestSessionToolButtonKeyboard(t *testing.T) {
 	active := false
 	toggles := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
 		c.SetTheme(themeFor(true, 1))
-		ui.Row(c).Fill().Padding(12).Gap(8).AlignItems(ui.Center).Children(func() {
-			sessionToolButton(c, "activity", "Connection stats", "Connection stats  Ctrl+Alt+S", active, func() {
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(12), style.Gap(8), style.Align(style.Center)).Children(func() {
+			sessionToolButton("activity", "Connection stats", "Connection stats  Ctrl+Alt+S", func() bool { return active }, func() {
 				active = !active
 				toggles++
 			})
-			pillBadge(c, "", "RDP", toneAccent)
+			pillBadge("", "RDP", toneAccent)
 		})
 	}, 420, 100)
 	tt.Frame()
@@ -177,38 +180,38 @@ func TestSessionToolButtonKeyboard(t *testing.T) {
 }
 
 func TestUXComponents(t *testing.T) {
-	dark := false
 	live := true
-	step := 1
-	progress := float32(0.45)
+	step := ui.NewSignal(1)
+	progress := ui.NewSignal(float32(0.45))
 	emptyClicks := 0
 	retryClicks := 0
 	editClicks := 0
 	toolActive := false
 	toolClicks := 0
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		c.SetTheme(themeFor(dark, 1))
-		ui.Column(c).Fill().Padding(16).Gap(12).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				sessionToolButton(c, "activity", "Connection stats", "", toolActive, func() {
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.SetThemes(themeFor(false, 1), themeFor(true, 1))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16), style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				sessionToolButton("activity", "Connection stats", "", func() bool { return toolActive }, func() {
 					toolActive = !toolActive
 					toolClicks++
 				})
-				pillBadge(c, "monitor", "VNC", toneNeutral)
-				pillBadge(c, "eye", "View only", toneWarn)
-				pillBadge(c, "check", "Encrypted", toneGood)
-				pillBadge(c, "alert-circle", "Error", toneDanger)
-				pillBadge(c, "sliders-horizontal", "Custom", toneAccent)
+				pillBadge("monitor", "VNC", toneNeutral)
+				pillBadge("eye", "View only", toneWarn)
+				pillBadge("check", "Encrypted", toneGood)
+				pillBadge("alert-circle", "Error", toneDanger)
+				pillBadge("sliders-horizontal", "Custom", toneAccent)
 			})
-			settingsSummaryCard(c, "sliders-horizontal", "Video", "Automatic · Smooth & crisp", live)
-			stepProgress(c, []string{"Connect", "Authenticate", "First frame"}, step)
-			calmNoticeCard(c, toneDanger, "wifi-off", "Could not reach host", "Your saved computers and credentials are kept.",
+			settingsSummaryCard("sliders-horizontal", "Video", "Automatic · Smooth & crisp", live)
+			stepProgress([]string{"Connect", "Authenticate", "First frame"}, step.Get)
+			calmNoticeCard(toneDanger, "wifi-off", "Could not reach host", "Your saved computers and credentials are kept.",
 				noticeAction{Label: "Try again", Primary: true, OnClick: func() { retryClicks++ }},
 				noticeAction{Label: "Edit connection", OnClick: func() { editClicks++ }},
 			)
-			compactProgressBar(c, progress, toneAccent)
-			emptyStateCard(c, "monitor", "No computers yet", "Add a Mac, Linux, or Windows computer to get started.", "Add computer", func() {
+			compactProgressBar(progress.Get, toneAccent)
+			emptyStateCard("monitor", "No computers yet", "Add a Mac, Linux, or Windows computer to get started.", "Add computer", func() {
 				emptyClicks++
 			})
 		})
@@ -241,9 +244,8 @@ func TestUXComponents(t *testing.T) {
 		t.Fatalf("callbacks: retry=%d edit=%d empty=%d", retryClicks, editClicks, emptyClicks)
 	}
 
-	// Exercise dark mode, step progression, live toggle, and progress clamping across frames.
-	dark = true
-	live = false
+	// Exercise dark mode, step progression, and progress clamping across frames.
+	tt.SetDark(true)
 	for _, tc := range []struct {
 		s int
 		p float32
@@ -253,7 +255,8 @@ func TestUXComponents(t *testing.T) {
 		{3, 1.5},
 		{1, float32(math.NaN())},
 	} {
-		step, progress = tc.s, tc.p
+		step.Set(tc.s)
+		progress.Set(tc.p)
 		tt.Frame()
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // The Updates page checks now through the plugin, flips the automatic
@@ -39,7 +41,7 @@ func TestSettingsUpdates(t *testing.T) {
 		t.Fatalf("no automatic switch; texts %q", a.tt.Texts())
 	}
 	for _, want := range []bool{false, true} {
-		a.tt.ClickAt(r.X+r.W+20, r.Y+r.H/2)
+		a.tt.ClickAt(ui.Point{X: r.X + r.W + 20, Y: r.Y + r.H/2})
 		a.tt.Frame()
 		if auto != want {
 			t.Fatalf("automatic checks %v after the click, want %v", auto, want)

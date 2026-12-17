@@ -21,7 +21,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
-	"github.com/egoist/mygo/plugins/updater/native"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/internal/mcpserver"
 	"github.com/si-mods/MyVNC/internal/mf"
@@ -123,6 +122,9 @@ func withoutSliders(s settingsSnapshot) settingsSnapshot {
 // app is the window's state. Everything in it belongs to the main thread;
 // connections run on goroutines that reach it through post.
 type app struct {
+	// rev counts the changes of the state the view shows (bump).
+	rev *ui.Signal[int]
+
 	dir   string // where config.json and known_hosts.json live
 	cfg   viewer.Config
 	known *viewer.KnownHosts
@@ -142,7 +144,7 @@ type app struct {
 	addOpen            bool
 	addErr             string // inline validation message in the Add computer dialog
 	searchQuery        string
-	searchHandle       ui.Handle
+	searchEl           ui.Element
 	editOpen           bool // the Edit dialog of a saved computer
 	editFor            string
 	editIsRDP          bool
@@ -181,7 +183,7 @@ type app struct {
 	pill     pillDrag
 	sysLines int              // the system's lines per notch, as notches report
 	wheelNow func() time.Time // injectable, for the tests
-	svc      ui.Services
+	svc      services         // the window's clipboard
 	focused  bool
 	pxScale  float32
 	version  string       // the app's version for the home view
@@ -223,7 +225,6 @@ type app struct {
 	perf *perfTest // -perftest, else nil
 
 	touch                                        touchState
-	pillBox, hpBannerBox, chipBox                ui.Handle
 	screenRect, pillRect, hpBannerRect, chipRect ui.Rect // of the last frame, in window DIPs, for touch
 }
 
@@ -245,7 +246,7 @@ func newApp(dir string) *app {
 		log: slog.New(slog.DiscardHandler), focused: true,
 		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{},
 		wheelNow: time.Now, proto: viewer.SchemeVNC, auth: viewer.AuthAuto,
-		secrets: mygo.Secrets,
+		secrets: mygo.Secrets, rev: ui.NewSignal(0),
 	}
 	a.initTouch()
 	cfg, err := viewer.LoadConfig(filepath.Join(dir, "config.json"))
@@ -341,7 +342,7 @@ func (a *app) notify(msg string) {
 		return
 	}
 	a.pendingToasts = append(a.pendingToasts, pendingToast{msg: msg})
-	a.svc.Invalidate()
+	a.refresh()
 }
 
 // notifyAction queues a non-blocking toast with an action button.
@@ -350,7 +351,7 @@ func (a *app) notifyAction(msg, action string, onAct func()) {
 		return
 	}
 	a.pendingToasts = append(a.pendingToasts, pendingToast{msg: msg, action: action, onAct: onAct})
-	a.svc.Invalidate()
+	a.refresh()
 }
 
 // openSettingsFromSession opens Settings while keeping active sessions alive.
@@ -554,7 +555,7 @@ func main() {
 	setThemeSource(a.cfg.Theme)
 	mygo.App.SetLocale(a.cfg.Language) // the setting is the config's
 	if perf == nil {                   // perf runs never check for updates
-		mygo.Use(native.New(updater.Options{Language: a.cfg.Language}))
+		mygo.Use(updater.New(updater.Options{Language: a.cfg.Language}))
 		a.upds = &updateHooks{
 			check:   updater.CheckForUpdates,
 			auto:    updater.AutomaticChecks,
@@ -586,11 +587,16 @@ func main() {
 			BackgroundColor:   "light-dark(#efe1e6, #231e27)",
 			Content:           ui.View(a.view),
 		})
-		a.win, a.post = win, win.Update
+		a.win = win
+		// What a connection posts changes the state the view shows.
+		a.post = func(f func()) { win.Update(func() { f(); a.bump() }) }
 		if shotPath != "" {
 			go takeShot(a, win, shotPath, start != "")
 		}
-		if err := win32.RegisterFileDrop(win.NativeHandle(), a.dropFiles); err != nil {
+		if err := win32.RegisterFileDrop(win.NativeHandle(), func(paths []string) {
+			a.dropFiles(paths)
+			a.refresh()
+		}); err != nil {
 			a.log.Warn("file drop", "err", err)
 		}
 		win.OnClose(func(e *mygo.CloseEvent) {
@@ -615,6 +621,7 @@ func main() {
 				t.title = "" // said again in the new language
 				a.setTitle(t, t.sess != nil && t.sess.Encrypted())
 			}
+			a.refresh()
 		})
 		a.beep = mygo.Shell.Beep
 		a.displays = func() []string {

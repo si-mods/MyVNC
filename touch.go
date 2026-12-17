@@ -27,7 +27,13 @@ type touchState struct {
 // wireTouch takes the fingers on the session's screen, before mygo sees
 // them as a mouse.
 func wireTouch(a *app, win *mygo.Window) {
-	if _, err := win32.InstallTouch(win.NativeHandle(), a.touchEvent); err != nil {
+	if _, err := win32.InstallTouch(win.NativeHandle(), func(t win32.Touch) bool {
+		took := a.touchEvent(t)
+		if took {
+			a.refresh() // the screen paints the pointer
+		}
+		return took
+	}); err != nil {
 		a.log.Warn("touch hook", "err", err)
 	}
 }

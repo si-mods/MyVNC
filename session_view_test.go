@@ -194,7 +194,7 @@ func TestSessionPopoverScrollableSummarySettingsAndDynResNote(t *testing.T) {
 	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
 
 	// Populate many transfers and shrink window height to exercise vertical scrolling.
-	a.tt.SetSize(800, 480)
+	a.tt.Resize(800, 480)
 	dir := t.TempDir()
 	for i := range 10 {
 		a.active.xfers.Download(fmt.Sprintf("/Users/me/file-%02d.bin", i), dir)
@@ -261,7 +261,7 @@ func TestStatsHUDPassThroughAndNoOverlap(t *testing.T) {
 	if !ok {
 		hudRect = ui.Rect{X: a.screenRect.X + 20, Y: a.screenRect.Y + 20, W: 100, H: 30}
 	}
-	a.tt.ClickAt(hudRect.X+16, hudRect.Y+10)
+	a.tt.ClickAt(ui.Point{X: hudRect.X + 16, Y: hudRect.Y + 10})
 	a.tt.Frame()
 	if len(clicks) == 0 {
 		t.Fatalf("click over stats HUD did not pass through to remote screen (hudRect=%+v, screenRect=%+v)", hudRect, a.screenRect)
@@ -335,17 +335,17 @@ func TestFullscreenEdgePillDragAndTouchOverlays(t *testing.T) {
 	// Horizontal drag on pill moves PillPos; canceled drag restores it; tap opens menu.
 	ww := float32(800)
 	left := float32(a.cfg.PillPos) * (ww - pillW)
-	a.dragPill(ui.InputEvent{Kind: ui.InputPointerDown, X: 20}, a.active, left, ww)
-	a.dragPill(ui.InputEvent{Kind: ui.InputPointerMove, X: 80}, a.active, left, ww)
+	a.dragPill(ptrEvent{Kind: ptrDown, X: 20}, a.active, left, ww)
+	a.dragPill(ptrEvent{Kind: ptrMove, X: 80}, a.active, left, ww)
 	if a.cfg.PillPos <= 0.5 {
 		t.Errorf("drag right did not increase PillPos: %v", a.cfg.PillPos)
 	}
-	a.dragPill(ui.InputEvent{Kind: ui.InputPointerUp, Canceled: true}, a.active, left, ww)
+	a.dragPill(ptrEvent{Kind: ptrUp, Canceled: true}, a.active, left, ww)
 	if a.cfg.PillPos != 0.5 {
 		t.Errorf("canceled drag did not restore PillPos=0.5: %v", a.cfg.PillPos)
 	}
-	a.dragPill(ui.InputEvent{Kind: ui.InputPointerDown, X: 20}, a.active, left, ww)
-	a.dragPill(ui.InputEvent{Kind: ui.InputPointerUp, X: 20}, a.active, left, ww)
+	a.dragPill(ptrEvent{Kind: ptrDown, X: 20}, a.active, left, ww)
+	a.dragPill(ptrEvent{Kind: ptrUp, X: 20}, a.active, left, ww)
 	if !a.tab().menuOpen {
 		t.Error("tap on fullscreen pill did not open session menu")
 	}

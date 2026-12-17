@@ -6,6 +6,7 @@ package main
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/locales"
 )
@@ -22,35 +23,33 @@ type updateHooks struct {
 // updatesView is the Updates page: checking now, the automatic check, and
 // when the app last checked. The page says why when the build cannot
 // update itself.
-func (a *app) updatesView(c *ui.Context, k *colors) {
+func (a *app) updatesView(k *colors) {
 	h := a.upds
 	if h == nil {
-		settingRow(c, k, locales.CheckForUpdates(), locales.UpdatesUnavailable(), func() {})
+		settingRow(k, locales.CheckForUpdates(), locales.UpdatesUnavailable(), func() {})
 		return
 	}
-	settingRow(c, k, locales.CheckForUpdates(), locales.UpdateHint(), func() {
-		if ui.Button(c, locales.CheckNow()).Clicked() {
-			h.check()
-		}
+	settingRow(k, locales.CheckForUpdates(), locales.UpdateHint(), func() {
+		ui.Button(locales.CheckNow()).OnClick(a.on(h.check))
 	})
 	if h.auto != nil && h.setAuto != nil {
 		if !a.autoUpdateLoaded {
 			a.autoUpdate = h.auto()
 			a.autoUpdateLoaded = true
 		}
-		if settingSwitch(c, k, locales.AutoUpdate(), locales.AutoUpdateHint(), &a.autoUpdate) {
+		a.settingSwitch(k, locales.AutoUpdate(), locales.AutoUpdateHint(), &a.autoUpdate, func() {
 			h.setAuto(a.autoUpdate)
-			a.autoUpdate = h.auto()
-			a.svc.Invalidate() // the switch's own state is the plugin's
-		}
+			a.autoUpdate = h.auto() // the switch's own state is the plugin's
+		})
 	}
 	if h.last != nil {
-		settingRow(c, k, locales.LastCheckLabel(), "", func() {
-			text := locales.NeverChecked()
-			if when := h.last(); !when.IsZero() {
-				text = locales.LastChecked(when.Local())
-			}
-			ui.Text(c, text).FontSize(12.5).TextColor(k.textMuted).SingleLine()
+		settingRow(k, locales.LastCheckLabel(), "", func() {
+			ui.Text(a.str(func() string {
+				if when := h.last(); !when.IsZero() {
+					return locales.LastChecked(when.Local())
+				}
+				return locales.NeverChecked()
+			})).Style(s.FontSize(12.5), s.TextColor(k.textMuted), s.SingleLine(true))
 		})
 	}
 }

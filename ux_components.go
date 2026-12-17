@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,38 +21,49 @@ type noticeAction struct {
 	OnClick func()
 }
 
+// colorsTo animates an element's colors, and its shadows with shadows,
+// over d milliseconds.
+func colorsTo(d time.Duration, shadows bool) s.Attr {
+	return ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: d * time.Millisecond, Ease: ui.EaseOut}, Colors: true, Shadow: shadows})
+}
+
+// unset tells whether v is a plain empty string, which a component leaves
+// out; a function or a signal of one it shows.
+func unset[V ui.StringValue](v V) bool {
+	str, ok := any(v).(string)
+	return ok && str == ""
+}
+
 // settingsSummaryCard draws a compact header summary card for Settings pages
 // or the Session popover, showing an icon medallion, title, concise status
 // detail, and an optional live status indicator dot.
-func settingsSummaryCard(c *ui.Context, iconName, title, detail string, live bool) ui.Element {
-	k := colorsOf(c)
-	accent := toneOf(c, toneAccent)
+func settingsSummaryCard[T, D ui.StringValue](iconName string, title T, detail D, live bool) ui.Element {
+	k := colorsOf()
+	accent := toneOf(toneAccent)
 	tileBg, tileBorder, tileFg := k.hover, k.panelBorder, k.textMuted
 	if live {
 		tileBg, tileBorder, tileFg = accent.bg, accent.border, accent.fg
 	}
-	el := card(ui.Row(c).Gap(12).Padding(12, 14).AlignItems(ui.Center), k).
-		Transition(ui.ElementTransition{Colors: true, Shadows: true, Duration: 160 * time.Millisecond})
+	el := card(ui.Row().Style(s.Gap(12), s.Padding(12, 14), s.Align(s.Center)), k).Style(colorsTo(160, true))
 	el.Children(func() {
-		ui.Box(c).Size(34, 34).Radius(10).Center().Shrink(0).
-			Background(tileBg).Border(1, tileBorder).
-			Transition(ui.ElementTransition{Colors: true, Duration: 150 * time.Millisecond}).
+		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Background(tileBg), s.BorderWidth(1), s.BorderColor(tileBorder), colorsTo(150, false)).
 			Children(func() {
 				if iconName != "" {
-					ui.Icon(c, icon(iconName)).Size(17, 17).TextColor(tileFg)
+					ui.Icon(icon(iconName)).Style(s.Width(17), s.Height(17), s.TextColor(tileFg))
 				}
 			})
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(7).AlignItems(ui.Center).MinWidth(0).Children(func() {
-				ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(k.text).SingleLine().Ellipsis("…")
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Gap(7), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+				ui.Text(title).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
 				if live {
-					ui.Box(c).Size(12, 12).Radius(6).Center().Shrink(0).Background(k.ok.Alpha(0.20)).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(k.ok)
+					ui.Box().Style(s.Width(12), s.Height(12), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(k.ok.Alpha(0.20))).Children(func() {
+						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(k.ok))
 					})
 				}
 			})
-			if detail != "" {
-				ui.Text(c, detail).FontSize(12.5).TextColor(k.textMuted).Wrap()
+			if !unset(detail) {
+				ui.Text(detail).Style(s.FontSize(12.5), s.TextColor(k.textMuted))
 			}
 		})
 	})
@@ -60,28 +72,27 @@ func settingsSummaryCard(c *ui.Context, iconName, title, detail string, live boo
 
 // emptyStateCard draws a warm, calm centered empty-state card with an icon
 // medallion, title, subtitle, and optional primary action button.
-func emptyStateCard(c *ui.Context, iconName, title, subtitle, actionLabel string, onAction func()) ui.Element {
-	k := colorsOf(c)
-	accent := toneOf(c, toneAccent)
-	el := card(ui.Column(c).MaxWidth(420).WidthPercent(100).AlignSelf(ui.Center).
-		Padding(36, 28).Gap(12).AlignItems(ui.Center), k).
-		Transition(ui.ElementTransition{Colors: true, Shadows: true, Duration: 180 * time.Millisecond})
+func emptyStateCard[T ui.StringValue](iconName string, title T, subtitle, actionLabel string, onAction func()) ui.Element {
+	k := colorsOf()
+	accent := toneOf(toneAccent)
+	el := card(ui.Column().Style(s.MaxWidth(420), s.Width(s.Percent(100)), s.AlignSelf(s.Center), s.Padding(36, 28), s.Gap(12), s.Align(s.Center)), k).
+		Style(colorsTo(180, true))
 	el.Children(func() {
 		if iconName != "" {
-			ui.Box(c).Size(52, 52).Radius(16).Center().Shrink(0).
-				Background(accent.bg).Border(1, accent.border).
+			ui.Box().Style(s.Width(52), s.Height(52), s.Radius(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Background(accent.bg), s.BorderWidth(1), s.BorderColor(accent.border)).
 				Children(func() {
-					ui.Icon(c, icon(iconName)).Size(24, 24).TextColor(accent.fg)
+					ui.Icon(icon(iconName)).Style(s.Width(24), s.Height(24), s.TextColor(accent.fg))
 				})
 		}
-		if title != "" {
-			ui.Text(c, title).FontSize(16).FontWeight(600).TextColor(k.text).TextAlign(ui.Center).Wrap()
+		if !unset(title) {
+			ui.Text(title).Style(s.FontSize(16), s.FontWeight(600), s.TextColor(k.text), s.TextAlign(s.Center))
 		}
 		if subtitle != "" {
-			ui.Text(c, subtitle).FontSize(13).TextColor(k.textMuted).TextAlign(ui.Center).MaxWidth(320).Wrap()
+			ui.Text(subtitle).Style(s.FontSize(13), s.TextColor(k.textMuted), s.TextAlign(s.Center), s.MaxWidth(320))
 		}
 		if actionLabel != "" {
-			b := ui.PrimaryButton(c, actionLabel).Margin(6, 0, 0, 0)
+			b := ui.PrimaryButton(actionLabel).Style(s.Margin(6, 0, 0, 0))
 			if onAction != nil {
 				b.OnClick(onAction)
 			}
@@ -91,111 +102,115 @@ func emptyStateCard(c *ui.Context, iconName, title, subtitle, actionLabel string
 }
 
 // stepProgress draws a calm horizontal connecting progress indicator with
-// checkmarks for completed steps (< activeIdx) and a highlighted active step.
-func stepProgress(c *ui.Context, steps []string, activeIdx int) ui.Element {
-	k := colorsOf(c)
-	accent := toneOf(c, toneAccent)
-	good := toneOf(c, toneGood)
-	row := ui.Row(c).WidthPercent(100).AlignItems(ui.Center).Justify(ui.Center).Gap(6)
+// checkmarks for completed steps (< active()) and a highlighted active step.
+func stepProgress(steps []string, active func() int) ui.Element {
+	k := colorsOf()
+	accent := toneOf(toneAccent)
+	good := toneOf(toneGood)
+	const (
+		stepTodo = iota
+		stepActive
+		stepDone
+	)
+	row := ui.Row().Style(s.Width(s.Percent(100)), s.Align(s.Center), s.Justify(s.Center), s.Gap(6))
 	row.Children(func() {
 		for i, step := range steps {
-			done := i < activeIdx
-			active := i == activeIdx
-			ui.Column(c).Key(i).AlignItems(ui.Center).Gap(6).Shrink(0).Children(func() {
-				var circleBg, circleBorder, labelCol ui.Color
-				var borderW float32 = 1
-				weight := 400
-				switch {
-				case done:
-					circleBg, circleBorder, labelCol = good.bg, good.border, k.textMuted
-					weight = 500
-				case active:
-					circleBg, circleBorder, labelCol = accent.bg, k.accent, k.text
-					borderW, weight = 1.5, 600
-				default:
-					circleBg, circleBorder, labelCol = k.hover, k.panelBorder, k.textFaint
+			state := func() int {
+				switch n := active(); {
+				case i < n:
+					return stepDone
+				case i == n:
+					return stepActive
 				}
-				ui.Box(c).Size(22, 22).Radius(11).Center().Shrink(0).
-					Background(circleBg).Border(borderW, circleBorder).
-					Transition(ui.ElementTransition{Colors: true, Duration: 160 * time.Millisecond}).
+				return stepTodo
+			}
+			ui.Column().Key(i).Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+				ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+					s.Background(k.hover), s.BorderWidth(1), s.BorderColor(k.panelBorder),
+					s.When(func() bool { return state() == stepDone }, s.Background(good.bg), s.BorderColor(good.border)),
+					s.When(func() bool { return state() == stepActive }, s.Background(accent.bg), s.BorderColor(k.accent), s.BorderWidth(1.5)),
+					colorsTo(160, false)).
 					Children(func() {
-						if done {
-							ui.Icon(c, icon("check")).Size(12, 12).TextColor(good.fg)
-						} else {
-							numCol := k.textFaint
-							if active {
-								numCol = accent.fg
-							}
-							ui.Text(c, strconv.Itoa(i+1)).FontSize(11).FontWeight(600).TextColor(numCol).SingleLine()
-						}
+						ui.Show(func() bool { return state() == stepDone }, func() {
+							ui.Icon(icon("check")).Style(s.Width(12), s.Height(12), s.TextColor(good.fg))
+						}, func() {
+							ui.Text(strconv.Itoa(i+1)).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(k.textFaint), s.SingleLine(true),
+								s.When(func() bool { return state() == stepActive }, s.TextColor(accent.fg)))
+						})
 					})
-				ui.Text(c, step).FontSize(11.5).FontWeight(weight).TextColor(labelCol).SingleLine()
+				ui.Text(step).Style(s.FontSize(11.5), s.FontWeight(400), s.TextColor(k.textFaint), s.SingleLine(true),
+					s.When(func() bool { return state() == stepDone }, s.FontWeight(500), s.TextColor(k.textMuted)),
+					s.When(func() bool { return state() == stepActive }, s.FontWeight(600), s.TextColor(k.text)))
 			})
 			if i < len(steps)-1 {
-				lineCol := k.tabSep
-				if i < activeIdx {
-					lineCol = k.ok.Alpha(0.55)
-				}
-				ui.Box(c).Height(1.5).Grow(1).MinWidth(18).MaxWidth(48).Radius(1).
-					Margin(0, 2, 18, 2).Background(lineCol).
-					Transition(ui.ElementTransition{Colors: true, Duration: 180 * time.Millisecond})
+				ui.Box().Style(s.Height(1.5), s.Grow(1), s.MinWidth(18), s.MaxWidth(48), s.Radius(1), s.Margin(0, 2, 18, 2), s.Background(k.tabSep),
+					s.When(func() bool { return i < active() }, s.Background(k.ok.Alpha(0.55))), colorsTo(180, false))
 			}
 		}
 	})
 	return row
 }
 
+// noticeSurfaces are the faces of calmNoticeCard by tone: the panel's,
+// tinted toward the tone's dot.
+var noticeSurfaces = func() (out [toneDanger + 1]s.Color) {
+	for tone := range out {
+		if badgeTone(tone) == toneNeutral {
+			out[tone] = colorsOf().panel
+			continue
+		}
+		l, d := tonePalette(false, badgeTone(tone)), tonePalette(true, badgeTone(tone))
+		out[tone] = pair(lightColors.panel.MixOklab(l.dot, 0.055), darkColors.panel.MixOklab(d.dot, 0.095))
+	}
+	return out
+}()
+
 // calmNoticeCard draws a structured, calm actionable error, reconnect, or
 // status card with an icon medallion, title, detail copy, and action buttons.
-func calmNoticeCard(c *ui.Context, tone badgeTone, iconName, title, detail string, actions ...noticeAction) ui.Element {
-	k := colorsOf(c)
-	t := toneOf(c, tone)
-	mixRatio := float32(0.055)
-	if c.Theme().Dark {
-		mixRatio = 0.095
-	}
-	surfaceBg := k.panel
-	if tone != toneNeutral {
-		surfaceBg = k.panel.MixOklab(t.dot, mixRatio)
-	}
-	el := ui.Column(c).Radius(cardR).Background(surfaceBg).Border(1, t.border).
-		Shadow(0, 2, 10, -2, k.shadow).Padding(14, 16).Gap(10).
-		Transition(ui.ElementTransition{Colors: true, Shadows: true, Duration: 160 * time.Millisecond})
+func calmNoticeCard[T, D ui.StringValue](tone badgeTone, iconName string, title T, detail D, actions ...noticeAction) ui.Element {
+	c := ui.Current()
+	k := colorsOf()
+	t := toneOf(tone)
+	el := ui.Column().Style(s.Radius(cardR), s.Background(noticeSurfaces[tone]), s.BorderWidth(1), s.BorderColor(t.border),
+		s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Spread: -2, Color: k.shadow}), s.Padding(14, 16), s.Gap(10), colorsTo(160, true))
 	el.Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Start).Children(func() {
-			ui.Box(c).Size(28, 28).Radius(8).Center().Shrink(0).
-				Background(t.bg).Border(1, t.border).
+		ui.Row().Style(s.Gap(10), s.Align(s.Start)).Children(func() {
+			ui.Box().Style(s.Width(28), s.Height(28), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Background(t.bg), s.BorderWidth(1), s.BorderColor(t.border)).
 				Children(func() {
 					if iconName != "" {
-						ui.Icon(c, icon(iconName)).Size(15, 15).TextColor(t.fg)
+						ui.Icon(icon(iconName)).Style(s.Width(15), s.Height(15), s.TextColor(t.fg))
 					} else {
-						ui.Box(c).Size(8, 8).Radius(4).Background(t.dot)
+						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(t.dot))
 					}
 				})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				if title != "" {
-					ui.Text(c, title).FontSize(13.5).FontWeight(600).TextColor(k.text).Wrap()
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+				if !unset(title) {
+					ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text))
 				}
-				if detail != "" {
-					ui.Text(c, detail).FontSize(12.5).TextColor(k.textMuted).Wrap()
+				if !unset(detail) {
+					ui.Text(detail).Style(s.FontSize(12.5), s.TextColor(k.textMuted))
 				}
 			})
 		})
 		if len(actions) > 0 {
-			leftPad := float32(38)
-			if w, _ := c.Size(); w > 0 && w < 520 {
-				leftPad = 0
-			}
-			ui.Row(c).Wrap().Gap(8).Padding(2, 0, 0, leftPad).AlignItems(ui.Center).Children(func() {
+			size := c.Size()
+			ui.Row().Style(s.Wrap(true), s.Gap(8), s.Align(s.Center), s.Padding(func() s.Edges {
+				leftPad := float32(38)
+				if w := size.Get().Width; w > 0 && w < 520 {
+					leftPad = 0
+				}
+				return s.Pad(2, 0, 0, leftPad)
+			})).Children(func() {
 				for i, act := range actions {
 					if act.Label == "" {
 						continue
 					}
 					var btn ui.Element
 					if act.Primary {
-						btn = ui.PrimaryButton(c.Key(i), act.Label)
+						btn = ui.PrimaryButton(act.Label).Key(i)
 					} else {
-						btn = ui.Button(c.Key(i), act.Label)
+						btn = ui.Button(act.Label).Key(i)
 					}
 					if act.OnClick != nil {
 						btn.OnClick(act.OnClick)
@@ -209,24 +224,26 @@ func calmNoticeCard(c *ui.Context, tone badgeTone, iconName, title, detail strin
 
 // compactProgressBar draws a sleek, rounded horizontal progress bar for file
 // transfer chips and compact rows. progress is clamped to [0, 1].
-func compactProgressBar(c *ui.Context, progress float32, tone badgeTone) ui.Element {
-	k := colorsOf(c)
-	t := toneOf(c, tone)
-	clamped := progress
-	if math.IsNaN(float64(clamped)) || clamped < 0 {
-		clamped = 0
-	} else if clamped > 1 {
-		clamped = 1
-	}
+func compactProgressBar(progress func() float32, tone badgeTone) ui.Element {
+	k := colorsOf()
+	t := toneOf(tone)
 	fillCol := t.dot
 	if tone == toneNeutral {
 		fillCol = k.textMuted
 	}
-	track := ui.Box(c).Height(5).WidthPercent(100).Radius(999).Clip().Background(k.hover).
-		Transition(ui.ElementTransition{Colors: true, Duration: 150 * time.Millisecond})
+	track := ui.Box().Style(s.Height(5), s.Width(s.Percent(100)), s.Radius(999), s.Overflow(s.Clip), s.Background(k.hover), colorsTo(150, false))
 	track.Children(func() {
-		ui.Box(c).Height(5).WidthPercent(clamped * 100).Radius(999).Background(fillCol).
-			Transition(ui.ElementTransition{Width: true, Colors: true, Duration: 160 * time.Millisecond})
+		ui.Box().Style(s.Height(5), s.Radius(999), s.Background(fillCol),
+			s.Width(func() s.Length {
+				clamped := progress()
+				if math.IsNaN(float64(clamped)) || clamped < 0 {
+					clamped = 0
+				} else if clamped > 1 {
+					clamped = 1
+				}
+				return s.Percent(clamped * 100)
+			}),
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}, Width: true, Colors: true}))
 	})
 	return track
 }
