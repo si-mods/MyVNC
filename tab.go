@@ -212,7 +212,7 @@ func (a *app) leave(t *tab) {
 		a.sendPointer(t, x, y, 0)
 	}
 	t.buttons, t.ptrMove, t.wheelPend, t.scrollAcc = 0, false, nil, [2]float32{}
-	a.saveThumbnail(t.server, s.Shown)
+	a.saveThumbnail(t.server, s.Snapshot())
 	s.SetBackground(true)
 	s.SetMuted(true)
 }

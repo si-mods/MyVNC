@@ -96,14 +96,72 @@ type gfxSurface struct {
 	scaledTo      image.Point // target size of a scaled output mapping; zero when unscaled
 	dirty         []image.Rectangle
 	prog          *progSurface // RemoteFX Progressive tiles; nil until the first update
+
+	// For H.264 pictures shown without RGBA (VideoFrameHandler): video
+	// marks the gfxVideoBlock-sided blocks whose pixels came last from an
+	// AVC420 picture, and mixed counts the others. lagging says pix lacks
+	// the surface's last AVC420 picture, which only the handler showed;
+	// gfxSyncVideo converts it before anything uses pix. newPicture says
+	// the current frame decoded that picture.
+	video      []bool
+	mixed      int
+	lagging    bool
+	newPicture bool
+}
+
+// gfxVideoBlock is the side of the blocks a surface tracks the origin of its
+// pixels in: a block counts as video only once one AVC420 rect covers it.
+const gfxVideoBlock = 16
+
+func newGFXSurface(w, h int, format uint8) *gfxSurface {
+	n := ((w + gfxVideoBlock - 1) / gfxVideoBlock) * ((h + gfxVideoBlock - 1) / gfxVideoBlock)
+	return &gfxSurface{
+		width:  w,
+		height: h,
+		format: format,
+		pix:    make([]byte, w*h*4),
+		video:  make([]bool, n),
+		mixed:  n,
+	}
 }
 
 func (s *gfxSurface) bounds() image.Rectangle { return image.Rect(0, 0, s.width, s.height) }
 
+// setVideo marks the blocks r touches as not video (on false), or the blocks
+// r covers whole as video (on true).
+func (s *gfxSurface) setVideo(r image.Rectangle, on bool) {
+	r = r.Intersect(s.bounds())
+	if r.Empty() {
+		return
+	}
+	cols := (s.width + gfxVideoBlock - 1) / gfxVideoBlock
+	for by := r.Min.Y / gfxVideoBlock; by*gfxVideoBlock < r.Max.Y; by++ {
+		for bx := r.Min.X / gfxVideoBlock; bx*gfxVideoBlock < r.Max.X; bx++ {
+			i := by*cols + bx
+			if s.video[i] == on {
+				continue
+			}
+			if on {
+				b := image.Rect(bx*gfxVideoBlock, by*gfxVideoBlock, (bx+1)*gfxVideoBlock, (by+1)*gfxVideoBlock)
+				if !b.Intersect(s.bounds()).In(r) {
+					continue
+				}
+				s.mixed--
+			} else {
+				s.mixed++
+			}
+			s.video[i] = on
+		}
+	}
+}
+
+// markDirty records a change of pix in r; what wrote it is not an AVC420
+// picture, unless the caller marks r as video again after.
 func (s *gfxSurface) markDirty(r image.Rectangle) {
 	if r.Empty() {
 		return
 	}
+	s.setVideo(r, false)
 	if len(s.dirty) >= 64 {
 		// Bound per-frame bookkeeping: fold the list into one covering rect.
 		u := r
@@ -133,6 +191,7 @@ type gfxPipeline struct {
 	framesDecoded uint32
 	clearCodec    *clearCodec // created on the first ClearCodec update
 	progressive   *progCodec  // created on the first RemoteFX Progressive update
+	videoRefused  bool        // the handler's VideoFrame returned false
 }
 
 func newGFXPipeline() *gfxPipeline {
@@ -384,12 +443,7 @@ func (c *Client) handleGFXPDU(cmd uint16, r *wireReader) ([]byte, error) {
 			return nil, errUnsupported("graphics surface larger than 8192x8192")
 		}
 		g.deleteSurface(id)
-		g.surfaces[id] = &gfxSurface{
-			width:  int(w),
-			height: int(h),
-			format: format,
-			pix:    make([]byte, int(w)*int(h)*4),
-		}
+		g.surfaces[id] = newGFXSurface(int(w), int(h), format)
 
 	case gfxCmdDeleteSurface:
 		id, err := r.u16le("gfx surfaceId")
@@ -591,11 +645,15 @@ func readGFXPoints(r *wireReader, what string) ([]image.Point, error) {
 	return pts, nil
 }
 
+// gfxSurface returns surface id with its pixels up to date, for a command to
+// read or write them.
 func (c *Client) gfxSurface(id uint16, what string) *gfxSurface {
 	s, ok := c.gfx.surfaces[id]
 	if !ok {
 		c.gfxSkip(what+" on unknown surface", "surface", id)
+		return nil
 	}
+	c.gfxSyncVideo(id, s)
 	return s
 }
 
@@ -791,9 +849,13 @@ func (c *Client) gfxWireToSurface1(r *wireReader) error {
 	if err != nil {
 		return err
 	}
-	s := c.gfxSurface(id, "WireToSurface1")
-	if s == nil {
+	s, ok := c.gfx.surfaces[id]
+	if !ok {
+		c.gfxSkip("WireToSurface1 on unknown surface", "surface", id)
 		return nil
+	}
+	if codec != gfxCodecAVC420 {
+		c.gfxSyncVideo(id, s)
 	}
 	start := time.Now()
 	defer func() { c.decodeNs.Add(int64(time.Since(start))) }()
@@ -828,12 +890,7 @@ func (c *Client) gfxWireToSurface1(r *wireReader) error {
 			c.gfxSkip("AVC420 without video decoder", "surface", id)
 			return nil
 		}
-		frame, err := c.gfx.video.DecodeAVC420(id, s.bounds().Size(), stream.bitstream, stream.rects)
-		if err != nil {
-			c.gfxDecodeFailed(err, id)
-			return nil
-		}
-		c.gfxApplyVideo(s, frame, stream.rects)
+		c.gfxAVC420(id, s, stream)
 	case gfxCodecAVC444, gfxCodecAVC444v2:
 		c.gfxStats.avc444.Add(1)
 		f, err := parseAVC444Stream(data, codec == gfxCodecAVC444v2)
@@ -894,6 +951,101 @@ func (c *Client) gfxWireToSurface2(r *wireReader) error {
 	return nil
 }
 
+// gfxAVC420 decodes an AVC420 update of surface s. When the picture can go
+// to the VideoFrameHandler (gfxVideoTarget) and every block of s then holds
+// video, it is only decoded, and gfxPresent hands it over; otherwise its
+// rects are converted into s.
+func (c *Client) gfxAVC420(id uint16, s *gfxSurface, stream gfxAVC420Stream) {
+	for _, r := range stream.rects {
+		s.setVideo(r, true)
+	}
+	failed := func(err error) {
+		for _, r := range stream.rects {
+			s.setVideo(r, false)
+		}
+		if err != nil {
+			c.gfxDecodeFailed(err, id)
+		}
+	}
+	if s.mixed == 0 && c.gfxVideoTarget(id, s) {
+		pic, err := c.gfx.video.DecodeAVC420YUV(id, s.bounds().Size(), stream.bitstream)
+		if err != nil || pic == nil {
+			failed(err)
+			return
+		}
+		s.lagging, s.newPicture = true, true
+		return
+	}
+	c.gfxSyncVideo(id, s)
+	frame, err := c.gfx.video.DecodeAVC420(id, s.bounds().Size(), stream.bitstream, stream.rects)
+	if err != nil || frame == nil {
+		failed(err)
+		return
+	}
+	c.gfxApplyVideo(s, frame, stream.rects)
+	for _, r := range stream.rects {
+		s.setVideo(r, true)
+	}
+}
+
+// gfxVideoTarget says whether surface id is all the output shows, unscaled,
+// for a VideoFrameHandler to show its pictures.
+func (c *Client) gfxVideoTarget(id uint16, s *gfxSurface) bool {
+	if _, ok := c.handler.(VideoFrameHandler); !ok || c.gfx.videoRefused || c.gfx.video == nil || c.fb == nil {
+		return false
+	}
+	if !s.mapped || s.origin != (image.Point{}) || s.scaledTo != (image.Point{}) || s.bounds() != c.fb.Rect {
+		return false
+	}
+	for other, o := range c.gfx.surfaces {
+		if other != id && o.mapped {
+			return false
+		}
+	}
+	return true
+}
+
+// gfxSyncVideo converts the last AVC420 picture of a lagging surface into its
+// pixels, all of them: the handler showed the whole picture. The whole
+// surface is then to present again, as the framebuffer lags too.
+func (c *Client) gfxSyncVideo(id uint16, s *gfxSurface) {
+	if !s.lagging {
+		return
+	}
+	s.lagging = false
+	if pic := c.gfx.video.Picture(id); pic != nil {
+		dst := &image.RGBA{Pix: s.pix, Stride: 4 * s.width, Rect: s.bounds()}
+		yuv420ToRGBA(dst, pic, dst.Rect)
+	}
+	s.dirty = append(s.dirty[:0], s.bounds())
+}
+
+// gfxPresentVideo hands the picture the frame decoded to the
+// VideoFrameHandler when it is still all the output shows, and otherwise
+// converts the pictures of lagging surfaces for the RGBA path.
+func (c *Client) gfxPresentVideo() {
+	for id, s := range c.gfx.surfaces {
+		fresh := s.newPicture
+		s.newPicture = false
+		if !s.lagging {
+			continue
+		}
+		if s.mixed == 0 && c.gfxVideoTarget(id, s) {
+			if !fresh && len(s.dirty) == 0 {
+				continue // the handler still shows the last picture
+			}
+			if pic := c.gfx.video.Picture(id); fresh && pic != nil {
+				if c.handler.(VideoFrameHandler).VideoFrame(pic, s.bounds().Size()) {
+					s.dirty = s.dirty[:0]
+					continue
+				}
+				c.gfx.videoRefused = true
+			}
+		}
+		c.gfxSyncVideo(id, s)
+	}
+}
+
 // gfxBlit stores top-down RGBA pixels covering dest into surface s.
 func (c *Client) gfxBlit(s *gfxSurface, dest image.Rectangle, rgba []byte) {
 	target := dest.Intersect(s.bounds())
@@ -939,6 +1091,7 @@ func (c *Client) gfxApplyVideo(s *gfxSurface, frame *image.RGBA, rects []image.R
 // framebuffer and reports them as one update, so frames appear atomically.
 func (c *Client) gfxPresent() {
 	g := c.gfx
+	c.gfxPresentVideo()
 	ids := make([]uint16, 0, len(g.surfaces))
 	for id, s := range g.surfaces {
 		if s.mapped && len(s.dirty) > 0 {

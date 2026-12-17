@@ -1124,7 +1124,7 @@ func (a *app) screenView(c *ui.Context, t *tab) {
 		// go out as one, and one wheel pair goes with them.
 		a.flushPointer(t, f, w, h)
 		if a.perf != nil {
-			a.painted(t, s.Shown)
+			a.painted(t, s.Presented)
 		}
 	})
 	box.DrawOver(func(p *ui.Painter, r ui.Rect) {

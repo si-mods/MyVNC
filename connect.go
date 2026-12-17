@@ -937,7 +937,7 @@ func (a *app) disconnectRDP(t *tab) {
 }
 
 func (a *app) endSession(t *tab) {
-	a.saveThumbnail(t.server, t.sess.Shown)
+	a.saveThumbnail(t.server, t.sess.Snapshot())
 	t.sess, t.emb = nil, nil
 	t.xfers.Detach()
 	if a.sc != nil && t == a.active {

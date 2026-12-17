@@ -527,6 +527,12 @@ func (f *fakeVideoDecoder) DecodeAVC444(_ uint16, _ image.Point, fr gfxAVC444Fra
 	return f.frame(nil), nil
 }
 
+func (f *fakeVideoDecoder) DecodeAVC420YUV(uint16, image.Point, []byte) (*YUV420, error) {
+	return nil, nil
+}
+
+func (f *fakeVideoDecoder) Picture(uint16) *YUV420 { return nil }
+
 func (f *fakeVideoDecoder) DeleteSurface(id uint16) { f.deleted = append(f.deleted, id) }
 
 func TestGFXAVC420Decoder(t *testing.T) {
