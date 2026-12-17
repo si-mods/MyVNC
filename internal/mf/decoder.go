@@ -21,6 +21,13 @@ type backend interface {
 	close()
 }
 
+// yuvBackend is a backend that also hands pictures over as 4:2:0 planes.
+type yuvBackend interface {
+	// DecodeYUV feeds au and copies its picture into dst, reusing dst's
+	// planes; false when no picture came out.
+	DecodeYUV(au []byte, dst *YUV420) (bool, error)
+}
+
 // The platform's MFTs and GPUs; tests replace them.
 var (
 	openBackend = openMFT // a nil GPU is software
@@ -257,6 +264,29 @@ func (d *Decoder) DecodeHidden(au []byte, t int64) (int, error) {
 		return 0, errClosed
 	}
 	return len(frames), err
+}
+
+// DecodeYUV feeds one whole access unit (Annex B) and copies its picture
+// into dst as 4:2:0 planes, the samples as decoded, without converting to
+// RGBA: for callers that convert or combine pictures themselves. It
+// reports false when no picture came out, and ErrNoYUV where the backend
+// cannot (only VideoToolbox can). A decoder used so gives no RGBA
+// pictures. There is no fallback to software on a GPU error here; the
+// caller sees the error.
+func (d *Decoder) DecodeYUV(au []byte, dst *YUV420) (bool, error) {
+	var ok bool
+	var err error
+	if !d.do(func() {
+		yb, can := d.b.(yuvBackend)
+		if !can {
+			err = ErrNoYUV
+			return
+		}
+		ok, err = yb.DecodeYUV(au, dst)
+	}) {
+		return false, errClosed
+	}
+	return ok, err
 }
 
 // Flush drains the frames the MFT still holds.

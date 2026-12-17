@@ -209,6 +209,36 @@ func ycbcr444BiPlanarToRGBA(dst *image.RGBA, yp []byte, yPitch int, uv []byte, u
 	})
 }
 
+// copyNV12 copies the w x h bi-planar 4:2:0 picture yp, uv (CoreVideo
+// '420v'/'420f') into dst's three planes, splitting the interleaved CbCr.
+// It reuses dst's planes when they are large enough; it moves 1.5 bytes a
+// pixel, about 3 MB and well under a millisecond for 1920x1080.
+func copyNV12(dst *YUV420, yp []byte, yPitch int, uv []byte, uvPitch int, w, h int) {
+	cw, ch := (w+1)/2, (h+1)/2
+	dst.Width, dst.Height, dst.YStride, dst.CStride = w, h, w, cw
+	dst.Y = growBytes(dst.Y, w*h)
+	dst.Cb = growBytes(dst.Cb, cw*ch)
+	dst.Cr = growBytes(dst.Cr, cw*ch)
+	for y := range h {
+		copy(dst.Y[y*w:(y+1)*w], yp[y*yPitch:])
+	}
+	for y := range ch {
+		row := uv[y*uvPitch : y*uvPitch+2*cw]
+		cb := dst.Cb[y*cw : (y+1)*cw]
+		cr := dst.Cr[y*cw : (y+1)*cw]
+		for x := range cw {
+			cb[x], cr[x] = row[2*x], row[2*x+1]
+		}
+	}
+}
+
+func growBytes(b []byte, n int) []byte {
+	if cap(b) < n {
+		return make([]byte, n)
+	}
+	return b[:n]
+}
+
 // bgraToRGBA converts packed 32-bit BGRA (CoreVideo 'BGRA') into dst.
 func bgraToRGBA(dst *image.RGBA, src []byte, pitch int) {
 	w, h := dst.Rect.Dx(), dst.Rect.Dy()

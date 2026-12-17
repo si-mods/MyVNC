@@ -525,11 +525,11 @@ func (f *fakeVideoDecoder) frame(rects []image.Rectangle) *image.RGBA {
 	return img
 }
 
-func (f *fakeVideoDecoder) DecodeAVC420(_ uint16, _ []byte, rects []image.Rectangle) (*image.RGBA, error) {
+func (f *fakeVideoDecoder) DecodeAVC420(_ uint16, _ image.Point, _ []byte, rects []image.Rectangle) (*image.RGBA, error) {
 	return f.frame(rects), nil
 }
 
-func (f *fakeVideoDecoder) DecodeAVC444(_ uint16, fr gfxAVC444Frame) (*image.RGBA, error) {
+func (f *fakeVideoDecoder) DecodeAVC444(_ uint16, _ image.Point, fr gfxAVC444Frame) (*image.RGBA, error) {
 	return f.frame(nil), nil
 }
 

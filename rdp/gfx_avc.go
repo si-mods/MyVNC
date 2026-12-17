@@ -6,18 +6,19 @@ import "image"
 
 // gfxVideoDecoder decodes MPEG-4 AVC/H.264 surface updates of the graphics
 // pipeline ([MS-RDPEGFX] 2.2.4.4 to 2.2.4.6). Implementations keep decoder state
-// per surface. A returned frame holds the decoded surface picture with bounds in
-// surface coordinates; the pipeline copies only the changed rects out of it. A
+// per surface, sized to the surface; a new size starts it over. A returned frame
+// holds the decoded surface picture with bounds in surface coordinates, valid
+// until the next call; the pipeline copies only the changed rects out of it. A
 // nil frame with a nil error means the decoder produced no picture yet.
 type gfxVideoDecoder interface {
-	DecodeAVC420(surfaceID uint16, bitstream []byte, rects []image.Rectangle) (*image.RGBA, error)
-	DecodeAVC444(surfaceID uint16, frame gfxAVC444Frame) (*image.RGBA, error)
+	DecodeAVC420(surfaceID uint16, size image.Point, bitstream []byte, rects []image.Rectangle) (*image.RGBA, error)
+	DecodeAVC444(surfaceID uint16, size image.Point, frame gfxAVC444Frame) (*image.RGBA, error)
 	// DeleteSurface releases the decoder state of a deleted surface.
 	DeleteSurface(surfaceID uint16)
 }
 
 // newGFXVideoDecoder creates the per-channel video decoder; nil means AVC
-// updates are counted and skipped.
+// updates are counted and skipped. SetH264Decoder sets it.
 var newGFXVideoDecoder func() gfxVideoDecoder
 
 // gfxQuantQuality is RDPGFX_AVC420_QUANT_QUALITY ([MS-RDPEGFX] 2.2.4.4.2).

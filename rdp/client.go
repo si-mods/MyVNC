@@ -581,6 +581,7 @@ func (c *Client) connectMCS(onPhase func(string)) error {
 
 // Run reads and dispatches server updates until Close is called or an error occurs.
 func (c *Client) Run() error {
+	defer c.releaseGFX()
 	for {
 		if err := c.readAndDispatchOne(); err != nil {
 			if c.closed.Load() {

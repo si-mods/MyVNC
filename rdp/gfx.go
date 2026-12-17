@@ -165,6 +165,9 @@ type GFXStats struct {
 	AVC420       int64
 	AVC444       int64
 	Skipped      int64 // surface updates not shown: unsupported codec or no video decoder
+	// DecodeErrors counts AVC updates the video decoder failed on; they are
+	// skipped, and their areas stay stale until the server's next keyframe.
+	DecodeErrors int64
 }
 
 type gfxCounters struct {
@@ -175,6 +178,7 @@ type gfxCounters struct {
 	avc420       atomic.Int64
 	avc444       atomic.Int64
 	skipped      atomic.Int64
+	decodeErrors atomic.Int64
 }
 
 // GFXStats returns graphics pipeline counters; safe to call from any goroutine.
@@ -188,17 +192,34 @@ func (c *Client) GFXStats() GFXStats {
 		AVC420:       n.avc420.Load(),
 		AVC444:       n.avc444.Load(),
 		Skipped:      n.skipped.Load(),
+		DecodeErrors: n.decodeErrors.Load(),
 	}
 }
 
 func (c *Client) resetGFX() {
+	c.releaseGFX()
+	c.gfx = newGFXPipeline()
+	c.gfxStats.version.Store(0)
+}
+
+// releaseGFX frees the video decoders of the pipeline's surfaces.
+func (c *Client) releaseGFX() {
 	if c.gfx != nil && c.gfx.video != nil {
 		for id := range c.gfx.surfaces {
 			c.gfx.video.DeleteSurface(id)
 		}
 	}
-	c.gfx = newGFXPipeline()
-	c.gfxStats.version.Store(0)
+}
+
+// gfxDecodeFailed skips an AVC update the video decoder failed on. The
+// session goes on: [MS-RDPEGFX] has no message that asks for a keyframe, so
+// the area stays stale until the server sends the next one. The log thins
+// out as failures repeat (the 1st, 2nd, 4th, 8th, ...).
+func (c *Client) gfxDecodeFailed(err error, surface uint16) {
+	n := c.gfxStats.decodeErrors.Add(1)
+	if c.log != nil && n&(n-1) == 0 {
+		c.log.Warn("rdp gfx: H.264 decode failed; update skipped", "surface", surface, "failures", n, "err", err)
+	}
 }
 
 func (c *Client) gfxSkip(what string, args ...any) {
@@ -794,9 +815,10 @@ func (c *Client) gfxWireToSurface1(r *wireReader) error {
 			c.gfxSkip("AVC420 without video decoder", "surface", id)
 			return nil
 		}
-		frame, err := c.gfx.video.DecodeAVC420(id, stream.bitstream, stream.rects)
+		frame, err := c.gfx.video.DecodeAVC420(id, s.bounds().Size(), stream.bitstream, stream.rects)
 		if err != nil {
-			return err
+			c.gfxDecodeFailed(err, id)
+			return nil
 		}
 		c.gfxApplyVideo(s, frame, stream.rects)
 	case gfxCodecAVC444, gfxCodecAVC444v2:
@@ -809,9 +831,10 @@ func (c *Client) gfxWireToSurface1(r *wireReader) error {
 			c.gfxSkip("AVC444 without video decoder", "surface", id)
 			return nil
 		}
-		frame, err := c.gfx.video.DecodeAVC444(id, f)
+		frame, err := c.gfx.video.DecodeAVC444(id, s.bounds().Size(), f)
 		if err != nil {
-			return err
+			c.gfxDecodeFailed(err, id)
+			return nil
 		}
 		c.gfxApplyVideo(s, frame, slices.Concat(f.luma.rects, f.chroma.rects))
 	default:
