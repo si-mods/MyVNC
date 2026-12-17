@@ -564,7 +564,7 @@ func TestGFXUnsupportedCodecsSkipped(t *testing.T) {
 	gfxSetup(t, c, 8, 8, 8, 8, 0, 0)
 	w2s2 := gfxTestPDU(gfxCmdWireToSurface2, func(w *wireWriter) {
 		w.u16le(1)
-		w.u16le(0x0009) // CAPROGRESSIVE
+		w.u16le(0x0003) // CAVIDEO
 		w.u32le(1)
 		w.u8(0x20)
 		w.u32le(3)

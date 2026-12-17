@@ -56,8 +56,9 @@ const (
 
 // RDPGFX_CODECID_* ([MS-RDPEGFX] 2.2.1.1).
 const (
-	// CAVIDEO (0x0003), Progressive (0x0009) and Alpha (0x000C) are not
-	// decoded yet; they count as skipped. ClearCodec is in codec_clear.go.
+	// CAVIDEO (0x0003) and Alpha (0x000C) are not decoded yet; they count as
+	// skipped. ClearCodec is in codec_clear.go, RemoteFX Progressive in
+	// codec_progressive.go.
 	gfxCodecUncompressed uint16 = 0x0000
 	gfxCodecPlanar       uint16 = 0x000A
 	gfxCodecAVC420       uint16 = 0x000B
@@ -94,6 +95,7 @@ type gfxSurface struct {
 	origin        image.Point
 	scaledTo      image.Point // target size of a scaled output mapping; zero when unscaled
 	dirty         []image.Rectangle
+	prog          *progSurface // RemoteFX Progressive tiles; nil until the first update
 }
 
 func (s *gfxSurface) bounds() image.Rectangle { return image.Rect(0, 0, s.width, s.height) }
@@ -130,6 +132,7 @@ type gfxPipeline struct {
 	cacheBytes    int
 	framesDecoded uint32
 	clearCodec    *clearCodec // created on the first ClearCodec update
+	progressive   *progCodec  // created on the first RemoteFX Progressive update
 }
 
 func newGFXPipeline() *gfxPipeline {
@@ -151,6 +154,9 @@ func (g *gfxPipeline) deleteSurface(id uint16) {
 		return
 	}
 	delete(g.surfaces, id)
+	if g.progressive != nil {
+		g.progressive.dropSurface(id)
+	}
 	if g.video != nil {
 		g.video.DeleteSurface(id)
 	}
@@ -165,6 +171,7 @@ type GFXStats struct {
 	Planar       int64
 	AVC420       int64
 	AVC444       int64
+	Progressive  int64 // RemoteFX Progressive updates decoded
 	Skipped      int64 // surface updates not shown: unsupported codec or no video decoder
 	// DecodeErrors counts AVC updates the video decoder failed on; they are
 	// skipped, and their areas stay stale until the server's next keyframe.
@@ -178,6 +185,7 @@ type gfxCounters struct {
 	planar       atomic.Int64
 	avc420       atomic.Int64
 	avc444       atomic.Int64
+	progressive  atomic.Int64
 	skipped      atomic.Int64
 	decodeErrors atomic.Int64
 }
@@ -192,6 +200,7 @@ func (c *Client) GFXStats() GFXStats {
 		Planar:       n.planar.Load(),
 		AVC420:       n.avc420.Load(),
 		AVC444:       n.avc444.Load(),
+		Progressive:  n.progressive.Load(),
 		Skipped:      n.skipped.Load(),
 		DecodeErrors: n.decodeErrors.Load(),
 	}
@@ -496,18 +505,17 @@ func (c *Client) handleGFXPDU(cmd uint16, r *wireReader) ([]byte, error) {
 		return nil, c.gfxWireToSurface1(r)
 
 	case gfxCmdWireToSurface2:
-		id, err := r.u16le("gfx surfaceId")
-		if err != nil {
-			return nil, err
-		}
-		codec, err := r.u16le("gfx codecId")
-		if err != nil {
-			return nil, err
-		}
-		c.gfxSkip("WireToSurface2", "surface", id, "codec", codec)
+		return nil, c.gfxWireToSurface2(r)
 
 	case gfxCmdDeleteEncodingContext:
-		// Encoding contexts belong to the progressive codec, which is not decoded.
+		if err := r.skip(2, "gfx surfaceId"); err != nil {
+			return nil, err
+		}
+		ctx, err := r.u32le("gfx codecContextId")
+		if err != nil {
+			return nil, err
+		}
+		g.deleteEncodingContext(ctx)
 	}
 	return nil, nil
 }
@@ -541,6 +549,7 @@ func (c *Client) gfxResetGraphics(r *wireReader) error {
 	clear(g.cache)
 	g.cacheBytes = 0
 	g.clearCodec = nil
+	g.progressive = nil
 	if c.fb == nil || c.fb.Rect.Dx() != int(w) || c.fb.Rect.Dy() != int(h) {
 		c.fb = image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
 		if c.handler != nil {
@@ -844,6 +853,44 @@ func (c *Client) gfxWireToSurface1(r *wireReader) error {
 	default:
 		c.gfxSkip("unsupported codec", "surface", id, "codec", codec)
 	}
+	return nil
+}
+
+func (c *Client) gfxWireToSurface2(r *wireReader) error {
+	id, err := r.u16le("gfx surfaceId")
+	if err != nil {
+		return err
+	}
+	codec, err := r.u16le("gfx codecId")
+	if err != nil {
+		return err
+	}
+	ctx, err := r.u32le("gfx codecContextId")
+	if err != nil {
+		return err
+	}
+	if _, err := r.u8("gfx pixelFormat"); err != nil {
+		return err
+	}
+	n, err := r.u32le("gfx bitmapDataLength")
+	if err != nil {
+		return err
+	}
+	data, err := r.bytes(int(n), "gfx bitmapData")
+	if err != nil {
+		return err
+	}
+	s := c.gfxSurface(id, "WireToSurface2")
+	if s == nil {
+		return nil
+	}
+	if codec != gfxCodecCAProgressive {
+		c.gfxSkip("unsupported WireToSurface2 codec", "surface", id, "codec", codec)
+		return nil
+	}
+	start := time.Now()
+	c.gfxProgressive(id, ctx, s, data)
+	c.decodeNs.Add(int64(time.Since(start)))
 	return nil
 }
 
