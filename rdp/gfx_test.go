@@ -114,12 +114,6 @@ func newGFXTestClient(width, height int) (*Client, *testHandler) {
 	return c, h
 }
 
-func (h *testHandler) updateCount() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.updates
-}
-
 func mustGFX(t *testing.T, c *Client, pdus ...[]byte) [][]byte {
 	t.Helper()
 	out, err := c.handleGFXMessage(gfxSegmented(pdus...))

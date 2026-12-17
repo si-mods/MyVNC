@@ -12,6 +12,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -103,6 +104,7 @@ func main() {
 	seconds := flag.Int("seconds", 20, "seconds to measure")
 	refresh := flag.Duration("refresh", 500*time.Millisecond, "interval of full-screen Refresh Rect requests (0: none)")
 	asJSON := flag.Bool("json", false, "print the result as JSON")
+	gfx := flag.Bool("gfx", false, "offer the graphics pipeline with a null H.264 decoder (measures the server's H.264 stream, not decoding)")
 	flag.Parse()
 	if *addr == "" {
 		flag.Usage()
@@ -130,6 +132,9 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "rdpprobe: password source: %s\n", source)
 
+	if *gfx {
+		rdp.SetH264Decoder(func() (rdp.H264Decoder, error) { return &nullH264{}, nil })
+	}
 	p := &probe{w: w, h: h}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	c, err := rdp.Dial(ctx, a, rdp.Options{Username: *user, Password: pass, DesktopWidth: w, DesktopHeight: h}, p)
@@ -195,6 +200,9 @@ loop:
 		"update_interval_p95_ms": float64(pct(gaps, 0.95)) / 1e6,
 		"cpu_s":                  cpu.Seconds(), "cpu_percent_of_one_core": cpu.Seconds() / secs * 100,
 	}
+	if *gfx {
+		res["gfx"] = c.GFXStats()
+	}
 	if fse > 0 {
 		res["decode_ms_per_fullscreen"] = float64(decNs) / 1e6 / fse
 	}
@@ -216,3 +224,21 @@ loop:
 	fmt.Printf("dirty pixels      %d = %.1f full-screen equivalents, %.2f/s\n", dirty, fse, fse/secs)
 	fmt.Printf("process CPU       %.2f s = %.0f%% of one core\n", cpu.Seconds(), res["cpu_percent_of_one_core"])
 }
+
+// nullH264 stands in for a hardware decoder: it decodes nothing and gives a
+// grey picture, so the probe measures what the server sends over the
+// graphics pipeline without a platform decoder.
+type nullH264 struct{ pic rdp.YUV420 }
+
+func (n *nullH264) Decode(au []byte, pic *rdp.YUV420) (bool, error) {
+	const w, h = 4096, 2304 // covers any surface the probe asks for
+	if len(pic.Y) < w*h {
+		pic.Y = bytes.Repeat([]byte{128}, w*h)
+		pic.Cb = bytes.Repeat([]byte{128}, w*h/4)
+		pic.Cr = bytes.Repeat([]byte{128}, w*h/4)
+	}
+	pic.Width, pic.Height, pic.YStride, pic.CStride = w, h, w, w/2
+	return true, nil
+}
+
+func (n *nullH264) Close() {}
