@@ -23,10 +23,11 @@ const (
 	earlyCapSupportErrInfo         uint16 = 0x0001
 	earlyCapWant32BPPSession       uint16 = 0x0002
 	earlyCapValidConnectionType    uint16 = 0x0020
+	earlyCapSupportDynVCGFX        uint16 = 0x0100
 	earlyCapSupportSkipChannelJoin uint16 = 0x0800
 
 	clientEarlyCaps = earlyCapSupportErrInfo | earlyCapWant32BPPSession |
-		earlyCapValidConnectionType | earlyCapSupportSkipChannelJoin
+		earlyCapValidConnectionType | earlyCapSupportDynVCGFX | earlyCapSupportSkipChannelJoin
 )
 
 // UsableSize clamps desktop dimensions to RDP's protocol limits: even width, 200..8192.

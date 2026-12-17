@@ -109,10 +109,12 @@ type Client struct {
 	mouse     rdpMouse
 	clipboard *clipboardChannel
 	dynvc     *dynamicChannels
+	gfx       *gfxPipeline // touched only on Run's goroutine
 	closed    atomic.Bool
 
 	bytesRecv atomic.Int64
 	decodeNs  atomic.Int64
+	gfxStats  gfxCounters
 }
 
 // Dial connects to addr, negotiates TLS/CredSSP, completes MCS and capability
@@ -935,9 +937,14 @@ func (c *Client) handleVirtualChannel(channel uint16, data []byte) error {
 		if err == nil {
 			layoutMsgs = dyn.takeLayoutMessages()
 		}
+		gfxReset, gfxMsgs := dyn.takeGraphics()
+		gfxID := dyn.graphicsID
 		c.writeMu.Unlock()
 		if err != nil {
 			return err
+		}
+		if gfxReset {
+			c.resetGFX()
 		}
 		for _, rep := range replies {
 			if err := c.sendChannel(channel, rep, false); err != nil {
@@ -946,6 +953,19 @@ func (c *Client) handleVirtualChannel(channel uint16, data []byte) error {
 		}
 		for _, lm := range layoutMsgs {
 			if err := c.sendChannel(channel, lm, false); err != nil {
+				return err
+			}
+		}
+		for _, gm := range gfxMsgs {
+			out, err := c.handleGFXMessage(gm)
+			for _, pdu := range out {
+				for _, dvc := range dynVCDataPDUs(gfxID, pdu) {
+					if err := c.sendChannel(channel, dvc, false); err != nil {
+						return err
+					}
+				}
+			}
+			if err != nil {
 				return err
 			}
 		}

@@ -30,6 +30,13 @@ type dynamicChannels struct {
 	maxArea             int
 	fragments           map[uint32]*dynVCFragment
 
+	// Graphics pipeline channel ([MS-RDPEGFX]); its messages are queued for
+	// the client to process outside the write lock.
+	graphicsID    uint32
+	hasGraphics   bool
+	graphicsReset bool
+	graphicsInbox [][]byte
+
 	wanted    displayLayout
 	hasWanted bool
 	sent      displayLayout
@@ -83,10 +90,18 @@ func (d *dynamicChannels) receive(msg []byte) ([][]byte, error) {
 			rest = rest[:nul]
 		}
 		name := string(rest)
-		accepted := name == displayControlChannelName
-		if accepted {
+		var accepted, graphics bool
+		switch {
+		case name == displayControlChannelName:
+			accepted = true
 			d.displayControlID = id
 			d.hasDisplayControl = true
+		case name == graphicsChannelName && newGFXDecompressor != nil:
+			accepted, graphics = true, true
+			d.graphicsID = id
+			d.hasGraphics = true
+			d.graphicsReset = true
+			d.graphicsInbox = nil
 		}
 		w := newWireWriter(12)
 		w.u8(0x10 | byte(dynVCIDSizeCode(id)))
@@ -96,7 +111,11 @@ func (d *dynamicChannels) receive(msg []byte) ([][]byte, error) {
 		} else {
 			w.u32le(0xC0000001)
 		}
-		return [][]byte{w.data}, nil
+		replies := [][]byte{w.data}
+		if graphics {
+			replies = append(replies, dynVCDataPDUs(id, gfxCapsAdvertisePDU())...)
+		}
+		return replies, nil
 
 	case 0x02: // data first
 		id, err := readDynVCID(&r, idSize)
@@ -148,6 +167,11 @@ func (d *dynamicChannels) receive(msg []byte) ([][]byte, error) {
 			d.hasDisplayControl = false
 			d.displayCapsReceived = false
 		}
+		if d.hasGraphics && id == d.graphicsID {
+			d.hasGraphics = false
+			d.graphicsReset = true
+			d.graphicsInbox = nil
+		}
 		delete(d.fragments, id)
 		w := newWireWriter(5)
 		w.u8(0x40 | byte(dynVCIDSizeCode(id)))
@@ -169,6 +193,10 @@ func (d *dynamicChannels) complete(id uint32) ([][]byte, error) {
 }
 
 func (d *dynamicChannels) deliver(id uint32, data []byte) ([][]byte, error) {
+	if d.hasGraphics && id == d.graphicsID {
+		d.graphicsInbox = append(d.graphicsInbox, data)
+		return nil, nil
+	}
 	if !d.hasDisplayControl || id != d.displayControlID {
 		return nil, nil
 	}
@@ -197,6 +225,46 @@ func (d *dynamicChannels) deliver(id uint32, data []byte) ([][]byte, error) {
 		d.displayCapsReceived = true
 	}
 	return nil, nil
+}
+
+// takeGraphics returns the queued graphics channel messages and whether the
+// channel was opened or closed since the last call (pipeline state must reset).
+func (d *dynamicChannels) takeGraphics() (reset bool, msgs [][]byte) {
+	reset, msgs = d.graphicsReset, d.graphicsInbox
+	d.graphicsReset, d.graphicsInbox = false, nil
+	return reset, msgs
+}
+
+// dynVCDataPDUs wraps payload for channel id in DVC Data PDUs, splitting it
+// with a Data First PDU when it exceeds the 1600-byte PDU limit ([MS-RDPEDYC] 2.2.3).
+func dynVCDataPDUs(id uint32, payload []byte) [][]byte {
+	const maxPDU = 1600
+	idLen := 1 << dynVCIDSizeCode(id)
+	if 1+idLen+len(payload) <= maxPDU {
+		w := newWireWriter(1 + idLen + len(payload))
+		w.u8(0x30 | byte(dynVCIDSizeCode(id)))
+		writeDynVCID(&w, id)
+		w.bytes(payload)
+		return [][]byte{w.data}
+	}
+	var out [][]byte
+	first := newWireWriter(maxPDU)
+	first.u8(0x20 | 0x08 | byte(dynVCIDSizeCode(id))) // Len = 4-byte totalLength
+	writeDynVCID(&first, id)
+	first.u32le(uint32(len(payload)))
+	n := maxPDU - first.len()
+	first.bytes(payload[:n])
+	out = append(out, first.data)
+	for off := n; off < len(payload); {
+		end := min(len(payload), off+maxPDU-1-idLen)
+		w := newWireWriter(1 + idLen + end - off)
+		w.u8(0x30 | byte(dynVCIDSizeCode(id)))
+		writeDynVCID(&w, id)
+		w.bytes(payload[off:end])
+		out = append(out, w.data)
+		off = end
+	}
+	return out
 }
 
 func (d *dynamicChannels) wantLayout(width, height, scalePercent, deviceScale int) {
