@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/internal/win32"
@@ -61,6 +62,39 @@ func (a *app) scaling() string {
 	return a.cfg.Scaling
 }
 
+// initialDisplaySize computes the initial virtual display pixel dimensions and
+// density from the current canvas/window bounds and scale.
+func (a *app) initialDisplaySize(cfg viewer.Config) (size image.Point, density int) {
+	w, h := a.screenRect.W, a.screenRect.H
+	if w <= 0 || h <= 0 {
+		if a.winSize.Width > 0 && a.winSize.Height > 0 {
+			w, h = a.winSize.Width, a.winSize.Height
+		} else if a.win != nil {
+			cw, ch := a.win.ContentSize()
+			w, h = float32(cw), float32(ch)
+		}
+		if w <= 0 || h <= 0 {
+			w, h = 1024, 720
+		}
+		if !cfg.FullScreen {
+			h = max(h-titleH, 1)
+		}
+	}
+	scale := a.pxScale
+	if scale <= 0 {
+		scale = a.rootScale
+	}
+	if scale <= 0 && a.win != nil {
+		if d := mygo.Screen.DisplayMatching(a.win.Bounds()); d.ScaleFactor > 0 {
+			scale = float32(d.ScaleFactor)
+		}
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	return viewer.TargetSize(w, h, scale), viewer.Density(scale)
+}
+
 // followWindow asks the server for the screen box r's size in device
 // pixels once the window has kept it for viewer.ResizeDebounce, as macOS
 // Screen Sharing's dynamic resolution; a Mac gets a virtual display at the
@@ -72,7 +106,17 @@ func (a *app) followWindow(t *tab, p *ui.Painter, r ui.Rect) {
 	if t.sess != nil && t.sess.IsRDP() && t.rdpFixW > 0 && t.rdpFixH > 0 {
 		return
 	}
-	t.dyn.Want(viewer.DesktopSize(r.W, r.H, p.Scale()), p.Now(), t.dynUrgent)
+	scale := p.Scale()
+	density := viewer.Density(scale)
+	want := viewer.DesktopSize(r.W, r.H, scale)
+	if t.sess != nil && t.sess.DisplayConfigurationAvailable() {
+		want = viewer.ClampARDSize(want, density)
+		if t.openDensity != 0 && density != t.openDensity {
+			t.dyn.Forget()
+			t.openDensity = density
+		}
+	}
+	t.dyn.Want(want, p.Now(), t.dynUrgent)
 	t.dynUrgent = false
 	size, ok, wait := t.dyn.Due(p.Now())
 	if wait > 0 {
@@ -81,8 +125,11 @@ func (a *app) followWindow(t *tab, p *ui.Painter, r ui.Rect) {
 	if !ok {
 		return
 	}
-	a.log.Debug("dynamic resolution", "width", size.X, "height", size.Y, "scale", p.Scale())
-	t.sess.SetDesktopSize(size.X, size.Y, viewer.Density(p.Scale()))
+	if t.sess != nil && t.sess.DisplayConfigurationAvailable() {
+		t.openSize, t.openDensity = size, density
+	}
+	a.log.Debug("dynamic resolution", "width", size.X, "height", size.Y, "scale", scale)
+	t.sess.SetDesktopSize(size.X, size.Y, density)
 }
 
 // mediaFallback tells the user why High Performance gave way to Standard
@@ -362,6 +409,12 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 	if again {
 		limit30 = t.rc.limit30
 	}
+	var initSize image.Point
+	var initDensity int
+	if cfg.HighPerformance && cfg.DynamicResolution && !cfg.TwoDisplays {
+		initSize, initDensity = a.initialDisplaySize(cfg)
+	}
+	t.openSize, t.openDensity = initSize, initDensity
 	lg := a.log.With("addr", addr)
 	lg.Info("connecting", "server", server, "reconnect", again)
 	go func() {
@@ -449,6 +502,7 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 		if cfg.HighPerformance {
 			hp := &rfb.HighPerformance{ // only an ARD server takes it
 				MaxKbps: cfg.MaxKbps, GOP: cfg.GOP, MaxFPS: cfg.MaxFPS,
+				Offer: media.Params{Codecs: cfg.OfferCodecs()},
 			}
 			if cfg.TwoDisplays {
 				w, h := 0, 0
@@ -456,6 +510,8 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 					w, h = t.sess.Size()
 				}
 				hp.Displays = rfb.TwoVirtual(image.Pt(w, h))
+			} else if initSize != (image.Point{}) {
+				hp.Size, hp.Density = initSize, initDensity
 			}
 			opt.HighPerformance = hp
 			if limit30 {
@@ -666,6 +722,11 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	t.wheelPend = nil
 	t.ungrabbed, t.menuOpen, t.srvLED = false, false, keymap.LEDUnknown
 	t.dyn, t.dynUrgent, t.dynRefused, t.dynHint = viewer.Resizer{}, true, false, false
+	if s.HighPerformance() && s.DisplayConfigurationAvailable() && t.openSize != (image.Point{}) {
+		t.dyn.Seed(t.openSize)
+	} else {
+		t.openSize, t.openDensity = image.Point{}, 0
+	}
 	t.hpNote, t.hpFailed = "", false
 	a.setTitle(t, s.Encrypted())
 	s.OnName = func(name string) { a.setName(t, name) }

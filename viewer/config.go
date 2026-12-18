@@ -6,10 +6,12 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/rfb"
+	"github.com/si-mods/MyVNC/rfb/ard/media"
 	"github.com/si-mods/MyVNC/rfb/decode"
 )
 
@@ -69,6 +71,9 @@ type Config struct {
 	// VideoDecoding is one of VideoDecodings: where High Performance and
 	// H.264 video is decoded, on (re)connect.
 	VideoDecoding string
+	// ARDCodec selects the ARD High Performance codec preference: ""
+	// (Automatic), "hevc" (HEVC 4:4:4), or "h264" (H.264 4:2:0).
+	ARDCodec string
 	// SecureOnly refuses the security types that send credentials or
 	// the session unprotected (SecTypesSecure).
 	SecureOnly bool
@@ -158,6 +163,34 @@ func (c *Config) DecoderMode() mf.Mode {
 	return m
 }
 
+// ARDCodecs are the choices for ARDCodec: "" (Auto), "hevc", and "h264".
+var ARDCodecs = []string{"", "hevc", "h264"}
+
+// NormalizeARDCodec canonicalizes s to one of ARDCodecs, returning "" for any
+// unknown value.
+func NormalizeARDCodec(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "hevc":
+		return "hevc"
+	case "h264":
+		return "h264"
+	default:
+		return ""
+	}
+}
+
+// OfferCodecs returns the media.Offer codecs implied by ARDCodec.
+func (c *Config) OfferCodecs() []media.Codec {
+	switch NormalizeARDCodec(c.ARDCodec) {
+	case "hevc":
+		return []media.Codec{media.HEVC}
+	case "h264":
+		return []media.Codec{media.H264}
+	default:
+		return nil
+	}
+}
+
 // Scalings are the ways the remote screen fits the window.
 var Scalings = []string{"Fit", "1:1", "Zoom"}
 
@@ -219,6 +252,7 @@ func LoadConfig(path string) (Config, error) {
 	if !slices.Contains(VideoDecodings, c.VideoDecoding) {
 		c.VideoDecoding = "Auto"
 	}
+	c.ARDCodec = NormalizeARDCodec(c.ARDCodec)
 	if c.Theme != "" && c.Theme != "light" && c.Theme != "dark" {
 		c.Theme = ""
 	}

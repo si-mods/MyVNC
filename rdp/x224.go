@@ -5,6 +5,7 @@ package rdp
 import (
 	"bytes"
 	"fmt"
+	"time"
 )
 
 // SecurityProtocol is a bitmask of RDP security protocols ([MS-RDPBCGR] 2.2.1.1.1).
@@ -69,6 +70,10 @@ func x224ConnectionRequest(cookie string, protocols SecurityProtocol) []byte {
 	hdr := []byte{byte(6 + len(body)), 0xE0, 0x00, 0x00, 0x00, 0x00, 0x00}
 	return tpktWrap(append(hdr, body...))
 }
+
+// negExtendedClientData is EXTENDED_CLIENT_DATA_SUPPORTED in the flags of
+// RDP_NEG_RSP ([MS-RDPBCGR] 2.2.1.2.1).
+const negExtendedClientData byte = 0x01
 
 type x224ConfirmKind uint8
 
@@ -162,6 +167,8 @@ type pduFrame struct {
 	kind   pduFrameKind
 	header byte
 	body   []byte
+	size   int       // bytes of the whole PDU, headers included
+	at     time.Time // when the read that completed it returned
 }
 
 // consumeFrameBytes advances *buf by n bytes, resetting to the start of the
@@ -203,7 +210,7 @@ func nextPDUFrame(buf *[]byte) (pduFrame, bool, error) {
 		}
 		payload := bytes.Clone(b[4:length])
 		consumeFrameBytes(buf, length)
-		return pduFrame{kind: frameTPKT, body: payload}, true, nil
+		return pduFrame{kind: frameTPKT, body: payload, size: length}, true, nil
 	}
 	if first&0x03 != 0 {
 		return pduFrame{}, false, errMalformed(fmt.Sprintf("PDU starts with unexpected byte 0x%02x", first))
@@ -226,7 +233,7 @@ func nextPDUFrame(buf *[]byte) (pduFrame, bool, error) {
 	}
 	body := bytes.Clone(b[hdrLen:length])
 	consumeFrameBytes(buf, length)
-	return pduFrame{kind: frameFastPath, header: first, body: body}, true, nil
+	return pduFrame{kind: frameFastPath, header: first, body: body, size: length}, true, nil
 }
 
 func nextDERFrame(buf *[]byte) ([]byte, bool, error) {

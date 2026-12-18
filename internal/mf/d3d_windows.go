@@ -4,11 +4,13 @@ package mf
 
 import (
 	"fmt"
+	"image"
 	"os"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
@@ -29,7 +31,10 @@ var (
 	iidID3D10Multithrd = guid{0x9b7e4e00, 0x342c, 0x4106, [8]byte{0xa1, 0x9f, 0x4f, 0x27, 0x04, 0xf6, 0x89, 0xf0}}
 	iidIMFDXGIBuffer   = guid{0xe7174cfa, 0x1c9e, 0x48b1, [8]byte{0x88, 0x66, 0x62, 0x62, 0x26, 0xbf, 0xc2, 0x58}}
 	iidID3D11Texture2D = guid{0x6f15aaf2, 0xd208, 0x4e89, [8]byte{0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}}
+	iidIDXGIKeyedMutex = guid{0x9d8e1289, 0xd7b3, 0x465f, [8]byte{0x81, 0x26, 0x25, 0x0e, 0x34, 0x9a, 0xf8, 0x5d}}
+	iidIDXGIResource1  = guid{0x30961379, 0x4609, 0x4a41, [8]byte{0x99, 0x8e, 0x54, 0xfe, 0x56, 0x7e, 0xe0, 0xc1}}
 	mfSAD3D11Aware     = guid{0x206b4fc8, 0xfcf9, 0x4c51, [8]byte{0xaf, 0xe3, 0x97, 0x64, 0x36, 0x9e, 0x33, 0xa0}}
+	nextSharedID       atomic.Uint64
 )
 
 // dxvaProfiles name the DXVA decoder profiles this package knows. The
@@ -63,8 +68,14 @@ func (g guid) String() string {
 // a removed device fails the decoder, which then falls back to software.
 type device struct {
 	GPU
+	luid              adapterLUID
+	mem               uint64
 	dev, ctx, manager uintptr // ID3D11Device, its immediate context, IMFDXGIDeviceManager
 	err               error
+}
+
+func (d *device) matchesSharedAdapter(target adapterLUID) bool {
+	return d != nil && target.ok && d.luid.ok && d.luid.low == target.low && d.luid.high == target.high
 }
 
 // gpus lists the adapters with a hardware video decoder, the preferred
@@ -85,53 +96,23 @@ var gpus = sync.OnceValue(func() []*device {
 		if inited {
 			defer procCoUninitialize.Call()
 		}
-		out = enumGPUs(os.Getenv("MYVNC_GPU"))
+		out = enumGPUs(os.Getenv("MYVNC_GPU"), getSharedAdapterLUID())
 	}()
 	<-done
 	return out
 })
 
-func enumGPUs(prefer string) []*device {
-	var factory uintptr
-	if hr, _, _ := procCreateDXGIFactory1.Call(uintptr(unsafe.Pointer(&iidIDXGIFactory1)), uintptr(unsafe.Pointer(&factory))); failed(hr) {
-		return nil
-	}
-	defer release(factory)
-	type found struct {
-		d   *device
-		mem uint64
-	}
-	var list []found
-	for i := 0; ; i++ {
-		var adapter uintptr
-		if failed(comCall(factory, 12, uintptr(i), uintptr(unsafe.Pointer(&adapter)))) { // EnumAdapters1
-			break
-		}
-		var desc [312]byte                                   // DXGI_ADAPTER_DESC1
-		comCall(adapter, 10, uintptr(unsafe.Pointer(&desc))) // GetDesc1
-		name := syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(&desc[0])), 128))
-		mem := *(*uint64)(unsafe.Pointer(&desc[272]))
-		flags := *(*uint32)(unsafe.Pointer(&desc[304]))
-		// One GPU may come more than once, as for each display it drives.
-		if flags&2 != 0 || slices.ContainsFunc(list, func(f found) bool { return f.d.Name == name }) { // DXGI_ADAPTER_FLAG_SOFTWARE
-			release(adapter)
-			continue
-		}
-		d := &device{GPU: GPU{Name: name}}
-		d.err = d.open(adapter)
-		release(adapter)
-		if d.err == nil && len(d.Profiles) > 0 {
-			list = append(list, found{d, mem})
-		} else {
-			release(d.manager)
-			release(d.ctx)
-			release(d.dev)
-		}
-	}
+func sortDevices(list []*device, prefer string, target adapterLUID) {
 	prefer = strings.ToLower(prefer)
-	slices.SortStableFunc(list, func(a, b found) int {
-		pa := prefer != "" && strings.Contains(strings.ToLower(a.d.Name), prefer)
-		pb := prefer != "" && strings.Contains(strings.ToLower(b.d.Name), prefer)
+	slices.SortStableFunc(list, func(a, b *device) int {
+		var pa, pb bool
+		if prefer != "" {
+			pa = strings.Contains(strings.ToLower(a.Name), prefer)
+			pb = strings.Contains(strings.ToLower(b.Name), prefer)
+		} else if target.ok {
+			pa = a.matchesSharedAdapter(target)
+			pb = b.matchesSharedAdapter(target)
+		}
 		switch {
 		case pa != pb && pa:
 			return -1
@@ -144,11 +125,48 @@ func enumGPUs(prefer string) []*device {
 		}
 		return 0
 	})
-	out := make([]*device, len(list))
-	for i, f := range list {
-		out[i] = f.d
+}
+
+func enumGPUs(prefer string, target adapterLUID) []*device {
+	var factory uintptr
+	if hr, _, _ := procCreateDXGIFactory1.Call(uintptr(unsafe.Pointer(&iidIDXGIFactory1)), uintptr(unsafe.Pointer(&factory))); failed(hr) {
+		return nil
 	}
-	return out
+	defer release(factory)
+	var list []*device
+	for i := 0; ; i++ {
+		var adapter uintptr
+		if failed(comCall(factory, 12, uintptr(i), uintptr(unsafe.Pointer(&adapter)))) { // EnumAdapters1
+			break
+		}
+		var desc [312]byte                                   // DXGI_ADAPTER_DESC1
+		comCall(adapter, 10, uintptr(unsafe.Pointer(&desc))) // GetDesc1
+		name := syscall.UTF16ToString(unsafe.Slice((*uint16)(unsafe.Pointer(&desc[0])), 128))
+		mem := *(*uint64)(unsafe.Pointer(&desc[272]))
+		luid := adapterLUID{
+			low:  *(*uint32)(unsafe.Pointer(&desc[296])),
+			high: *(*int32)(unsafe.Pointer(&desc[300])),
+			ok:   true,
+		}
+		flags := *(*uint32)(unsafe.Pointer(&desc[304]))
+		// One GPU may come more than once, as for each display it drives.
+		if flags&2 != 0 || slices.ContainsFunc(list, func(d *device) bool { return d.Name == name }) { // DXGI_ADAPTER_FLAG_SOFTWARE
+			release(adapter)
+			continue
+		}
+		d := &device{GPU: GPU{Name: name}, luid: luid, mem: mem}
+		d.err = d.open(adapter)
+		release(adapter)
+		if d.err == nil && len(d.Profiles) > 0 {
+			list = append(list, d)
+		} else {
+			release(d.manager)
+			release(d.ctx)
+			release(d.dev)
+		}
+	}
+	sortDevices(list, prefer, target)
+	return list
 }
 
 // open makes the device on adapter, lists its decoder profiles and makes
@@ -195,18 +213,211 @@ func (d *device) open(adapter uintptr) error {
 	return nil
 }
 
-// vtable indices of ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D
-// and IMFDXGIBuffer.
+// vtable indices of ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+// IDXGIKeyedMutex, IDXGIResource1 and IMFDXGIBuffer.
 const (
-	devCreateTexture2D  = 5
-	ctxMap              = 14
-	ctxUnmap            = 15
-	ctxCopySubresource  = 46
-	texGetDesc          = 10
-	dxgiBufGetResource  = 3
-	dxgiBufGetSubresIdx = 4
-	dxgiFormatNV12      = 103
+	devCreateTexture2D         = 5
+	ctxMap                     = 14
+	ctxUnmap                   = 15
+	ctxCopySubresource         = 46
+	ctxUpdateSubresource       = 48
+	ctxFlush                   = 111
+	texGetDesc                 = 10
+	dxgiBufGetResource         = 3
+	dxgiBufGetSubresIdx        = 4
+	keyedAcquireSync           = 8
+	keyedReleaseSync           = 9
+	resourceCreateSharedHandle = 13
+
+	dxgiFormatR8G8B8A8Unorm = 28
+	dxgiFormatAYUV          = 100
+	dxgiFormatNV12          = 103
+	bindShaderResource      = 0x8
+	miscSharedKeyedMutex    = 0x100
+	miscSharedNTHandle      = 0x800
+	sharedRead              = 0x80000000
+	sharedWrite             = 1
+	waitTimeout             = 0x102
+	sharedAcquireTimeout    = 100
 )
+
+type d3d11Box struct {
+	left, top, front, right, bottom, back uint32
+}
+
+type sharedSlot struct {
+	tex    uintptr // ID3D11Texture2D
+	mutex  uintptr // IDXGIKeyedMutex
+	handle uintptr // NT shared handle
+	id     uint64  // unique non-zero ID (high bit avoids colliding with mygo scene.NextNativeID)
+	w, h   int
+	format uint32
+}
+
+func freeSharedSlot(s *sharedSlot) {
+	if s.mutex != 0 {
+		release(s.mutex)
+		s.mutex = 0
+	}
+	if s.tex != 0 {
+		release(s.tex)
+		s.tex = 0
+	}
+	if s.handle != 0 {
+		syscall.CloseHandle(syscall.Handle(s.handle))
+		s.handle = 0
+	}
+	s.id, s.w, s.h, s.format = 0, 0, 0, 0
+}
+
+func (d *mft) createSharedSlot(slot *sharedSlot, tw, th int, dxgiFmt uint32) error {
+	sd := [11]uint32{uint32(tw), uint32(th), 1, 1, dxgiFmt, 1, 0, 0, bindShaderResource, 0, miscSharedKeyedMutex | miscSharedNTHandle}
+	if hr := comCall(d.dev.dev, devCreateTexture2D, uintptr(unsafe.Pointer(&sd)), 0, uintptr(unsafe.Pointer(&slot.tex))); failed(hr) {
+		slot.tex = 0
+		return hrError("CreateTexture2D(shared)", hr)
+	}
+	var res, handle uintptr
+	if hr := comCall(slot.tex, 0, uintptr(unsafe.Pointer(&iidIDXGIKeyedMutex)), uintptr(unsafe.Pointer(&slot.mutex))); failed(hr) {
+		freeSharedSlot(slot)
+		return hrError("QueryInterface(IDXGIKeyedMutex)", hr)
+	}
+	if hr := comCall(slot.tex, 0, uintptr(unsafe.Pointer(&iidIDXGIResource1)), uintptr(unsafe.Pointer(&res))); failed(hr) {
+		freeSharedSlot(slot)
+		return hrError("QueryInterface(IDXGIResource1)", hr)
+	}
+	hr := comCall(res, resourceCreateSharedHandle, 0, sharedRead|sharedWrite, 0, uintptr(unsafe.Pointer(&handle)))
+	release(res)
+	if failed(hr) || handle == 0 {
+		freeSharedSlot(slot)
+		return hrError("CreateSharedHandle", hr)
+	}
+	slot.handle = handle
+	slot.id = (1 << 63) | nextSharedID.Add(1)
+	slot.w, slot.h, slot.format = tw, th, dxgiFmt
+	return nil
+}
+
+func (d *mft) ensureSharedSlot(slot *sharedSlot, tw, th int, srcFmt uint32) (needsMap bool, err error) {
+	if slot.tex != 0 && slot.w == tw && slot.h == th &&
+		(slot.format == srcFmt || (srcFmt == dxgiFormatAYUV && slot.format == dxgiFormatR8G8B8A8Unorm)) {
+		return slot.format != srcFmt, nil
+	}
+	freeSharedSlot(slot)
+	if err = d.createSharedSlot(slot, tw, th, srcFmt); err == nil {
+		return false, nil
+	}
+	if srcFmt == dxgiFormatAYUV {
+		// CopySubresourceRegion cannot copy between AYUV and RGBA8 directly;
+		// when AYUV sharing fails, use RGBA8 and upload via UpdateSubresource.
+		if err2 := d.createSharedSlot(slot, tw, th, dxgiFormatR8G8B8A8Unorm); err2 == nil {
+			return true, nil
+		}
+	}
+	return false, err
+}
+
+// exportShared copies the visible box of the DXGI buffer db into the current
+// slot of sharedRing under its keyed mutex and flushes before releasing the
+// mutex. Callers must call commitShared only after accepting the frame so a
+// rejected or busy frame never overwrites an in-flight slot. permanent reports
+// whether the failure means shared textures should be latched off for the
+// current format on this decoder.
+func (d *mft) exportShared(db uintptr) (sf SharedFrame, permanent bool, err error) {
+	if !d.dev.matchesSharedAdapter(getSharedAdapterLUID()) {
+		return SharedFrame{}, true, ErrNoSharedTexture
+	}
+	var tex uintptr
+	if hr := comCall(db, dxgiBufGetResource, uintptr(unsafe.Pointer(&iidID3D11Texture2D)), uintptr(unsafe.Pointer(&tex))); failed(hr) {
+		return SharedFrame{}, true, ErrNoSharedTexture
+	}
+	defer release(tex)
+	var sub uint32
+	comCall(db, dxgiBufGetSubresIdx, uintptr(unsafe.Pointer(&sub)))
+	var desc [11]uint32 // D3D11_TEXTURE2D_DESC
+	comCall(tex, texGetDesc, uintptr(unsafe.Pointer(&desc)))
+	srcFmt := desc[4]
+	if (d.sub == subtypeNV12 && srcFmt != dxgiFormatNV12) || (d.sub == subtypeAYUV && srcFmt != dxgiFormatAYUV) {
+		return SharedFrame{}, true, ErrNoSharedTexture
+	}
+	if srcFmt != dxgiFormatNV12 && srcFmt != dxgiFormatAYUV {
+		return SharedFrame{}, true, ErrNoSharedTexture
+	}
+	vis := d.visible.Intersect(image.Rect(0, 0, d.frameW, d.frameH))
+	if vis.Empty() {
+		return SharedFrame{}, false, ErrNoSharedTexture
+	}
+	left, top, right, bottom := vis.Min.X, vis.Min.Y, vis.Max.X, vis.Max.Y
+	if srcFmt == dxgiFormatNV12 {
+		left &^= 1
+		top &^= 1
+		right = min(int(desc[0]), (right+1)&^1)
+		bottom = min(int(desc[1]), (bottom+1)&^1)
+	} else {
+		right = min(int(desc[0]), right)
+		bottom = min(int(desc[1]), bottom)
+	}
+	tw, th := right-left, bottom-top
+	if tw <= 0 || th <= 0 {
+		return SharedFrame{}, true, ErrNoSharedTexture
+	}
+	slot := &d.sharedRing[d.sharedIdx]
+	needsMap, err := d.ensureSharedSlot(slot, tw, th, srcFmt)
+	if err != nil {
+		return SharedFrame{}, true, ErrNoSharedTexture
+	}
+	if needsMap {
+		base, pitch, length, err := d.mapTexture(db)
+		if err != nil {
+			return SharedFrame{}, false, ErrNoSharedTexture
+		}
+		defer comCall(d.dev.ctx, ctxUnmap, d.staging, 0)
+		row := d.frameW * 4
+		if pitch < row {
+			pitch = row
+		}
+		if base == 0 || length <= 0 || pitch*bottom > length {
+			return SharedFrame{}, true, ErrNoSharedTexture
+		}
+		if hr := comCall(slot.mutex, keyedAcquireSync, 0, sharedAcquireTimeout); uint32(hr) == waitTimeout {
+			return SharedFrame{}, false, ErrSharedBusy
+		} else if failed(hr) {
+			return SharedFrame{}, false, ErrNoSharedTexture
+		}
+		src := unsafe.Add(native(base), top*pitch+4*left)
+		comCall(d.dev.ctx, ctxUpdateSubresource, slot.tex, 0, 0, uintptr(src), uintptr(pitch), 0)
+		comCall(d.dev.ctx, ctxFlush)
+		comCall(slot.mutex, keyedReleaseSync, 0)
+	} else {
+		if hr := comCall(slot.mutex, keyedAcquireSync, 0, sharedAcquireTimeout); uint32(hr) == waitTimeout {
+			return SharedFrame{}, false, ErrSharedBusy
+		} else if failed(hr) {
+			return SharedFrame{}, false, ErrNoSharedTexture
+		}
+		if left != 0 || top != 0 || tw != int(desc[0]) || th != int(desc[1]) {
+			box := d3d11Box{left: uint32(left), top: uint32(top), front: 0, right: uint32(right), bottom: uint32(bottom), back: 1}
+			comCall(d.dev.ctx, ctxCopySubresource, slot.tex, 0, 0, 0, 0, tex, uintptr(sub), uintptr(unsafe.Pointer(&box)))
+		} else {
+			comCall(d.dev.ctx, ctxCopySubresource, slot.tex, 0, 0, 0, 0, tex, uintptr(sub), 0)
+		}
+		comCall(d.dev.ctx, ctxFlush)
+		comCall(slot.mutex, keyedReleaseSync, 0)
+	}
+	return SharedFrame{
+		Handle:    slot.handle,
+		ID:        slot.id,
+		Width:     min(vis.Dx(), tw),
+		Height:    min(vis.Dy(), th),
+		TexWidth:  tw,
+		TexHeight: th,
+		Format:    d.sub.fourCC(),
+		BT709:     d.bt709,
+		FullRange: d.fullRange,
+	}, false, nil
+}
+
+func (d *mft) commitShared() {
+	d.sharedIdx = (d.sharedIdx + 1) % len(d.sharedRing)
+}
 
 // mapTexture copies the picture in the DXGI buffer db to the staging
 // texture and maps it: base, the bytes between rows and the length. The

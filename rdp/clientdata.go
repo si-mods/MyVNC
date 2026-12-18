@@ -23,11 +23,17 @@ const (
 	earlyCapSupportErrInfo         uint16 = 0x0001
 	earlyCapWant32BPPSession       uint16 = 0x0002
 	earlyCapValidConnectionType    uint16 = 0x0020
+	earlyCapSupportNetcharAutoDet  uint16 = 0x0080
 	earlyCapSupportDynVCGFX        uint16 = 0x0100
+	earlyCapSupportHeartbeatPDU    uint16 = 0x0400
 	earlyCapSupportSkipChannelJoin uint16 = 0x0800
 
 	clientEarlyCaps = earlyCapSupportErrInfo | earlyCapWant32BPPSession |
 		earlyCapValidConnectionType | earlyCapSupportSkipChannelJoin
+
+	// connectionType values of TS_UD_CS_CORE ([MS-RDPBCGR] 2.2.1.3.2).
+	connectionTypeLAN        uint8 = 0x06
+	connectionTypeAutoDetect uint8 = 0x07
 )
 
 // UsableSize clamps desktop dimensions to RDP's protocol limits: even width, 200..8192.
@@ -71,7 +77,15 @@ func splitAccount(username string) (domain, user string) {
 	return "", trimmed
 }
 
-func clientDataBlocks(cfg clientConfig, selected SecurityProtocol, channels []staticChannelDef) []byte {
+// clientDataBlocks builds the GCC client data. With msgChannel the client
+// asks for the MCS message channel (CS_MCS_MSGCHANNEL, an Extended Client
+// Data Block, so only for a server that sets EXTENDED_CLIENT_DATA_SUPPORTED)
+// and, as the auto-detect and heartbeat PDUs travel on it, offers network
+// auto-detection ([MS-RDPBCGR] 2.2.14) and the Heartbeat PDU (2.2.16).
+// By default connectionType stays CONNECTION_TYPE_LAN (0x06) so servers that
+// skip connect-time probing keep their LAN bandwidth baseline;
+// cfg.autoDetectConnType opts into CONNECTION_TYPE_AUTODETECT (0x07).
+func clientDataBlocks(cfg clientConfig, selected SecurityProtocol, channels []staticChannelDef, msgChannel bool) []byte {
 	width, height := UsableSize(cfg.desktopWidth, cfg.desktopHeight)
 	scale := min(500, max(100, cfg.desktopScaleFactor))
 	devScale := cfg.deviceScaleFactor
@@ -85,13 +99,13 @@ func clientDataBlocks(cfg clientConfig, selected SecurityProtocol, channels []st
 	coreStart := w.len()
 	w.u16le(0xC001)
 	w.u16le(0)          // patched below
-	w.u32le(0x00080004) // RDP 5.0+
+	w.u32le(0x0008000C) // RDP 10.2+ ([MS-RDPBCGR] 2.2.1.3.2)
 	w.u16le(uint16(width))
 	w.u16le(uint16(height))
 	w.u16le(0xCA01) // RNS_UD_COLOR_8BPP (superseded below)
 	w.u16le(0xAA03) // RNS_UD_SAS_DEL
 	w.u32le(cfg.keyboardLayout)
-	w.u32le(2600) // client build
+	w.u32le(19041) // client build (Windows 10/11)
 	name := cfg.clientName
 	if len(name) > 15 {
 		name = name[:15]
@@ -106,9 +120,16 @@ func clientDataBlocks(cfg clientConfig, selected SecurityProtocol, channels []st
 	w.u32le(0)
 	w.u16le(24)     // high color depth; 32 via WANT_32BPP_SESSION
 	w.u16le(0x000F) // 24, 16, 15, 32 bpp
-	w.u16le(earlyCaps())
+	caps, connType := earlyCaps(), connectionTypeLAN
+	if msgChannel {
+		caps |= earlyCapSupportNetcharAutoDet | earlyCapSupportHeartbeatPDU
+		if cfg.autoDetectConnType {
+			connType = connectionTypeAutoDetect
+		}
+	}
+	w.u16le(caps)
 	w.zeros(64) // clientDigProductId
-	w.u8(0x06)  // CONNECTION_TYPE_LAN
+	w.u8(connType)
 	w.u8(0)
 	w.u32le(uint32(selected))
 	mm := func(px int) uint32 {
@@ -144,6 +165,13 @@ func clientDataBlocks(cfg clientConfig, selected SecurityProtocol, channels []st
 			w.bytes(chName[:])
 			w.u32le(ch.options)
 		}
+	}
+
+	// CS_MCS_MSGCHANNEL ([MS-RDPBCGR] 2.2.1.3.7)
+	if msgChannel {
+		w.u16le(0xC006)
+		w.u16le(8)
+		w.u32le(0) // flags: reserved
 	}
 	return w.data
 }

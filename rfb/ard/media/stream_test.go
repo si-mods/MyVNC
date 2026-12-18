@@ -774,3 +774,93 @@ func TestStreamPerSSRCFrameExtTracking(t *testing.T) {
 		}
 	})
 }
+
+func TestStreamRCTLFeedbackLossAndQueueTarget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sec := testSecrets()
+		d := &pipeDialer{t: t, far: map[int]net.Conn{}, reads: make(chan pipeDatagram, 256)}
+		s, err := Listen(StreamConfig{
+			Local: net.IPv4(127, 0, 0, 1), Peer: net.IPv4(127, 0, 0, 2),
+			AudioPort: 5004, VideoPort: 5006, Secrets: sec, Dialer: d,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+
+		keys := newSessionKeys(&sec.Video.Down, 0)
+		video := d.far[5006]
+		sendPkt := func(seq uint16, ts uint32, nal []byte) {
+			b := []byte{0x80, 100 | 0x80, byte(seq >> 8), byte(seq),
+				byte(ts >> 24), byte(ts >> 16), byte(ts >> 8), byte(ts),
+				0xca, 0xfe, 0, 1}
+			if _, err := video.Write(protectRTP(keys, 0, append(b, nal...))); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		auth := NewSRTCPReceiver(&sec.Video.Up)
+		srtcpKeys := newSessionKeys(&sec.Video.Up, 3)
+		drainRCTL := func() [][2]uint16 {
+			var out [][2]uint16 // [0]=queueTarget byte 13, [1]=word28 (loss<<12|pkts)
+			for len(d.reads) > 0 {
+				dg := <-d.reads
+				p := dg.data
+				if len(p) < 4+TagLen || auth.Authenticate(p) != nil {
+					continue
+				}
+				plain := append([]byte(nil), p[:len(p)-4-TagLen]...)
+				idx := uint64(binary.BigEndian.Uint32(p[len(p)-4-TagLen:]) & 0x7fffffff)
+				srtcpKeys.xor(binary.BigEndian.Uint32(plain[4:8]), idx, plain[8:])
+				if len(plain) == 32 && plain[1] == 204 && string(plain[8:12]) == "RCTL" {
+					out = append(out, [2]uint16{uint16(plain[13]), binary.BigEndian.Uint16(plain[28:30])})
+				}
+			}
+			return out
+		}
+
+		// Sync stream, then create a gap (skip seq 2, send seq 3..5) so 3 packets
+		// sit in reorder -> queueTarget should rise to 3 (60 ms).
+		sendPkt(1, 1000, ap(hevcNAL(32, 1), hevcNAL(19, 1)))
+		sendPkt(3, 4000, hevcNAL(1, 3))
+		sendPkt(4, 4000, hevcNAL(1, 4))
+		sendPkt(5, 4000, hevcNAL(1, 5))
+		synctest.Wait()
+
+		// First rate tick (50 ms): reorder depth = 3 -> queueTarget = 3, loss = 0.
+		time.Sleep(rateInterval)
+		synctest.Wait()
+		rctls := drainRCTL()
+		if len(rctls) == 0 {
+			t.Fatal("expected RCTL on first rate tick")
+		}
+		last := rctls[len(rctls)-1]
+		if last[0] != 3 || last[1]>>12 != 0 {
+			t.Fatalf("after reorder depth 3: queueTarget=%d loss=%d, want 3 and 0", last[0], last[1]>>12)
+		}
+
+		// Second rate tick (100 ms): Expire() marks seq 2 as Missing=1 (1 of 5 packets -> nibble >= 1)
+		// and drains 3..5 so reorder clears -> queueTarget decays smoothly from 3 -> 2.
+		time.Sleep(rateInterval)
+		synctest.Wait()
+		rctls = drainRCTL()
+		if len(rctls) == 0 {
+			t.Fatal("expected RCTL on second rate tick")
+		}
+		last = rctls[len(rctls)-1]
+		if last[0] != 2 || last[1]>>12 == 0 {
+			t.Fatalf("after expiry: queueTarget=%d loss=%d, want queueTarget=2 and loss>0", last[0], last[1]>>12)
+		}
+
+		// Two clean rate ticks: queueTarget decays smoothly down to 0, loss returns to 0.
+		time.Sleep(2 * rateInterval)
+		synctest.Wait()
+		rctls = drainRCTL()
+		if len(rctls) < 2 {
+			t.Fatalf("expected 2 RCTL reports during decay, got %d", len(rctls))
+		}
+		if rctls[0][0] != 1 || rctls[1][0] != 0 || rctls[1][1]>>12 != 0 {
+			t.Fatalf("decay sequence = %+v, want queueTarget 1 -> 0 with loss=0", rctls)
+		}
+	})
+}

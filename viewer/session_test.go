@@ -8,6 +8,7 @@ import (
 	"image"
 	"io"
 	"net"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/si-mods/MyVNC/internal/fakerfb"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/rfb"
+	"github.com/si-mods/MyVNC/rfb/ard/media"
 )
 
 // stalledSession is a session over a net.Pipe whose server does the
@@ -850,4 +852,465 @@ func TestShowMediaRotationOrderingRace(t *testing.T) {
 			t.Fatalf("after unrotate: size=%dx%d Shown=%v, want 16x8", s.w, s.h, s.Shown)
 		}
 	})
+}
+
+func TestSessionPreferH264Wiring(t *testing.T) {
+	// Mock connect dial via a minimal VNC server; check whether
+	// videoPipe.preferH264 is wired only for Auto codec + non-Software decode.
+	newConn := func(codecs []media.Codec, mode mf.Mode) *Session {
+		cc, sc := net.Pipe()
+		t.Cleanup(func() { cc.Close(); sc.Close() })
+		go func() {
+			read := func(n int) []byte {
+				b := make([]byte, n)
+				io.ReadFull(sc, b)
+				return b
+			}
+			sc.Write([]byte("RFB 003.008\n"))
+			read(12)
+			sc.Write([]byte{1, 1})
+			read(1)
+			sc.Write([]byte{0, 0, 0, 0})
+			read(1)
+			var b bytes.Buffer
+			binary.Write(&b, binary.BigEndian, []uint16{64, 64})
+			b.Write([]byte{32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0})
+			binary.Write(&b, binary.BigEndian, uint32(0))
+			sc.Write(b.Bytes())
+			read(20)
+			hdr := read(4)
+			read(4 * int(binary.BigEndian.Uint16(hdr[2:])))
+			read(10)
+		}()
+		hp := &rfb.HighPerformance{Offer: media.Params{Codecs: codecs}}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		s, err := connect(rfb.Options{HighPerformance: hp}, mode, func(func()) {}, func(opt rfb.Options, h rfb.Handler) (*rfb.Client, error) {
+			return rfb.NewClient(ctx, cc, "pipe", opt, h)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(s.Close)
+		return s
+	}
+
+	if s := newConn(nil, mf.Auto); s.video == nil || s.video.preferH264 == nil {
+		t.Fatalf("Auto + mf.Auto should wire preferH264")
+	}
+	if s := newConn(nil, mf.Hardware); s.video == nil || s.video.preferH264 == nil {
+		t.Fatalf("Auto + mf.Hardware should wire preferH264")
+	}
+	if s := newConn(nil, mf.Software); s.video == nil || s.video.preferH264 != nil {
+		t.Fatalf("Auto + mf.Software must NOT wire preferH264")
+	}
+	if s := newConn([]media.Codec{media.HEVC}, mf.Auto); s.video == nil || s.video.preferH264 != nil {
+		t.Fatalf("explicit HEVC must NOT wire preferH264")
+	}
+	if s := newConn([]media.Codec{media.H264}, mf.Auto); s.video == nil || s.video.preferH264 != nil {
+		t.Fatalf("explicit H.264 must NOT wire preferH264")
+	}
+}
+
+func makeTestAYUV(w, h int, v, u, y byte, bt709, full bool) *mf.AYUV {
+	stride := 4 * w
+	pix := make([]byte, stride*h)
+	for i := 0; i < len(pix); i += 4 {
+		pix[i], pix[i+1], pix[i+2], pix[i+3] = v, u, y, 0xff
+	}
+	return &mf.AYUV{Width: w, Height: h, Stride: stride, Pix: pix, BT709: bt709, FullRange: full}
+}
+
+func makeSplitAYUV(w, h int) *mf.AYUV {
+	stride := 4 * w
+	pix := make([]byte, stride*h)
+	for row := range h {
+		for col := range w {
+			y := byte(30)
+			if col < w/2 {
+				y = 220
+			}
+			o := row*stride + 4*col
+			pix[o], pix[o+1], pix[o+2], pix[o+3] = 128, 128, y, 0xff
+		}
+	}
+	return &mf.AYUV{Width: w, Height: h, Stride: stride, Pix: pix, BT709: true, FullRange: true}
+}
+
+func TestUpdateDirtyPartialAndFallbacks(t *testing.T) {
+	oldDirty := updateDirty
+	oldUpdate := updateBitmap
+	t.Cleanup(func() {
+		updateDirty = oldDirty
+		updateBitmap = oldUpdate
+	})
+	var dirtyCalls int
+	var lastRects []image.Rectangle
+	var fullCalls int
+	updateDirty = func(b *ui.Bitmap, img *image.RGBA, rects []image.Rectangle) {
+		dirtyCalls++
+		lastRects = slices.Clone(rects)
+		oldDirty(b, img, rects)
+	}
+	updateBitmap = func(b *ui.Bitmap, img image.Image) {
+		fullCalls++
+		oldUpdate(b, img)
+	}
+
+	const w, h = 64, 48
+	msgs, err := fakerfb.Frames(1, 1, fakerfb.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go fakerfb.Serve(l, w, h, msgs)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := Connect(ctx, l.Addr().String(), rfb.Options{}, mf.Auto, func(f func()) { f() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	c := s.client.Load()
+	full := c.Framebuffer().Rect
+
+	// 1. Initial full-cover creates s.Screen (no UpdateDirty).
+	paint(c.Framebuffer(), full, 10)
+	s.Updated(full)
+	s.UpdateDone()
+	if dirtyCalls != 0 || fullCalls != 0 {
+		t.Fatalf("initial full-cover: dirty=%d full=%d, want 0/0", dirtyCalls, fullCalls)
+	}
+
+	// 2. Partial after full-cover (fbStale branch) calls UpdateDirty with r1.
+	r1 := image.Rect(4, 4, 20, 20)
+	paint(c.Framebuffer(), r1, 50)
+	s.Updated(r1)
+	s.UpdateDone()
+	if dirtyCalls != 1 || fullCalls != 0 || !slices.Equal(lastRects, []image.Rectangle{r1}) {
+		t.Fatalf("fbStale partial: dirty=%d full=%d rects=%v, want 1/0/[%v]", dirtyCalls, fullCalls, lastRects, r1)
+	}
+
+	// 3. Steady-state multi-rect partial calls UpdateDirty with r2, r3.
+	r2, r3 := image.Rect(2, 2, 10, 12), image.Rect(30, 18, 52, 40)
+	paint(c.Framebuffer(), r2, 90)
+	paint(c.Framebuffer(), r3, 120)
+	s.Updated(r2)
+	s.Updated(r3)
+	s.UpdateDone()
+	if dirtyCalls != 2 || fullCalls != 0 || !slices.Equal(lastRects, []image.Rectangle{r2, r3}) {
+		t.Fatalf("steady partial: dirty=%d full=%d rects=%v", dirtyCalls, fullCalls, lastRects)
+	}
+
+	// 4. Full-cover update falls back to full Update.
+	paint(c.Framebuffer(), full, 140)
+	s.Updated(full)
+	s.UpdateDone()
+	if dirtyCalls != 2 || fullCalls != 1 {
+		t.Fatalf("full-cover swap: dirty=%d full=%d, want 2/1", dirtyCalls, fullCalls)
+	}
+
+	// 5. Rotated display falls back to full Update instead of UpdateDirty.
+	s.SetRotation(90)
+	r4 := image.Rect(0, 0, 8, 8)
+	paint(c.Framebuffer(), r4, 160)
+	s.Updated(r4)
+	s.UpdateDone()
+	if dirtyCalls != 2 {
+		t.Fatalf("rotated partial unexpectedly called UpdateDirty (%d)", dirtyCalls)
+	}
+	s.SetRotation(0)
+	fullBefore := fullCalls
+
+	// 6. videoOn == true forces full Update instead of UpdateDirty.
+	s.videoOn = true
+	r5 := image.Rect(1, 1, 9, 9)
+	paint(c.Framebuffer(), r5, 180)
+	s.Updated(r5)
+	s.UpdateDone()
+	if dirtyCalls != 2 || fullCalls != fullBefore+1 {
+		t.Fatalf("videoOn partial: dirty=%d full=%d, want 2/%d", dirtyCalls, fullCalls, fullBefore+1)
+	}
+
+	// 7. Resize forces full present (new Bitmap), not UpdateDirty.
+	s.Resize(32, 24)
+	r6 := image.Rect(0, 0, 32, 24)
+	s.Updated(r6)
+	s.UpdateDone()
+	if dirtyCalls != 2 {
+		t.Fatalf("resized update unexpectedly called UpdateDirty (%d)", dirtyCalls)
+	}
+}
+
+func TestShowMediaAYUVSnapshotAndRotationRace(t *testing.T) {
+	oldUpd := updateVideo
+	t.Cleanup(func() { updateVideo = oldUpd })
+	var updates []ui.VideoUpdate
+	updateVideo = func(_ *ui.Bitmap, f *ui.VideoUpdate) {
+		updates = append(updates, *f)
+	}
+
+	s := &Session{
+		post: func(f func()) { f() },
+		free: make(chan struct{}, 1),
+		done: make(chan struct{}),
+	}
+	ay := makeTestAYUV(16, 8, 128, 128, 200, true, true)
+	if s.ShowMediaAYUV(ay, "HEVC 4:4:4 16×8", mf.Info{Output: "AYUV"}) {
+		t.Fatal("ShowMediaAYUV succeeded with busy free channel")
+	}
+	s.free <- struct{}{}
+	if s.ShowMediaAYUV(&mf.AYUV{Width: 16, Height: 8, Stride: 16, Pix: make([]byte, 16*8)}, "HEVC 4:4:4 16×8", mf.Info{Output: "AYUV"}) {
+		t.Fatal("ShowMediaAYUV accepted invalid stride")
+	}
+	if !s.ShowMediaAYUV(ay, "HEVC 4:4:4 16×8", mf.Info{Output: "AYUV"}) {
+		t.Fatal("ShowMediaAYUV failed with free token")
+	}
+	if len(updates) != 1 || updates[0].Mode != ui.VideoAYUV444 || updates[0].Main.Planes == nil || updates[0].Main.Planes.Format != ui.AYUV || updates[0].Matrix != ui.BT709 || !updates[0].FullRange {
+		t.Fatalf("unexpected AYUV VideoUpdate: %+v", updates)
+	}
+	if s.lastMediaAYUV != ay || s.lastMediaNV12 != nil || s.lastMediaShared.Handle != 0 || s.Shown != nil || s.videoOn {
+		t.Fatalf("unexpected state after ShowMediaAYUV")
+	}
+	snap := s.Snapshot()
+	if snap == nil || snap.Rect != image.Rect(0, 0, 16, 8) {
+		t.Fatalf("Snapshot = %v, want 16x8", snap)
+	}
+	if px := snap.RGBAAt(0, 0); px.R < 190 || px.G < 190 || px.B < 190 || px.A != 255 {
+		t.Fatalf("Snapshot pixel = %v, want near-white", px)
+	}
+	s.SetRotation(90)
+	if s.Shown == nil || s.Shown.Rect != image.Rect(0, 0, 8, 16) || s.lastMediaAYUV != nil {
+		t.Fatalf("SetRotation(90) on AYUV failed: Shown=%v lastMediaAYUV=%v", s.Shown, s.lastMediaAYUV)
+	}
+
+	// Rotation ordering race: enqueue while rotation==0, rotate before UI closure runs.
+	var frameQueue []func()
+	s2 := &Session{
+		post: func(f func()) { f() },
+		free: make(chan struct{}, 1),
+		done: make(chan struct{}),
+	}
+	s2.free <- struct{}{}
+	s2.SetFramePoster(func(f func()) { frameQueue = append(frameQueue, f) }, nil)
+	updates = nil
+	split := makeSplitAYUV(16, 8)
+	if !s2.ShowMediaAYUV(split, "HEVC 4:4:4 16×8", mf.Info{Output: "AYUV"}) {
+		t.Fatal("ShowMediaAYUV failed")
+	}
+	s2.SetRotation(90)
+	frameQueue[0]()
+	if len(updates) != 0 || s2.lastMediaAYUV != nil || s2.w != 8 || s2.h != 16 || s2.Shown == nil || s2.Shown.Rect != image.Rect(0, 0, 8, 16) {
+		t.Fatalf("ShowMediaAYUV rotation race failed: updates=%d w=%d h=%d Shown=%v", len(updates), s2.w, s2.h, s2.Shown)
+	}
+	if top := s2.Shown.RGBAAt(0, 0); top.R < 180 {
+		t.Fatalf("rotated top = %v, want bright", top)
+	}
+	if bot := s2.Shown.RGBAAt(0, 15); bot.R > 60 {
+		t.Fatalf("rotated bottom = %v, want dark", bot)
+	}
+	select {
+	case <-s2.free:
+	default:
+		t.Fatal("free token not returned")
+	}
+}
+
+func TestShowMediaSharedAndRotationRace(t *testing.T) {
+	oldUpd := updateVideo
+	t.Cleanup(func() { updateVideo = oldUpd })
+	var updates []ui.VideoUpdate
+	updateVideo = func(_ *ui.Bitmap, f *ui.VideoUpdate) {
+		updates = append(updates, *f)
+	}
+
+	var frameQueue []func()
+	s := &Session{
+		post: func(f func()) { f() },
+		free: make(chan struct{}, 1),
+		done: make(chan struct{}),
+	}
+	sfNV12 := mf.SharedFrame{Handle: 0x101, ID: (1 << 63) | 1, Width: 127, Height: 71, TexWidth: 128, TexHeight: 72, Format: "NV12", BT709: true, FullRange: false}
+	if s.ShowMediaShared(sfNV12, "HEVC 4:2:0 127×71", mf.Info{Output: "NV12", GPU: "Test GPU"}) {
+		t.Fatal("ShowMediaShared succeeded with busy free channel")
+	}
+	s.free <- struct{}{}
+	if s.ShowMediaShared(mf.SharedFrame{}, "HEVC 4:2:0 16×8", mf.Info{}) {
+		t.Fatal("ShowMediaShared accepted zero Handle")
+	}
+	if !s.ShowMediaShared(sfNV12, "HEVC 4:2:0 127×71", mf.Info{Output: "NV12", GPU: "Test GPU"}) {
+		t.Fatal("ShowMediaShared NV12 failed")
+	}
+	if len(updates) != 1 || updates[0].Mode != ui.VideoYUV420 || updates[0].Width != 127 || updates[0].Height != 71 ||
+		updates[0].Main.SharedHandle != sfNV12.Handle || updates[0].Main.SharedID != sfNV12.ID ||
+		updates[0].Main.Width != 128 || updates[0].Main.Height != 72 || updates[0].Matrix != ui.BT709 || updates[0].FullRange {
+		t.Fatalf("unexpected NV12 shared VideoUpdate: %+v", updates)
+	}
+	if s.Snapshot() != nil || s.lastMediaShared != sfNV12 || s.videoOn {
+		t.Fatalf("unexpected state after NV12 ShowMediaShared")
+	}
+
+	sfAYUV := mf.SharedFrame{Handle: 0x202, ID: (1 << 63) | 2, Width: 32, Height: 16, Format: "AYUV", BT709: false, FullRange: true}
+	if !s.ShowMediaShared(sfAYUV, "HEVC 4:4:4 32×16", mf.Info{Output: "AYUV", GPU: "Test GPU"}) {
+		t.Fatal("ShowMediaShared AYUV failed")
+	}
+	if len(updates) != 2 || updates[1].Mode != ui.VideoAYUV444 || updates[1].Main.Width != 32 || updates[1].Main.Height != 16 ||
+		updates[1].Matrix != ui.BT601 || !updates[1].FullRange {
+		t.Fatalf("unexpected AYUV shared VideoUpdate: %+v", updates[1])
+	}
+
+	// Rotation ordering race: enqueue while rotation==0, rotate before UI closure runs.
+	s.SetFramePoster(func(f func()) { frameQueue = append(frameQueue, f) }, nil)
+	if !s.ShowMediaShared(sfNV12, "HEVC 4:2:0 127×71", mf.Info{Output: "NV12", GPU: "Test GPU"}) {
+		t.Fatal("queued ShowMediaShared failed")
+	}
+	s.SetRotation(90)
+	frameQueue[0]()
+	if len(updates) != 2 {
+		t.Fatalf("updateVideo called while rotated: %d", len(updates))
+	}
+	select {
+	case <-s.free:
+	default:
+		t.Fatal("free token not returned on rotated ShowMediaShared")
+	}
+
+	// ReleaseVideo clears lastMediaShared and blocks subsequent updates.
+	s.free <- struct{}{}
+	s.ReleaseVideo()
+	if s.lastMediaShared.Handle != 0 {
+		t.Fatal("ReleaseVideo did not clear lastMediaShared")
+	}
+	s.SetRotation(0)
+	s.SetFramePoster(nil, nil)
+	if !s.ShowMediaShared(sfNV12, "HEVC 4:2:0 127×71", mf.Info{Output: "NV12", GPU: "Test GPU"}) {
+		t.Fatal("post-ReleaseVideo ShowMediaShared returned false unexpectedly")
+	}
+	if len(updates) != 2 || s.lastMediaShared.Handle != 0 {
+		t.Fatalf("post-ReleaseVideo ShowMediaShared mutated state: updates=%d shared=%+v", len(updates), s.lastMediaShared)
+	}
+}
+
+func TestShowMediaFallbackForcesFullUpdate(t *testing.T) {
+	oldDirty := updateDirty
+	oldUpdate := updateBitmap
+	t.Cleanup(func() {
+		updateDirty = oldDirty
+		updateBitmap = oldUpdate
+	})
+	var dirtyCalls, fullCalls int
+	updateDirty = func(b *ui.Bitmap, img *image.RGBA, rects []image.Rectangle) {
+		dirtyCalls++
+		oldDirty(b, img, rects)
+	}
+	updateBitmap = func(b *ui.Bitmap, img image.Image) {
+		fullCalls++
+		oldUpdate(b, img)
+	}
+
+	const w, h = 64, 48
+	msgs, err := fakerfb.Frames(1, 1, fakerfb.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go fakerfb.Serve(l, w, h, msgs)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := Connect(ctx, l.Addr().String(), rfb.Options{}, mf.Auto, func(f func()) { f() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	c := s.client.Load()
+	full := c.Framebuffer().Rect
+
+	// 1. Initial framebuffer frame sets fbShown = true.
+	paint(c.Framebuffer(), full, 20)
+	s.Updated(full)
+	s.UpdateDone()
+	if !s.fbShown {
+		t.Fatal("expected fbShown=true after initial framebuffer update")
+	}
+
+	// 2. ShowMedia (RGBA) replaces Screen at the same dimensions and clears fbShown.
+	mediaImg := image.NewRGBA(full)
+	paint(mediaImg, full, 200)
+	s.ShowMedia(mediaImg, "HEVC 4:4:4 64×48", mf.Info{Output: "AYUV"})
+	if s.fbShown || s.Shown != mediaImg {
+		t.Fatalf("after ShowMedia: fbShown=%v Shown==mediaImg=%v, want false/true", s.fbShown, s.Shown == mediaImg)
+	}
+	fullBefore := fullCalls
+
+	// 3. mediaFallback -> partial framebuffer update must force a full Update, not UpdateDirty.
+	s.mediaFallback(errors.New("fallback"))
+	if s.fbShown {
+		t.Fatal("expected fbShown=false after mediaFallback")
+	}
+	r := image.Rect(4, 4, 16, 16)
+	paint(c.Framebuffer(), r, 99)
+	s.Updated(r)
+	s.UpdateDone()
+	if dirtyCalls != 0 || fullCalls != fullBefore+1 {
+		t.Fatalf("after mediaFallback partial: dirty=%d full=%d, want 0/%d", dirtyCalls, fullCalls, fullBefore+1)
+	}
+	if got := s.Shown.RGBAAt(40, 40); got.R != 20 {
+		t.Fatalf("pixel outside dirty rect = %v, want framebuffer value 20", got)
+	}
+	if !s.fbShown {
+		t.Fatal("expected fbShown=true after full framebuffer update")
+	}
+
+	// 4. Subsequent partial update resumes UpdateDirty.
+	r2 := image.Rect(20, 20, 32, 32)
+	paint(c.Framebuffer(), r2, 123)
+	s.Updated(r2)
+	s.UpdateDone()
+	if dirtyCalls != 1 {
+		t.Fatalf("subsequent partial did not resume UpdateDirty: dirty=%d, want 1", dirtyCalls)
+	}
+}
+
+func TestSetRotationRequestsKeyframeForSharedMedia(t *testing.T) {
+	oldUpd := updateVideo
+	t.Cleanup(func() { updateVideo = oldUpd })
+	updateVideo = func(*ui.Bitmap, *ui.VideoUpdate) {}
+
+	var keyframes int
+	s := &Session{
+		post:  func(f func()) { f() },
+		free:  make(chan struct{}, 1),
+		done:  make(chan struct{}),
+		video: &videoPipe{keyframe: func() { keyframes++ }},
+	}
+	s.free <- struct{}{}
+	sf := mf.SharedFrame{Handle: 0x303, ID: (1 << 63) | 3, Width: 32, Height: 16, Format: "NV12"}
+	if !s.ShowMediaShared(sf, "HEVC 4:2:0 32×16", mf.Info{Output: "NV12", GPU: "Test GPU"}) {
+		t.Fatal("ShowMediaShared failed")
+	}
+	s.SetRotation(0)
+	if keyframes != 0 {
+		t.Fatalf("SetRotation(0) unexpectedly requested %d keyframes", keyframes)
+	}
+	s.SetRotation(90)
+	if keyframes != 1 {
+		t.Fatalf("SetRotation(90) requested %d keyframes, want 1", keyframes)
+	}
+	s.ReleaseVideo()
+	s.SetRotation(180)
+	if keyframes != 1 {
+		t.Fatalf("SetRotation(180) after ReleaseVideo requested %d keyframes, want 1", keyframes)
+	}
 }

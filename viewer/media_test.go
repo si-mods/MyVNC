@@ -751,6 +751,195 @@ func TestVideoPipeNV12FallbackNoReDecode(t *testing.T) {
 	}
 }
 
+func TestVideoPipeAutoDowngradesHEVC(t *testing.T) {
+	t.Run("SoftwareHEVCFirstFrameAndOneShot", func(t *testing.T) {
+		oldPB := pixelBuffers
+		oldNew := newVideoDecoder
+		t.Cleanup(func() {
+			pixelBuffers = oldPB
+			newVideoDecoder = oldNew
+		})
+		pixelBuffers = false
+
+		var closed atomic.Int32
+		newVideoDecoder = func(c media.Codec, _ mf.Mode) (videoDecoder, error) {
+			return &scripted{gpu: false, results: []error{nil}, closed: &closed}, nil
+		}
+
+		var preferCalls atomic.Int32
+		shown := make(chan string, 8)
+		var n counters
+		p := newVideoPipeWithHooks(mf.Auto, 0, func() {},
+			func(_ *image.RGBA, how string, _ mf.Info) { shown <- how },
+			videoHooks{preferH264: func() { preferCalls.Add(1) }},
+			func(error) {}, nil, nil, &n, nil, nil)
+		t.Cleanup(p.close)
+
+		p.push(&media.Unit{Codec: media.HEVC, Key: true, NALs: [][]byte{{0x26, 1}}})
+		<-shown
+		if got := preferCalls.Load(); got != 1 {
+			t.Fatalf("preferH264 calls after 1st software HEVC = %d, want 1", got)
+		}
+		p.push(&media.Unit{Codec: media.HEVC, Key: true, NALs: [][]byte{{0x26, 1}}})
+		<-shown
+		p.push(&media.Unit{Codec: media.H264, Key: true, NALs: [][]byte{{0x65, 1}}})
+		<-shown
+		if got := preferCalls.Load(); got != 1 {
+			t.Fatalf("preferH264 calls after follow-up units = %d, want 1", got)
+		}
+	})
+
+	t.Run("HardwareHEVCFailsThenRestoresModeForH264", func(t *testing.T) {
+		oldPB := pixelBuffers
+		oldNew := newVideoDecoder
+		t.Cleanup(func() {
+			pixelBuffers = oldPB
+			newVideoDecoder = oldNew
+		})
+		pixelBuffers = false
+
+		var mu sync.Mutex
+		var openedModes []mf.Mode
+		var openedCodecs []media.Codec
+		var closed atomic.Int32
+		newVideoDecoder = func(c media.Codec, m mf.Mode) (videoDecoder, error) {
+			mu.Lock()
+			openedModes = append(openedModes, m)
+			openedCodecs = append(openedCodecs, c)
+			mu.Unlock()
+			if c == media.HEVC && m != mf.Software {
+				return &scripted{gpu: true, results: []error{nil, errBad}, closed: &closed}, nil
+			}
+			return &scripted{gpu: c == media.H264, results: []error{nil}, closed: &closed}, nil
+		}
+
+		preferCh := make(chan struct{}, 4)
+		shown := make(chan mf.Info, 8)
+		var n counters
+		p := newVideoPipeWithHooks(mf.Auto, 0, func() {},
+			func(_ *image.RGBA, _ string, info mf.Info) { shown <- info },
+			videoHooks{preferH264: func() { preferCh <- struct{}{} }},
+			func(error) {}, nil, nil, &n, nil, nil)
+		t.Cleanup(p.close)
+
+		// Frame 0 succeeds on GPU HEVC: must not trigger H.264 switch.
+		p.push(&media.Unit{Codec: media.HEVC, Key: true, NALs: [][]byte{{0x26, 1}}})
+		<-shown
+		if len(preferCh) != 0 {
+			t.Fatal("preferH264 triggered while GPU HEVC was healthy")
+		}
+
+		// hwFailures keyframe errors force mid-stream fallback -> triggers preferH264.
+		for range hwFailures {
+			p.push(&media.Unit{Codec: media.HEVC, Key: true, NALs: [][]byte{{0x26, 1}}})
+		}
+		select {
+		case <-preferCh:
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for preferH264 after GPU HEVC failure")
+		}
+
+		// When H.264 arrives, decoder must reopen in mf.Auto (initMode), not mf.Software.
+		p.push(&media.Unit{Codec: media.H264, Key: true, NALs: [][]byte{{0x65, 1}}})
+		var h264Info mf.Info
+		deadline := time.After(time.Second)
+		for {
+			select {
+			case info := <-shown:
+				if info.GPU == "Test GPU" && info.Fallback == "" {
+					h264Info = info
+					goto done
+				}
+			case <-deadline:
+				t.Fatal("timed out waiting for GPU H.264 frame")
+			}
+		}
+	done:
+		if h264Info.GPU != "Test GPU" || h264Info.Fallback != "" {
+			t.Fatalf("H264 info = %+v, want GPU with empty Fallback", h264Info)
+		}
+		mu.Lock()
+		lastCodec := openedCodecs[len(openedCodecs)-1]
+		lastMode := openedModes[len(openedModes)-1]
+		mu.Unlock()
+		if lastCodec != media.H264 || lastMode != mf.Auto {
+			t.Fatalf("last reopened decoder = (%v, %v), want (H.264, auto)", lastCodec, lastMode)
+		}
+	})
+
+	t.Run("H264SoftwareStaysQuietAndNoDecoderSwitches", func(t *testing.T) {
+		oldPB := pixelBuffers
+		oldNew := newVideoDecoder
+		t.Cleanup(func() {
+			pixelBuffers = oldPB
+			newVideoDecoder = oldNew
+		})
+		pixelBuffers = false
+
+		var closed atomic.Int32
+		newVideoDecoder = func(c media.Codec, _ mf.Mode) (videoDecoder, error) {
+			if c == media.HEVC {
+				return nil, mf.ErrNoDecoder
+			}
+			return &scripted{gpu: false, results: []error{nil}, closed: &closed}, nil
+		}
+
+		var preferCalls, noCodecCalls atomic.Int32
+		shown := make(chan string, 4)
+		var n counters
+		p := newVideoPipeWithHooks(mf.Auto, 0, func() {},
+			func(_ *image.RGBA, how string, _ mf.Info) { shown <- how },
+			videoHooks{preferH264: func() { preferCalls.Add(1) }},
+			func(error) { noCodecCalls.Add(1) }, nil, nil, &n, nil, nil)
+		t.Cleanup(p.close)
+
+		p.push(&media.Unit{Codec: media.HEVC, Key: true, NALs: [][]byte{{0x26, 1}}})
+		p.push(&media.Unit{Codec: media.H264, Key: true, NALs: [][]byte{{0x65, 1}}})
+		<-shown
+		if got := preferCalls.Load(); got != 1 {
+			t.Fatalf("preferH264 calls = %d, want 1", got)
+		}
+		if got := noCodecCalls.Load(); got != 0 {
+			t.Fatalf("noCodec calls = %d, want 0 when Auto switched to H.264", got)
+		}
+	})
+
+	t.Run("CompoundSoftwareHEVC", func(t *testing.T) {
+		oldPB := pixelBuffers
+		oldNew := newVideoDecoder
+		t.Cleanup(func() {
+			pixelBuffers = oldPB
+			newVideoDecoder = oldNew
+		})
+		pixelBuffers = false
+
+		var closed atomic.Int32
+		newVideoDecoder = func(media.Codec, mf.Mode) (videoDecoder, error) {
+			return &scripted{gpu: false, results: []error{nil}, closed: &closed}, nil
+		}
+
+		var preferCalls atomic.Int32
+		shown := make(chan string, 4)
+		var n counters
+		p := newVideoPipeWithHooks(mf.Auto, 0, func() {},
+			func(_ *image.RGBA, how string, _ mf.Info) { shown <- how },
+			videoHooks{preferH264: func() { preferCalls.Add(1) }},
+			func(error) {}, nil, nil, &n, nil, nil)
+		t.Cleanup(p.close)
+
+		p.push(&media.Unit{
+			Codec:     media.HEVC,
+			Key:       true,
+			BandSizes: []int{1},
+			BandNALs:  [][]byte{{0x26, 1}},
+		})
+		<-shown
+		if got := preferCalls.Load(); got != 1 {
+			t.Fatalf("preferH264 calls on compound software HEVC = %d, want 1", got)
+		}
+	})
+}
+
 func TestVideoPipeBufferFallbackNoReDecode(t *testing.T) {
 	oldPB := pixelBuffers
 	oldRel := releasePixelBuffer
@@ -843,5 +1032,342 @@ func TestVideoPipeBufferFallbackNoReDecode(t *testing.T) {
 	dec.mu.Unlock()
 	if buf2 != 1 || dec2 != 1 {
 		t.Fatalf("after second AU: bufCalls=%d decodeCalls=%d, want 1 and 1", buf2, dec2)
+	}
+}
+
+type fakeSharedAYUVDecoder struct {
+	mu           sync.Mutex
+	sharedErr    error
+	sharedFB     *image.RGBA
+	notNV12      bool
+	notAYUV      bool
+	ayuvFB       *image.RGBA
+	sharedCalls  int
+	commitCalls  int
+	hiddenCalls  int
+	nv12Calls    int
+	ayuvCalls    int
+	decodeCalls  int
+	seq          byte
+	sharedFormat string
+}
+
+func (d *fakeSharedAYUVDecoder) CommitShared() {
+	d.mu.Lock()
+	d.commitCalls++
+	d.mu.Unlock()
+}
+
+func (d *fakeSharedAYUVDecoder) DecodeShared([]byte) (mf.SharedFrame, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.sharedCalls++
+	if d.sharedErr != nil {
+		return mf.SharedFrame{Fallback: d.sharedFB}, false, d.sharedErr
+	}
+	d.seq++
+	fmtName := d.sharedFormat
+	if fmtName == "" {
+		fmtName = "NV12"
+	}
+	return mf.SharedFrame{Handle: uintptr(d.seq), ID: (1 << 63) | uint64(d.seq), Width: 16, Height: 8, Format: fmtName}, true, nil
+}
+
+func (d *fakeSharedAYUVDecoder) DecodeNV12(_ []byte, _ *mf.NV12) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.nv12Calls++
+	return false, mf.ErrNotNV12
+}
+
+func (d *fakeSharedAYUVDecoder) DecodeAYUV(_ []byte, dst *mf.AYUV) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ayuvCalls++
+	if d.notAYUV {
+		dst.Fallback = d.ayuvFB
+		return false, mf.ErrNotAYUV
+	}
+	d.seq++
+	dst.Width, dst.Height, dst.Stride = 16, 8, 64
+	dst.Pix = make([]byte, 64*8)
+	dst.Pix[2] = d.seq
+	dst.BT709, dst.FullRange = true, true
+	return true, nil
+}
+
+func (d *fakeSharedAYUVDecoder) Decode([]byte, int64) ([]mf.Frame, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.decodeCalls++
+	return []mf.Frame{{RGBA: image.NewRGBA(image.Rect(0, 0, 16, 8))}}, nil
+}
+
+func (d *fakeSharedAYUVDecoder) DecodeHidden([]byte, int64) (int, error) {
+	d.mu.Lock()
+	d.hiddenCalls++
+	d.mu.Unlock()
+	return 1, nil
+}
+func (d *fakeSharedAYUVDecoder) Info() mf.Info {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := "AYUV"
+	if !d.notNV12 {
+		out = "NV12"
+	}
+	return mf.Info{Output: out, GPU: "Test GPU"}
+}
+func (d *fakeSharedAYUVDecoder) Close() {}
+
+func TestVideoPipeSharedAndAYUVPath(t *testing.T) {
+	oldPB := pixelBuffers
+	oldST := sharedTextures
+	oldNew := newVideoDecoder
+	t.Cleanup(func() {
+		pixelBuffers = oldPB
+		sharedTextures = oldST
+		newVideoDecoder = oldNew
+	})
+	pixelBuffers = false
+	sharedTextures = true
+
+	var mu sync.Mutex
+	var decs []*fakeSharedAYUVDecoder
+	newVideoDecoder = func(media.Codec, mf.Mode) (videoDecoder, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		d := &fakeSharedAYUVDecoder{sharedFormat: "AYUV", notNV12: true}
+		decs = append(decs, d)
+		return d, nil
+	}
+
+	sharedCh := make(chan string, 16)
+	type ayEvent struct {
+		ptr *mf.AYUV
+		how string
+	}
+	ayCh := make(chan ayEvent, 16)
+	rgbaCh := make(chan *image.RGBA, 16)
+	var acceptAYUV atomic.Bool
+	acceptAYUV.Store(true)
+
+	var n counters
+	p := newVideoPipeWithHooks(mf.Hardware, 0, func() {},
+		func(img *image.RGBA, _ string, _ mf.Info) { rgbaCh <- img },
+		videoHooks{
+			showShared: func(_ mf.SharedFrame, how string, _ mf.Info) bool {
+				sharedCh <- how
+				return true
+			},
+			showNV12: func(*mf.NV12, string, mf.Info) bool { return true },
+			showAYUV: func(img *mf.AYUV, how string, _ mf.Info) bool {
+				ok := acceptAYUV.Load()
+				ayCh <- ayEvent{ptr: img, how: how}
+				return ok
+			},
+		},
+		func(error) {}, nil, nil, &n, nil, nil)
+	t.Cleanup(p.close)
+
+	push := func(c media.Codec) {
+		p.push(&media.Unit{Codec: c, Key: true, NALs: [][]byte{{0x26, 1}}})
+	}
+
+	// 1. Shared texture succeeds first.
+	push(media.HEVC)
+	if how := <-sharedCh; how != "HEVC 4:4:4 16×8" {
+		t.Fatalf("shared mode = %q, want HEVC 4:4:4 16×8", how)
+	}
+
+	// 2. ErrNoSharedTexture with Fallback delivers Fallback without re-decoding and latches noShared.
+	fbImg := image.NewRGBA(image.Rect(0, 0, 16, 8))
+	mu.Lock()
+	d0 := decs[0]
+	mu.Unlock()
+	d0.mu.Lock()
+	d0.sharedErr = mf.ErrNoSharedTexture
+	d0.sharedFB = fbImg
+	d0.mu.Unlock()
+
+	push(media.HEVC)
+	if got := <-rgbaCh; got != fbImg {
+		t.Fatalf("ErrNoSharedTexture did not deliver Fallback image directly")
+	}
+
+	// 3. Subsequent frames bypass DecodeShared, skip NV12 (ErrNotNV12), and cycle 3-slot ayuvRing.
+	var seen [4]*mf.AYUV
+	for i := range 4 {
+		push(media.HEVC)
+		ev := <-ayCh
+		seen[i] = ev.ptr
+		if ev.how != "HEVC 4:4:4 16×8" {
+			t.Fatalf("AYUV frame %d mode = %q", i, ev.how)
+		}
+	}
+	if seen[0] == seen[1] || seen[1] == seen[2] || seen[0] == seen[2] || seen[3] != seen[0] {
+		t.Fatalf("AYUV ring did not cycle 3 slots: %v", seen)
+	}
+
+	// 4. Rejected showAYUV does not advance ayuvIdx.
+	acceptAYUV.Store(false)
+	push(media.HEVC)
+	rej := <-ayCh
+	acceptAYUV.Store(true)
+	push(media.HEVC)
+	acc := <-ayCh
+	if rej.ptr != acc.ptr || acc.ptr != seen[1] {
+		t.Fatalf("rejected AYUV advanced ring slot")
+	}
+
+	d0.mu.Lock()
+	if d0.sharedCalls != 2 || d0.decodeCalls != 0 {
+		t.Fatalf("after AYUV frames: sharedCalls=%d decodeCalls=%d, want 2 and 0", d0.sharedCalls, d0.decodeCalls)
+	}
+	d0.notAYUV = true
+	d0.mu.Unlock()
+
+	// 5. ErrNotAYUV falls through to Decode.
+	push(media.HEVC)
+	<-rgbaCh
+
+	// 6. Codec switch resets noShared / nonNV12 / nonAYUV.
+	push(media.H264)
+	if how := <-sharedCh; !strings.HasPrefix(how, "H.264 4:4:4") {
+		t.Fatalf("after codec switch shared mode = %q", how)
+	}
+	d0.mu.Lock()
+	c0 := d0.commitCalls
+	d0.mu.Unlock()
+	if c0 != 1 {
+		t.Fatalf("d0 commitCalls = %d, want 1", c0)
+	}
+}
+
+func TestVideoPipeSharedBusyThrottleAndCommit(t *testing.T) {
+	oldPB := pixelBuffers
+	oldST := sharedTextures
+	oldNew := newVideoDecoder
+	t.Cleanup(func() {
+		pixelBuffers = oldPB
+		sharedTextures = oldST
+		newVideoDecoder = oldNew
+	})
+	pixelBuffers = false
+	sharedTextures = true
+
+	dec := &fakeSharedAYUVDecoder{sharedFormat: "NV12"}
+	newVideoDecoder = func(media.Codec, mf.Mode) (videoDecoder, error) { return dec, nil }
+
+	var acceptShared atomic.Bool
+	sharedCh := make(chan bool, 16)
+	rgbaCh := make(chan *image.RGBA, 16)
+	var kfCalls atomic.Int32
+	var n counters
+	p := newVideoPipeWithHooks(mf.Hardware, 1,
+		func() { kfCalls.Add(1) },
+		func(img *image.RGBA, _ string, _ mf.Info) { rgbaCh <- img },
+		videoHooks{
+			showShared: func(_ mf.SharedFrame, _ string, _ mf.Info) bool {
+				ok := acceptShared.Load()
+				sharedCh <- ok
+				return ok
+			},
+		},
+		func(error) {}, nil, nil, &n, nil, nil)
+
+	push := func() {
+		p.push(&media.Unit{Codec: media.H264, Key: true, NALs: [][]byte{{0x65, 1}}})
+	}
+
+	// 1. Rejected showShared must not call CommitShared or consume lastShow.
+	acceptShared.Store(false)
+	push()
+	if got := <-sharedCh; got {
+		p.close()
+		t.Fatal("expected rejected showShared")
+	}
+	dec.mu.Lock()
+	if dec.commitCalls != 0 {
+		dec.mu.Unlock()
+		p.close()
+		t.Fatalf("rejected showShared called CommitShared (%d)", dec.commitCalls)
+	}
+	dec.mu.Unlock()
+
+	// 2. ErrSharedBusy with Fallback delivers Fallback without latching noShared or calling Decode.
+	fb := image.NewRGBA(image.Rect(0, 0, 16, 8))
+	dec.mu.Lock()
+	dec.sharedErr = mf.ErrSharedBusy
+	dec.sharedFB = fb
+	dec.mu.Unlock()
+	push()
+	if got := <-rgbaCh; got != fb {
+		p.close()
+		t.Fatal("ErrSharedBusy did not deliver Fallback image")
+	}
+	p.close()
+
+	dec2 := &fakeSharedAYUVDecoder{sharedFormat: "NV12"}
+	newVideoDecoder = func(media.Codec, mf.Mode) (videoDecoder, error) { return dec2, nil }
+	sharedCh2 := make(chan bool, 16)
+	var kf2 atomic.Int32
+	var n2 counters
+	p2 := newVideoPipeWithHooks(mf.Hardware, 1,
+		func() { kf2.Add(1) },
+		func(img *image.RGBA, _ string, _ mf.Info) { rgbaCh <- img },
+		videoHooks{
+			showShared: func(_ mf.SharedFrame, _ string, _ mf.Info) bool {
+				ok := acceptShared.Load()
+				sharedCh2 <- ok
+				return ok
+			},
+		},
+		func(error) {}, nil, nil, &n2, nil, nil)
+	t.Cleanup(p2.close)
+	push2 := func() {
+		p2.push(&media.Unit{Codec: media.H264, Key: true, NALs: [][]byte{{0x65, 1}}})
+	}
+
+	// ErrSharedBusy without Fallback must not latch noShared, must not call Decode, and must not request a keyframe.
+	dec2.mu.Lock()
+	dec2.sharedErr = mf.ErrSharedBusy
+	dec2.sharedFB = nil
+	dec2.mu.Unlock()
+	push2()
+	// Next frame accepts shared: proves noShared was NOT latched and rejected frame didn't throttle it.
+	time.Sleep(20 * time.Millisecond)
+	dec2.mu.Lock()
+	dec2.sharedErr = nil
+	dec2.mu.Unlock()
+	acceptShared.Store(true)
+	push2()
+	if got := <-sharedCh2; !got {
+		t.Fatal("expected accepted showShared after ErrSharedBusy")
+	}
+
+	// Immediate next frame is throttled by maxFPS=1: must call DecodeHidden instead of DecodeShared.
+	push2()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		dec2.mu.Lock()
+		h := dec2.hiddenCalls
+		dec2.mu.Unlock()
+		if h >= 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("throttled frame did not call DecodeHidden")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	dec2.mu.Lock()
+	sc, cc, dc, hc := dec2.sharedCalls, dec2.commitCalls, dec2.decodeCalls, dec2.hiddenCalls
+	dec2.mu.Unlock()
+	if sc != 2 || cc != 1 || dc != 0 || hc != 1 {
+		t.Fatalf("dec2 counts: shared=%d commit=%d decode=%d hidden=%d, want 2/1/0/1", sc, cc, dc, hc)
+	}
+	if kf2.Load() != 0 {
+		t.Fatalf("ErrSharedBusy unexpectedly requested %d keyframes", kf2.Load())
 	}
 }

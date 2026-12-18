@@ -324,8 +324,8 @@ func TestVideoFramePipelining(t *testing.T) {
 }
 
 func TestPresentVideoUpdateYUVNonDarwin(t *testing.T) {
-	if runtime.GOOS == "darwin" {
-		t.Skip("UpdateYUV fast path is non-darwin")
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		t.Skip("UpdateYUV fast path is Linux-only; macOS and Windows use UpdateVideo on GPU")
 	}
 	const w, h = 64, 32
 	s := &Session{
@@ -416,7 +416,9 @@ func TestPresentVideoFailedReadPlanesKeepsLastVideo(t *testing.T) {
 	s := &Session{post: func(f func()) { f() }, free: make(chan struct{}, 1), done: make(chan struct{})}
 	s.free <- struct{}{}
 
-	// Frame 0: unpadded full-frame AVC420 via UpdateYUV (videoOn = false).
+	// Frame 0: unpadded full-frame AVC420 uses UpdateVideo (videoOn = true) on
+	// Windows D3D11 GPU and UpdateYUV (videoOn = false) on Linux.
+	wantVideoOn := runtime.GOOS == "windows"
 	p0 := newPic(w, h)
 	fillPic(p0, 10)
 	m0 := bufs.picture(p0)
@@ -424,8 +426,8 @@ func TestPresentVideoFailedReadPlanesKeepsLastVideo(t *testing.T) {
 	s.VideoFrame(img0.Updates(), img0)
 	m0.Release()
 	img0.Release()
-	if s.lastVideo != img0 || s.videoOn || s.Presented != 1 {
-		t.Fatalf("after frame 0: lastVideo=%p videoOn=%v Presented=%d", s.lastVideo, s.videoOn, s.Presented)
+	if s.lastVideo != img0 || s.videoOn != wantVideoOn || s.Presented != 1 {
+		t.Fatalf("after frame 0: lastVideo=%p videoOn=%v Presented=%d (want videoOn=%v)", s.lastVideo, s.videoOn, s.Presented, wantVideoOn)
 	}
 	if n := bufs.live(t); n != 1 {
 		t.Fatalf("live refs after frame 0 = %d, want 1", n)
@@ -446,8 +448,8 @@ func TestPresentVideoFailedReadPlanesKeepsLastVideo(t *testing.T) {
 	if s.lastVideo != img0 {
 		t.Fatalf("failed ReadPlanes replaced lastVideo: got %p, want %p", s.lastVideo, img0)
 	}
-	if s.Presented != 1 || s.videoOn {
-		t.Fatalf("failed ReadPlanes mutated state: Presented=%d videoOn=%v, want 1/false", s.Presented, s.videoOn)
+	if s.Presented != 1 || s.videoOn != wantVideoOn {
+		t.Fatalf("failed ReadPlanes mutated state: Presented=%d videoOn=%v, want 1/%v", s.Presented, s.videoOn, wantVideoOn)
 	}
 	if n := bufs.live(t); n != 1 {
 		t.Fatalf("live refs after failed ReadPlanes = %d, want 1 (frame 0 kept, frame 1 released)", n)
@@ -462,5 +464,51 @@ func TestPresentVideoFailedReadPlanesKeepsLastVideo(t *testing.T) {
 	s.ReleaseVideo()
 	if n := bufs.live(t); n != 0 {
 		t.Fatalf("live refs after ReleaseVideo = %d, want 0", n)
+	}
+}
+
+func TestPresentVideoWindowsUsesUpdateVideo(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows D3D11 UpdateVideo primary path test")
+	}
+	const w, h = 64, 32
+	s := &Session{
+		post:      func(f func()) { f() },
+		free:      make(chan struct{}, 1),
+		videoFree: make(chan struct{}, 2),
+		done:      make(chan struct{}),
+	}
+	s.free <- struct{}{}
+	s.videoFree <- struct{}{}
+	s.videoFree <- struct{}{}
+
+	// Unpadded full-frame AVC420 keeps videoOn = true (D3D11 GPU shader path).
+	pic := newPic(w, h)
+	fillPic(pic, 80)
+	img := rdp.NewVideoImage(image.Pt(w, h), rdp.VideoAVC420, rdp.NewPlanesPicture(pic), rdp.VideoPicture{}, nil)
+	defer img.Release()
+	s.VideoFrame(img.Updates(), img)
+	if !s.videoOn || s.Screen == nil {
+		t.Fatalf("Windows full-frame AVC420: videoOn=%v Screen=%v, want true/non-nil", s.videoOn, s.Screen != nil)
+	}
+
+	// Partial AVC420 rect keeps videoOn = true.
+	partial := []rdp.VideoUpdate{{Mode: rdp.VideoAVC420, Main: img.Main, Luma: []image.Rectangle{image.Rect(4, 4, 24, 20)}}}
+	s.VideoFrame(partial, img)
+	if !s.videoOn {
+		t.Fatal("Windows partial AVC420 cleared videoOn")
+	}
+
+	// Switching to AVC444 stays on videoOn = true seamlessly.
+	bufs := newFakeBuffers()
+	ups444, img444, rel444 := videoFrame(bufs, w, h, 33)
+	s.VideoFrame(ups444, img444)
+	rel444()
+	if !s.videoOn {
+		t.Fatal("Windows AVC444 cleared videoOn")
+	}
+	s.ReleaseVideo()
+	if n := bufs.live(t); n != 0 {
+		t.Fatalf("%d buffer references live after ReleaseVideo", n)
 	}
 }

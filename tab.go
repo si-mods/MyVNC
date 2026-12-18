@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"image"
 	"slices"
 	"time"
 
@@ -39,33 +40,35 @@ type tab struct {
 	rc         reconnect
 
 	// The session.
-	sess       *viewer.Session
-	addr       string // of sess
-	server     string // what the user chose, as in Config.Servers
-	user       string // authenticated account for this tab
-	pass       string // kept for reconnecting, never written anywhere
-	secType    uint32
-	name       string
-	title      string // shown in the title bar
-	emb        *emulatemb.Emulator
-	stats      statsSample
-	screen     ui.Element
-	buttons    uint16
-	ptrX, ptrY float32 // pointer in the screen box
-	ptrMove    bool    // a move to ptrX, ptrY waits for the next frame
-	scrollAcc  [2]float32
-	wheelPend  []uint16 // wheel clicks waiting, one pair a frame (flushPointer)
-	wheelLast  time.Time
-	wheelAccel float32 // 1-3, from how fast the wheel repeats
-	menuOpen   bool
-	ungrabbed  bool // the user released the grab with the shortcut keys
-	srvLED     uint32
-	dyn        viewer.Resizer
-	dynUrgent  bool   // the next size goes at once: a new session, full screen, another monitor
-	dynRefused bool   // the server cannot resize: the session scales to fit instead
-	dynHint    bool   // the session panel says so, until dismissed
-	hpNote     string // why High Performance fell back, shown until dismissed
-	hpFailed   bool   // it fell back: the panel offers a retry
+	sess        *viewer.Session
+	addr        string // of sess
+	server      string // what the user chose, as in Config.Servers
+	user        string // authenticated account for this tab
+	pass        string // kept for reconnecting, never written anywhere
+	secType     uint32
+	name        string
+	title       string // shown in the title bar
+	emb         *emulatemb.Emulator
+	stats       statsSample
+	screen      ui.Element
+	buttons     uint16
+	ptrX, ptrY  float32 // pointer in the screen box
+	ptrMove     bool    // a move to ptrX, ptrY waits for the next frame
+	scrollAcc   [2]float32
+	wheelPend   []uint16 // wheel clicks waiting, one pair a frame (flushPointer)
+	wheelLast   time.Time
+	wheelAccel  float32 // 1-3, from how fast the wheel repeats
+	menuOpen    bool
+	ungrabbed   bool // the user released the grab with the shortcut keys
+	srvLED      uint32
+	dyn         viewer.Resizer
+	openSize    image.Point // virtual display pixel size requested on connect
+	openDensity int         // virtual display density requested on connect (1 or 2)
+	dynUrgent   bool        // the next size goes at once: a new session, full screen, another monitor
+	dynRefused  bool        // the server cannot resize: the session scales to fit instead
+	dynHint     bool        // the session panel says so, until dismissed
+	hpNote      string      // why High Performance fell back, shown until dismissed
+	hpFailed    bool        // it fell back: the panel offers a retry
 
 	// An embedded Remote Desktop session, if one runs.
 	rdp        *win32.RDP

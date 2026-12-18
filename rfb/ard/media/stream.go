@@ -498,6 +498,9 @@ func (s *Stream) loop(audioIn, videoIn <-chan *[]byte) {
 		retiredLate    uint64
 		retiredMissing uint64
 		rctlFeedback   = NewRateFeedback(epoch)
+		rctlPrevRecv   uint32
+		rctlPrevMiss   uint64
+		queueTargetMs  int
 		rateCtl        = newRateControl(s.cfg.MaxKbps)
 		mediaSSRC      uint32
 		owed           ask
@@ -579,6 +582,23 @@ func (s *Stream) loop(audioIn, videoIn <-chan *[]byte) {
 				}
 			}
 			rctlFeedback.NoteReorder(totalWaiting)
+			peakWaiting := max(totalWaiting, rctlFeedback.ReorderPeak())
+			rctlFeedback.ResetReorderPeak()
+			wantQueueMs := min(peakWaiting*20, 1000)
+			if wantQueueMs >= queueTargetMs {
+				queueTargetMs = wantQueueMs
+			} else {
+				queueTargetMs = max(wantQueueMs, queueTargetMs-20)
+			}
+			rctlFeedback.SetQueueTarget(queueTargetMs)
+			recvDelta := uint64(rctlFeedback.received - rctlPrevRecv)
+			missDelta := totalMissing - rctlPrevMiss
+			rctlPrevRecv, rctlPrevMiss = rctlFeedback.received, totalMissing
+			var lossNibble uint8
+			if missDelta > 0 {
+				lossNibble = uint8(min(max(missDelta*16/(recvDelta+missDelta), 1), 15))
+			}
+			rctlFeedback.SetLoss(lossNibble)
 			bytes := s.videoCounts.bytes.Load()
 			rateCtl.setDecodeCap(int(s.decodeCap.Load()))
 			target := rateCtl.step(now, bytes, totalMissing, max(rctlFeedback.Delay(), maxDelay))

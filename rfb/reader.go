@@ -76,7 +76,7 @@ func (c *Client) readFramebufferUpdate() error {
 	var err error
 	ask := !c.cuEnabled
 	w, h := c.requestSizeLocked() // see display.go
-	if c.hpHolding() {
+	if c.hpHoldingLocked() {
 		// The picture is the media stream's; RFB only brings cursors and
 		// layouts, which the armed one pixel still does.
 		w, h, ask = 1, 1, ask && !c.hp.live

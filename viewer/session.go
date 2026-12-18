@@ -77,36 +77,40 @@ type Session struct {
 	onUIStateChange func()
 
 	// High Performance, when the session negotiates it.
-	video         *videoPipe
-	hpAudio       *hpAudio        // the stream's audio, nil when off
-	h264          *decode.H264    // nil without encoding 50
-	mediaOff      atomic.Bool     // fell back: pictures still decoding are dropped
-	mediaShown    atomic.Bool     // the picture is the stream's, not the framebuffer's
-	fbSize        atomic.Int64    // the framebuffer's width<<32 | height, for media pictures
-	rotation      atomic.Int32    // display rotation, degrees clockwise
-	disp          *image.RGBA     // reused rotated copy, UI thread
-	lastSrc       *image.RGBA     // the unrotated picture shown last, UI thread
-	lastMediaNV12 *mf.NV12        // last NV12 picture shown via ShowMediaYUV, UI thread
-	lastMediaBuf  mf.PixelBuffer  // last pixel buffer shown via ShowMediaBuffer, UI thread
-	lastVideo     *rdp.VideoImage // the H.264 desktop shown last instead, UI thread
-	videoOn       bool            // Screen holds the H.264 drawn up to lastVideo, UI thread
-	videoGone     bool            // ReleaseVideo was called, UI thread
-	videoRGBA     *image.RGBA     // lastVideo converted to rotate it, UI thread
+	video           *videoPipe
+	hpAudio         *hpAudio       // the stream's audio, nil when off
+	h264            *decode.H264   // nil without encoding 50
+	mediaOff        atomic.Bool    // fell back: pictures still decoding are dropped
+	mediaShown      atomic.Bool    // the picture is the stream's, not the framebuffer's
+	fbSize          atomic.Int64   // the framebuffer's width<<32 | height, for media pictures
+	rotation        atomic.Int32   // display rotation, degrees clockwise
+	disp            *image.RGBA    // reused rotated copy, UI thread
+	lastSrc         *image.RGBA    // the unrotated picture shown last, UI thread
+	lastMediaNV12   *mf.NV12       // last NV12 picture shown via ShowMediaYUV, UI thread
+	lastMediaAYUV   *mf.AYUV       // last AYUV picture shown via ShowMediaAYUV, UI thread
+	lastMediaShared mf.SharedFrame // last DXGI shared texture shown via ShowMediaShared, UI thread
+	lastMediaBuf    mf.PixelBuffer // last pixel buffer shown via ShowMediaBuffer, UI thread
+	lastVideo       *rdp.VideoImage
+	videoOn         bool        // Screen holds the H.264 drawn up to lastVideo, UI thread
+	fbShown         bool        // Screen holds the framebuffer s.fb (not media/video), UI thread
+	videoGone       bool        // ReleaseVideo was called, UI thread
+	videoRGBA       *image.RGBA // lastVideo converted to rotate it, UI thread
 
 	// Run's goroutine (and graphics goroutine for videoFree/videoUps).
-	imgs      [2]*image.RGBA
-	back      int
-	pending   [2][]image.Rectangle // rects each image misses
-	dirty     []image.Rectangle    // rects of the current update
-	resized   bool
-	fbStale   bool                 // c.fb was swapped in and lacks pixels outside the current update
-	fbSource  *image.RGBA          // last complete immutable frame while fbStale is true
-	cover     cover                // of the framebuffer since a resize
-	free      chan struct{}        // a token while imgs[back] is not shown
-	videoFree chan struct{}        // two tokens for pipelined RDP VideoFrames (nil falls back to free)
-	videoUps  [2][]rdp.VideoUpdate // two-slot ring for RDP H.264 frames (VideoFrame)
-	videoSlot int                  // next slot in videoUps; graphics goroutine only
-	audio     *audioOut
+	imgs       [2]*image.RGBA
+	back       int
+	pending    [2][]image.Rectangle // rects each image misses
+	dirty      []image.Rectangle    // rects of the current update
+	frameDirty []image.Rectangle    // rects handed to UpdateDirty for the in-flight frame
+	resized    bool
+	fbStale    bool                 // c.fb was swapped in and lacks pixels outside the current update
+	fbSource   *image.RGBA          // last complete immutable frame while fbStale is true
+	cover      cover                // of the framebuffer since a resize
+	free       chan struct{}        // a token while imgs[back] is not shown
+	videoFree  chan struct{}        // two tokens for pipelined RDP VideoFrames (nil falls back to free)
+	videoUps   [2][]rdp.VideoUpdate // two-slot ring for RDP H.264 frames (VideoFrame)
+	videoSlot  int                  // next slot in videoUps; graphics goroutine only
+	audio      *audioOut
 
 	muted      atomic.Bool // the audio plays silence
 	background atomic.Bool // as SetBackground last said
@@ -148,6 +152,10 @@ func connect(opt rfb.Options, dec mf.Mode, post func(func()), dial func(rfb.Opti
 	opt.Decoders = timeDecoders(opt.Decoders, &s.n)
 	if opt.HighPerformance != nil {
 		hp := *opt.HighPerformance
+		var preferH264 func()
+		if dec != mf.Software && len(hp.Offer.Codecs) == 0 {
+			preferH264 = s.PreferH264
+		}
 		// A thirty-second heartbeat in the log, so a High Performance
 		// teardown explains itself; the stream's stats are nil-safe.
 		s.video = newVideoPipeWithHooks(dec, hp.MaxFPS, func() {
@@ -157,8 +165,11 @@ func connect(opt rfb.Options, dec mf.Mode, post func(func()), dial func(rfb.Opti
 		}, s.ShowMedia, videoHooks{
 			showRGBA:   s.showMedia,
 			showBuffer: s.ShowMediaBuffer,
+			showShared: s.ShowMediaShared,
 			showNV12:   s.ShowMediaYUV,
+			showAYUV:   s.ShowMediaAYUV,
 			rotated:    func() bool { return s.rotation.Load() != 0 },
+			preferH264: preferH264,
 		}, func(err error) {
 			s.send(input{f: func(c *rfb.Client) error { return c.StopHighPerformance(err) }})
 		}, func(kbps int) {
@@ -574,6 +585,18 @@ func (s *Session) RetryHighPerformance() {
 	}})
 }
 
+// PreferH264 switches High Performance offers to H.264 4:2:0 only and
+// renegotiates the media stream.
+func (s *Session) PreferH264() {
+	s.mediaOff.Store(false)
+	s.send(input{f: func(c *rfb.Client) error {
+		if err := c.PreferH264(); err != nil && !errors.Is(err, rfb.ErrNoHighPerformance) {
+			return err
+		}
+		return nil
+	}})
+}
+
 // Size is the framebuffer size the picture shown stands for, in which
 // pointer positions are; UI thread.
 func (s *Session) Size() (w, h int) { return s.w, s.h }
@@ -615,9 +638,13 @@ func infoEqual(a, b mf.Info) bool {
 	return a.Name == b.Name && a.Output == b.Output && a.GPU == b.GPU && a.Fallback == b.Fallback && slices.Equal(a.Outputs, b.Outputs)
 }
 
-// updateVideo defaults to (*ui.Bitmap).UpdateVideo; tests replace it to
-// inspect VideoUpdate payloads and exercise ShowMediaBuffer on non-darwin.
-var updateVideo = (*ui.Bitmap).UpdateVideo
+// updateVideo, updateDirty, and updateBitmap default to *ui.Bitmap methods;
+// tests replace them to inspect payloads and exercise platform paths on any OS.
+var (
+	updateVideo  = (*ui.Bitmap).UpdateVideo
+	updateDirty  = (*ui.Bitmap).UpdateDirty
+	updateBitmap = (*ui.Bitmap).Update
+)
 
 func yuvMatrix(bt709 bool) ui.YUVMatrix {
 	if bt709 {
@@ -713,7 +740,10 @@ func (s *Session) ShowMediaBuffer(buf mf.PixelBuffer, mode string, dec mf.Info) 
 		s.keepMediaBuf(buf)
 		s.keepVideo(nil)
 		s.videoOn = false
+		s.fbShown = false
 		s.lastMediaNV12 = nil
+		s.lastMediaAYUV = nil
+		s.lastMediaShared = mf.SharedFrame{}
 		s.Shown, s.lastSrc = nil, nil
 		s.w, s.h = buf.Width, buf.Height
 		s.Media, s.MediaDecoder = mode, dec
@@ -763,9 +793,142 @@ func (s *Session) ShowMediaYUV(nv *mf.NV12, mode string, dec mf.Info) bool {
 		s.keepVideo(nil)
 		s.keepMediaBuf(mf.PixelBuffer{})
 		s.videoOn = false
+		s.fbShown = false
 		s.Shown, s.lastSrc = nil, nil
 		s.lastMediaNV12 = nv
+		s.lastMediaAYUV = nil
+		s.lastMediaShared = mf.SharedFrame{}
 		s.w, s.h = nv.Width, nv.Height
+		s.Media, s.MediaDecoder = mode, dec
+		s.Presented++
+		s.notifyUIStateChange(prevW, prevH, prevMedia, prevDec)
+		s.free <- struct{}{}
+	})
+	return true
+}
+
+// ShowMediaAYUV hands a packed 4:4:4 AYUV picture to the UI through the free
+// token for GPU UpdateVideo (VideoAYUV444) presentation, returning whether the
+// frame was accepted so the caller only advances its AYUV ring when accepted.
+func (s *Session) ShowMediaAYUV(ay *mf.AYUV, mode string, dec mf.Info) bool {
+	if ay == nil || ay.Width <= 0 || ay.Height <= 0 || ay.Stride < 4*ay.Width || len(ay.Pix) < (ay.Height-1)*ay.Stride+4*ay.Width || s.mediaOff.Load() {
+		return false
+	}
+	select {
+	case <-s.free:
+	default:
+		return false
+	}
+	s.mediaShown.Store(true)
+	s.n.mediaShown.Add(1)
+	s.framePoster()(func() {
+		prevW, prevH, prevMedia, prevDec := s.w, s.h, s.Media, s.MediaDecoder
+		if s.rotation.Load() != 0 {
+			if rgba := ay.ToRGBA(nil); rgba != nil {
+				s.present(rgba)
+				s.Media, s.MediaDecoder = mode, dec
+				s.notifyUIStateChange(prevW, prevH, prevMedia, prevDec)
+			}
+			s.free <- struct{}{}
+			return
+		}
+		if s.Screen == nil {
+			s.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+		}
+		updateVideo(s.Screen, &ui.VideoUpdate{
+			Mode:   ui.VideoAYUV444,
+			Width:  ay.Width,
+			Height: ay.Height,
+			Main: ui.VideoPicture{
+				Planes: &ui.YUVImage{
+					Format:  ui.AYUV,
+					Width:   ay.Width,
+					Height:  ay.Height,
+					Planes:  [3][]byte{ay.Pix},
+					Strides: [3]int{ay.Stride},
+				},
+			},
+			Matrix:    yuvMatrix(ay.BT709),
+			FullRange: ay.FullRange,
+		})
+		s.keepVideo(nil)
+		s.keepMediaBuf(mf.PixelBuffer{})
+		s.videoOn = false
+		s.fbShown = false
+		s.Shown, s.lastSrc = nil, nil
+		s.lastMediaNV12 = nil
+		s.lastMediaShared = mf.SharedFrame{}
+		s.lastMediaAYUV = ay
+		s.w, s.h = ay.Width, ay.Height
+		s.Media, s.MediaDecoder = mode, dec
+		s.Presented++
+		s.notifyUIStateChange(prevW, prevH, prevMedia, prevDec)
+		s.free <- struct{}{}
+	})
+	return true
+}
+
+// ShowMediaShared hands a Windows DXGI NT shared texture handle to the UI
+// through the free token for zero-copy D3D11 GPU presentation.
+func (s *Session) ShowMediaShared(f mf.SharedFrame, mode string, dec mf.Info) bool {
+	if f.Handle == 0 || f.Width <= 0 || f.Height <= 0 || s.mediaOff.Load() {
+		return false
+	}
+	select {
+	case <-s.free:
+	default:
+		return false
+	}
+	s.mediaShown.Store(true)
+	s.n.mediaShown.Add(1)
+	s.framePoster()(func() {
+		if s.videoGone {
+			s.free <- struct{}{}
+			return
+		}
+		prevW, prevH, prevMedia, prevDec := s.w, s.h, s.Media, s.MediaDecoder
+		if s.rotation.Load() != 0 {
+			// Shared textures live on the GPU with no CPU pixel copy; keep the
+			// existing frame until the next rotated RGBA frame arrives.
+			s.free <- struct{}{}
+			return
+		}
+		if s.Screen == nil {
+			s.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+		}
+		vm := ui.VideoYUV420
+		if f.Format == "AYUV" {
+			vm = ui.VideoAYUV444
+		}
+		tw, th := f.TexWidth, f.TexHeight
+		if tw <= 0 {
+			tw = f.Width
+		}
+		if th <= 0 {
+			th = f.Height
+		}
+		updateVideo(s.Screen, &ui.VideoUpdate{
+			Mode:   vm,
+			Width:  f.Width,
+			Height: f.Height,
+			Main: ui.VideoPicture{
+				SharedHandle: f.Handle,
+				SharedID:     f.ID,
+				Width:        tw,
+				Height:       th,
+			},
+			Matrix:    yuvMatrix(f.BT709),
+			FullRange: f.FullRange,
+		})
+		s.keepVideo(nil)
+		s.keepMediaBuf(mf.PixelBuffer{})
+		s.videoOn = false
+		s.fbShown = false
+		s.Shown, s.lastSrc = nil, nil
+		s.lastMediaNV12 = nil
+		s.lastMediaAYUV = nil
+		s.lastMediaShared = f
+		s.w, s.h = f.Width, f.Height
 		s.Media, s.MediaDecoder = mode, dec
 		s.Presented++
 		s.notifyUIStateChange(prevW, prevH, prevMedia, prevDec)
@@ -781,6 +944,7 @@ func (s *Session) mediaFallback(err error) {
 	s.mediaShown.Store(false)
 	s.post(func() {
 		s.Media = ""
+		s.fbShown = false
 		if s.OnMediaFallback != nil {
 			s.OnMediaFallback(err)
 		}
@@ -950,7 +1114,7 @@ func (s *Session) UpdateDone() {
 		s.pending[b^1] = append(s.pending[b^1][:0], fb.Rect)
 		s.dirty, s.resized = s.dirty[:0], false
 		s.back ^= 1
-		s.postPresent(shown)
+		s.postPresent(shown, nil)
 		return
 	}
 	if rfbClient != nil && s.fbStale && s.fbSource != nil && s.fbSource.Rect == fb.Rect {
@@ -968,16 +1132,27 @@ func (s *Session) UpdateDone() {
 		} else {
 			s.pending[b^1] = append(s.pending[b^1][:0], fb.Rect)
 		}
+		var rects []image.Rectangle
+		if !s.resized && len(s.dirty) > 0 && !isFullCover(s.dirty, fb.Rect) {
+			s.frameDirty = append(s.frameDirty[:0], s.dirty...)
+			rects = s.frameDirty
+		}
 		s.fbStale, s.fbSource = false, nil
 		s.pending[b] = s.pending[b][:0]
 		s.dirty, s.resized = s.dirty[:0], false
 		s.back ^= 1
-		s.postPresent(img)
+		s.postPresent(img, rects)
 		return
 	}
 	s.fbStale, s.fbSource = false, nil
 	for i := range s.pending {
 		s.pending[i] = append(s.pending[i], s.dirty...)
+	}
+	resized := s.resized || img == nil || img.Rect != fb.Rect
+	var rects []image.Rectangle
+	if !resized && len(s.dirty) > 0 && !isFullCover(s.dirty, fb.Rect) {
+		s.frameDirty = append(s.frameDirty[:0], s.dirty...)
+		rects = s.frameDirty
 	}
 	s.dirty, s.resized = s.dirty[:0], false
 	if img == nil || img.Rect != fb.Rect {
@@ -991,19 +1166,18 @@ func (s *Session) UpdateDone() {
 	}
 	s.pending[b] = s.pending[b][:0]
 	s.back ^= 1
-	// ponytail: Bitmap.Update uploads the whole texture (8 MB at 1080p,
-	// 33 MB at 4K); mygo 0.5.5 has no dirty-rectangle upload. Measured
-	// with -perftest (RTX 2000 Ada over RDP): present takes about 5 ms at
-	// 4K, under the ~31 ms RDP display interval and the 80 ms of serial
-	// decoding, so it is not the ceiling yet. If it becomes one, split
-	// Screen into tile Bitmaps and update only the dirty tiles.
-	s.postPresent(img)
+	s.postPresent(img, rects)
 }
 
-func (s *Session) postPresent(img *image.RGBA) {
+func (s *Session) postPresent(img *image.RGBA, rects []image.Rectangle) {
 	s.framePoster()(func() {
 		prevW, prevH, prevMedia, prevDec := s.w, s.h, s.Media, s.MediaDecoder
-		s.present(img)
+		if len(rects) > 0 {
+			s.presentDirty(img, rects)
+		} else {
+			s.present(img)
+		}
+		s.fbShown = true
 		s.notifyUIStateChange(prevW, prevH, prevMedia, prevDec)
 		// The image shown until now is free.
 		s.free <- struct{}{}
@@ -1199,17 +1373,52 @@ func (s *Session) SetRotation(deg int) {
 			if rgba := s.lastMediaNV12.ToRGBA(nil); rgba != nil {
 				s.present(rgba)
 			}
+		} else if s.lastMediaAYUV != nil && deg != 0 {
+			if rgba := s.lastMediaAYUV.ToRGBA(nil); rgba != nil {
+				s.present(rgba)
+			}
 		} else if s.lastMediaBuf.Ref != 0 && deg != 0 {
 			if rgba := pixelBufferToRGBA(s.lastMediaBuf); rgba != nil {
 				s.present(rgba)
 			}
+		} else if s.lastMediaShared.Handle != 0 && deg != 0 {
+			s.requestMediaKeyframe()
 		}
 	})
 }
 
+func (s *Session) requestMediaKeyframe() {
+	if s.video != nil && s.video.keyframe != nil {
+		s.video.keyframe()
+		return
+	}
+	if st := s.mediaStream(); st != nil {
+		st.RequestKeyframe()
+	}
+}
+
+// presentDirty uploads only rects of img when Screen already displays an
+// unrotated RGBA framebuffer of the same dimensions, falling back to full
+// present otherwise. UI thread only.
+func (s *Session) presentDirty(img *image.RGBA, rects []image.Rectangle) {
+	if len(rects) == 0 || s.rotation.Load() != 0 || s.Screen == nil ||
+		s.Shown == nil || !s.fbShown || s.w != img.Rect.Dx() || s.h != img.Rect.Dy() || s.videoOn {
+		s.present(img)
+		return
+	}
+	s.lastSrc, s.videoOn, s.lastMediaNV12, s.lastMediaAYUV = img, false, nil, nil
+	s.lastMediaShared = mf.SharedFrame{}
+	s.keepVideo(nil)
+	s.keepMediaBuf(mf.PixelBuffer{})
+	s.Presented++
+	updateDirty(s.Screen, img, rects)
+	s.Shown, s.w, s.h = img, img.Rect.Dx(), img.Rect.Dy()
+}
+
 // present uploads img to the UI, rotated as set. UI thread only.
 func (s *Session) present(img *image.RGBA) {
-	s.lastSrc, s.videoOn, s.lastMediaNV12 = img, false, nil
+	s.lastSrc, s.videoOn, s.fbShown, s.lastMediaNV12, s.lastMediaAYUV = img, false, false, nil, nil
+	s.lastMediaShared = mf.SharedFrame{}
 	s.keepVideo(nil)
 	s.keepMediaBuf(mf.PixelBuffer{})
 	s.Presented++
@@ -1222,7 +1431,7 @@ func (s *Session) present(img *image.RGBA) {
 	} else if w, h := s.Screen.Size(); w != img.Rect.Dx() || h != img.Rect.Dy() {
 		s.Screen = ui.NewBitmap(img)
 	} else {
-		s.Screen.Update(img)
+		updateBitmap(s.Screen, img)
 	}
 	s.Shown, s.w, s.h = img, img.Rect.Dx(), img.Rect.Dy()
 }

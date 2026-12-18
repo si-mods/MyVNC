@@ -119,6 +119,8 @@ type RateFeedback struct {
 	lastSR    map[uint32]lastSRAt
 	delay     oneWayDelay
 	bandwidth uint16 // kbit/s; 0 means defaultBandwidth
+	// lossNibble is the 4-bit interval packet loss fraction (0..15) in Report.
+	lossNibble uint8
 	// queueTarget is Report's byte 13, in 20 ms units; 0 is live-verified.
 	queueTarget uint8
 	// maxPending is the reorder buffer's peak depth since last drained.
@@ -151,6 +153,12 @@ func (f *RateFeedback) Delay() float64 { return f.delay.owrd }
 // adaptive controller moves between 200 and 60000.
 func (f *RateFeedback) SetBandwidth(kbps int) {
 	f.bandwidth = uint16(min(max(kbps, 1), 65535))
+}
+
+// SetLoss sets the 4-bit interval loss fraction nibble (0..15) carried in the
+// top 4 bits of Report's byte 28..29.
+func (f *RateFeedback) SetLoss(fraction uint8) {
+	f.lossNibble = min(fraction, 15)
 }
 
 // SetQueueTarget sets the RCTL receive queue target, in milliseconds. The
@@ -191,7 +199,7 @@ func (f *RateFeedback) ResetReorderPeak() { f.maxPending = 0 }
 //	+22 u16 ms since that packet arrived
 //	+24 u16 the viewer's clock, 1/1024 s
 //	+26 u16 one-way delay * 8192
-//	+28 u16 loss (top 4 bits, 0) | packets received mod 4096
+//	+28 u16 loss (top 4 bits, 0..15) | packets received mod 4096
 //	+30 u16 bandwidth estimate, kbit/s
 //
 // Byte 13 is the 20 ms-unit receive queue target: the same logical slot as
@@ -234,7 +242,7 @@ func (f *RateFeedback) Report(ssrc uint32, now time.Time) []byte {
 	binary.BigEndian.PutUint16(b[22:], uint16(min(now.Sub(f.lastAt).Milliseconds(), 0xffff)))
 	binary.BigEndian.PutUint16(b[24:], uint16(int64(now.Sub(f.epoch).Seconds()*1024)))
 	binary.BigEndian.PutUint16(b[26:], uint16(min(f.delay.owrd*8192, 0xffff)))
-	binary.BigEndian.PutUint16(b[28:], uint16(f.received&0xfff))
+	binary.BigEndian.PutUint16(b[28:], uint16(f.lossNibble&0x0f)<<12|uint16(f.received&0xfff))
 	bw := f.bandwidth
 	if bw == 0 {
 		bw = defaultBandwidth

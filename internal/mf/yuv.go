@@ -361,6 +361,32 @@ func copyNV12AreaDirect(dst *NV12, yp, uv []byte, pitch int, vis image.Rectangle
 	copyNV12Direct(dst, yp[vis.Min.Y*pitch+vis.Min.X:], pitch, uv[vis.Min.Y/2*pitch+vis.Min.X&^1:], pitch, vis.Dx(), vis.Dy(), bt709, fullRange)
 }
 
+// copyAYUVAreaDirect copies the area vis of packed 4:4:4 AYUV src, rows pitch
+// bytes apart, directly into dst without converting to RGBA, reusing dst.Pix
+// when it is large enough.
+func copyAYUVAreaDirect(dst *AYUV, src []byte, pitch int, vis image.Rectangle, bt709, fullRange bool) {
+	w, h := vis.Dx(), vis.Dy()
+	dst.Width, dst.Height = w, h
+	dst.BT709, dst.FullRange = bt709, fullRange
+	if w <= 0 || h <= 0 {
+		dst.Stride = 0
+		dst.Pix = dst.Pix[:0]
+		return
+	}
+	rowBytes := 4 * w
+	dst.Stride = rowBytes
+	dst.Pix = growBytes(dst.Pix, rowBytes*h)
+	srcOff := vis.Min.Y*pitch + 4*vis.Min.X
+	if pitch == rowBytes && srcOff == 0 {
+		copy(dst.Pix, src[:rowBytes*h])
+		return
+	}
+	for y := range h {
+		s := srcOff + y*pitch
+		copy(dst.Pix[y*rowBytes:(y+1)*rowBytes], src[s:s+rowBytes])
+	}
+}
+
 func growBytes(b []byte, n int) []byte {
 	if cap(b) < n {
 		return make([]byte, n)
@@ -415,5 +441,24 @@ func (n *NV12) ToRGBA(dst *image.RGBA) *image.RGBA {
 		dst = image.NewRGBA(wantRect)
 	}
 	nv12PlanesToRGBA(dst, n.Y, n.YStride, n.UV, n.UVStride, newYUV(n.BT709, n.FullRange))
+	return dst
+}
+
+// ToRGBA converts packed 4:4:4 AYUV a to RGBA, reusing dst when its bounds
+// match (0,0)-(Width,Height) or allocating a new *image.RGBA otherwise. It
+// returns nil if a is nil or has non-positive dimensions or invalid Pix buffer.
+func (a *AYUV) ToRGBA(dst *image.RGBA) *image.RGBA {
+	if a == nil || a.Width <= 0 || a.Height <= 0 {
+		return nil
+	}
+	rowBytes := 4 * a.Width
+	if a.Stride < rowBytes || len(a.Pix) < (a.Height-1)*a.Stride+rowBytes {
+		return nil
+	}
+	wantRect := image.Rect(0, 0, a.Width, a.Height)
+	if dst == nil || dst.Rect != wantRect {
+		dst = image.NewRGBA(wantRect)
+	}
+	ayuvToRGBA(dst, a.Pix, a.Stride, image.Point{}, newYUV(a.BT709, a.FullRange))
 	return dst
 }

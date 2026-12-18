@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/native"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/rfb/ard/media"
 )
@@ -36,10 +38,27 @@ type nv12VideoDecoder interface {
 	DecodeNV12(annexB []byte, dst *mf.NV12) (bool, error)
 }
 
-// pixelBuffers, releasePixelBuffer, and readPixelBuffer default to package mf;
-// tests replace them to exercise direct-presentation paths on any OS.
+// ayuvVideoDecoder is an optional videoDecoder extension that writes decoded
+// packed 4:4:4 AYUV pixels directly into dst without converting to RGBA.
+type ayuvVideoDecoder interface {
+	DecodeAYUV(annexB []byte, dst *mf.AYUV) (bool, error)
+}
+
+// sharedVideoDecoder is an optional videoDecoder extension (Windows DXVA)
+// that exports a GPU-decoded picture as a DXGI NT shared handle.
+// CommitShared must be called only when the caller accepts the returned frame
+// for presentation so rejected frames do not overwrite an in-flight ring slot.
+type sharedVideoDecoder interface {
+	DecodeShared(annexB []byte) (mf.SharedFrame, bool, error)
+	CommitShared()
+}
+
+// pixelBuffers, sharedTextures, releasePixelBuffer, and readPixelBuffer default
+// to package mf / runtime.GOOS; tests replace them to exercise direct-presentation
+// paths on any OS.
 var (
 	pixelBuffers       = mf.PixelBuffers
+	sharedTextures     = runtime.GOOS == "windows"
 	releasePixelBuffer = mf.ReleasePixelBuffer
 	readPixelBuffer    = mf.ReadPixelBuffer
 )
@@ -50,6 +69,7 @@ var newVideoDecoder = func(c media.Codec, m mf.Mode) (videoDecoder, error) {
 	if c == media.H264 {
 		mc = mf.H264
 	}
+	mf.SetSharedAdapterLUID(native.GPUAdapterLUID())
 	d, err := mf.NewDecoder(mc, m)
 	if err != nil {
 		return nil, err
@@ -120,20 +140,27 @@ func (h *hwHealth) failed(key bool) bool {
 type videoPipe struct {
 	units    chan *media.Unit
 	done     chan struct{}
+	initMode mf.Mode
 	mode     mf.Mode
 	maxFPS   int       // display cap, 0 for the stream's rate
 	lastShow time.Time // when the last picture was shown
 	keyframe func()    // asks the Mac for a keyframe
 	// show has a decoded picture, how it came and the decoder, returning
 	// whether it was accepted for display.
-	show       func(img *image.RGBA, how string, dec mf.Info) bool
-	showBuffer func(buf mf.PixelBuffer, how string, dec mf.Info)
-	showNV12   func(img *mf.NV12, how string, dec mf.Info) bool
-	rotated    func() bool
-	nv12Ring   [3]mf.NV12
-	nv12Idx    int
-	noCodec    func(error) // nothing decodes the codec: give up
-	n          *counters   // the session's, for the statistics overlay
+	show          func(img *image.RGBA, how string, dec mf.Info) bool
+	showBuffer    func(buf mf.PixelBuffer, how string, dec mf.Info)
+	showShared    func(f mf.SharedFrame, how string, dec mf.Info) bool
+	showNV12      func(img *mf.NV12, how string, dec mf.Info) bool
+	showAYUV      func(img *mf.AYUV, how string, dec mf.Info) bool
+	rotated       func() bool
+	nv12Ring      [3]mf.NV12
+	nv12Idx       int
+	ayuvRing      [3]mf.AYUV
+	ayuvIdx       int
+	noCodec       func(error) // nothing decodes the codec: give up
+	preferH264    func()      // switch Auto HEVC stream to H.264 4:2:0
+	h264Requested bool        // run's goroutine: preferH264 fired once
+	n             *counters   // the session's, for the statistics overlay
 
 	winBytes int64  // mediaBytes at the window's start
 	fellBack string // why the GPU was given up mid-stream; run's goroutine
@@ -171,8 +198,11 @@ type videoPipe struct {
 type videoHooks struct {
 	showRGBA   func(img *image.RGBA, how string, dec mf.Info) bool
 	showBuffer func(buf mf.PixelBuffer, how string, dec mf.Info)
+	showShared func(f mf.SharedFrame, how string, dec mf.Info) bool
 	showNV12   func(img *mf.NV12, how string, dec mf.Info) bool
+	showAYUV   func(img *mf.AYUV, how string, dec mf.Info) bool
 	rotated    func() bool
+	preferH264 func()
 }
 
 func newVideoPipe(m mf.Mode, maxFPS int, keyframe func(), show func(*image.RGBA, string, mf.Info), noCodec func(error), setCap func(kbps int), limitFPS func(), n *counters) *videoPipe {
@@ -191,10 +221,10 @@ func newVideoPipeWithHooks(m mf.Mode, maxFPS int, keyframe func(), show func(*im
 			return true
 		}
 	}
-	p := &videoPipe{units: make(chan *media.Unit, videoQueue), done: make(chan struct{}), mode: m,
+	p := &videoPipe{units: make(chan *media.Unit, videoQueue), done: make(chan struct{}), initMode: m, mode: m,
 		maxFPS: maxFPS, keyframe: keyframe, show: showRGBA,
-		showBuffer: hooks.showBuffer, showNV12: hooks.showNV12, rotated: hooks.rotated,
-		noCodec: noCodec, n: n, log: log, streamStats: streamStats}
+		showBuffer: hooks.showBuffer, showShared: hooks.showShared, showNV12: hooks.showNV12, showAYUV: hooks.showAYUV, rotated: hooks.rotated,
+		noCodec: noCodec, preferH264: hooks.preferH264, n: n, log: log, streamStats: streamStats}
 	p.setCap = setCap
 	p.lim.set = func(kbps int) {
 		n.mediaCapKbps.Store(int64(kbps))
@@ -334,7 +364,7 @@ func (p *videoPipe) heartbeat(st *media.Stats) {
 func (p *videoPipe) run() {
 	var dec videoDecoder
 	var codec media.Codec
-	var nonNV12 bool
+	var nonNV12, nonAYUV, noShared bool
 	var t int64
 	var hw hwHealth // of dec
 	tick := time.NewTicker(time.Second)
@@ -363,7 +393,7 @@ func (p *videoPipe) run() {
 			// start over from a keyframe.
 			dec.Close()
 			dec = nil
-			nonNV12 = false
+			nonNV12, nonAYUV, noShared = false, false, false
 			p.keyframe()
 			continue
 		}
@@ -372,9 +402,20 @@ func (p *videoPipe) run() {
 				dec.Close()
 				dec = nil
 			}
+			// If HEVC fell back to software before requesting H.264, let the
+			// switched H.264 stream open in the configured mode (e.g. Auto GPU).
+			if u.Codec != codec && u.Codec == media.H264 && p.h264Requested && p.mode != p.initMode {
+				p.mode = p.initMode
+				p.fellBack = ""
+			}
 			d, err := newVideoDecoder(u.Codec, p.mode)
 			if err != nil {
 				if errors.Is(err, mf.ErrNoDecoder) {
+					if u.Codec == media.HEVC && p.preferH264 != nil && !p.h264Requested {
+						p.h264Requested = true
+						p.preferH264()
+						continue
+					}
 					// Again after a retry, which then falls back again.
 					p.noCodec(&NoDecoderError{u.Codec, err})
 					continue
@@ -382,7 +423,7 @@ func (p *videoPipe) run() {
 				p.keyframe()
 				continue
 			}
-			dec, codec, nonNV12 = d, u.Codec, false
+			dec, codec, nonNV12, nonAYUV, noShared = d, u.Codec, false, false, false
 			hw = hwHealth{}
 		}
 		depth := len(p.units)
@@ -400,10 +441,14 @@ func (p *videoPipe) run() {
 				var n int
 				n, derr = p.bands.decodeHidden(u, t, p.mode)
 				p.n.mediaDecoded.Add(int64(n))
+				if derr == nil && n > 0 && len(p.bands.bands) > 0 {
+					p.maybePreferH264(codec, p.bands.bands[0].Info())
+				}
 			} else {
 				img, info, derr = p.bands.decode(u, t, p.mode)
 				if img != nil {
 					p.n.mediaDecoded.Add(1)
+					p.maybePreferH264(codec, info)
 				}
 			}
 			took := time.Since(start)
@@ -412,11 +457,21 @@ func (p *videoPipe) run() {
 			p.win.decodeNs += int64(took)
 			t += 166666 // 100 ns units at 60 Hz
 			if derr != nil {
+				if errors.Is(derr, mf.ErrNoDecoder) {
+					if u.Codec == media.HEVC && p.preferH264 != nil && !p.h264Requested {
+						p.h264Requested = true
+						p.preferH264()
+						continue
+					}
+					p.noCodec(&NoDecoderError{u.Codec, derr})
+					continue
+				}
 				p.keyframe()
 				if hw.failed(u.Key) && p.mode != mf.Software {
 					p.fellBack = fmt.Sprintf("hardware decode failed, using software: %v", derr)
 					p.mode = mf.Software
 					p.bands.close()
+					p.maybePreferH264(codec, mf.Info{})
 				}
 				continue
 			}
@@ -431,11 +486,14 @@ func (p *videoPipe) run() {
 			var n int
 			n, err = dec.DecodeHidden(u.AnnexB(), t)
 			p.n.mediaDecoded.Add(int64(n))
+			if err == nil && n > 0 {
+				p.maybePreferH264(codec, dec.Info())
+			}
 		} else {
 			au := u.AnnexB()
 			isRotated := p.rotated != nil && p.rotated()
-			if !nonNV12 && !isRotated {
-				if pixelBuffers && p.showBuffer != nil {
+			if !isRotated {
+				if pixelBuffers && !nonNV12 && p.showBuffer != nil {
 					if bd, ok := dec.(bufferVideoDecoder); ok {
 						buf, got, berr := bd.DecodeBuffer(au)
 						if errors.Is(berr, mf.ErrNotNV12) || errors.Is(berr, mf.ErrNoPixelBuffer) || errors.Is(berr, mf.ErrNoYUV) {
@@ -455,6 +513,7 @@ func (p *videoPipe) run() {
 							err = berr
 							if err == nil && got {
 								p.n.mediaDecoded.Add(1)
+								p.maybePreferH264(codec, dec.Info())
 								info, allow := p.allowShow(dec.Info())
 								if !allow {
 									releasePixelBuffer(buf.Ref)
@@ -466,30 +525,115 @@ func (p *videoPipe) run() {
 							}
 						}
 					}
-				} else if !pixelBuffers && p.showNV12 != nil {
-					if nd, ok := dec.(nv12VideoDecoder); ok {
-						dst := &p.nv12Ring[p.nv12Idx]
-						got, nerr := nd.DecodeNV12(au, dst)
-						if errors.Is(nerr, mf.ErrNotNV12) || errors.Is(nerr, mf.ErrNoYUV) || errors.Is(nerr, mf.ErrNoPixelBuffer) {
-							nonNV12 = true
-							if errors.Is(nerr, mf.ErrNotNV12) && dst.Fallback != nil {
-								fb := dst.Fallback
-								dst.Fallback = nil
+				} else if !pixelBuffers {
+					if sharedTextures && !noShared && p.showShared != nil {
+						if sd, ok := dec.(sharedVideoDecoder); ok {
+							if p.fpsThrottled() {
+								var n int
+								n, err = dec.DecodeHidden(au, t)
+								p.n.mediaDecoded.Add(int64(n))
 								shownDirect = true
-								p.n.mediaDecoded.Add(1)
-								frames = []mf.Frame{{RGBA: fb, Time: t}}
+								if err == nil && n > 0 {
+									p.lastPic.Store(time.Now().UnixNano())
+									p.maybePreferH264(codec, dec.Info())
+								}
+							} else {
+								sf, got, serr := sd.DecodeShared(au)
+								if errors.Is(serr, mf.ErrNoSharedTexture) {
+									noShared = true
+									if sf.Fallback != nil {
+										fb := sf.Fallback
+										sf.Fallback = nil
+										shownDirect = true
+										p.n.mediaDecoded.Add(1)
+										frames = []mf.Frame{{RGBA: fb, Time: t}}
+									}
+								} else if errors.Is(serr, mf.ErrSharedBusy) {
+									shownDirect = true
+									if sf.Fallback != nil {
+										fb := sf.Fallback
+										sf.Fallback = nil
+										p.n.mediaDecoded.Add(1)
+										frames = []mf.Frame{{RGBA: fb, Time: t}}
+									}
+								} else {
+									shownDirect = true
+									err = serr
+									if err == nil && got {
+										p.n.mediaDecoded.Add(1)
+										p.maybePreferH264(codec, dec.Info())
+										p.lastPic.Store(time.Now().UnixNano())
+										info := dec.Info()
+										if p.fellBack != "" && info.Fallback == "" {
+											info.Fallback = p.fellBack
+										}
+										if !p.fpsThrottled() && p.showShared(sf, mediaMode(codec, sf.Format, image.Rect(0, 0, sf.Width, sf.Height)), info) {
+											if p.showCap() > 0 {
+												p.lastShow = time.Now()
+											}
+											sd.CommitShared()
+										}
+									}
+								}
+							}
+						}
+					}
+					if !shownDirect && !nonNV12 && p.showNV12 != nil {
+						if nd, ok := dec.(nv12VideoDecoder); ok {
+							dst := &p.nv12Ring[p.nv12Idx]
+							got, nerr := nd.DecodeNV12(au, dst)
+							if errors.Is(nerr, mf.ErrNotNV12) || errors.Is(nerr, mf.ErrNoYUV) || errors.Is(nerr, mf.ErrNoPixelBuffer) {
+								nonNV12 = true
+								if errors.Is(nerr, mf.ErrNotNV12) && dst.Fallback != nil {
+									fb := dst.Fallback
+									dst.Fallback = nil
+									shownDirect = true
+									p.n.mediaDecoded.Add(1)
+									frames = []mf.Frame{{RGBA: fb, Time: t}}
+								} else {
+									dst.Fallback = nil
+								}
 							} else {
 								dst.Fallback = nil
+								shownDirect = true
+								err = nerr
+								if err == nil && got {
+									p.n.mediaDecoded.Add(1)
+									p.maybePreferH264(codec, dec.Info())
+									info, allow := p.allowShow(dec.Info())
+									if allow && p.showNV12(dst, mediaMode(codec, info.Output, image.Rect(0, 0, dst.Width, dst.Height)), info) {
+										p.nv12Idx = (p.nv12Idx + 1) % len(p.nv12Ring)
+									}
+								}
 							}
-						} else {
-							dst.Fallback = nil
-							shownDirect = true
-							err = nerr
-							if err == nil && got {
-								p.n.mediaDecoded.Add(1)
-								info, allow := p.allowShow(dec.Info())
-								if allow && p.showNV12(dst, mediaMode(codec, info.Output, image.Rect(0, 0, dst.Width, dst.Height)), info) {
-									p.nv12Idx = (p.nv12Idx + 1) % len(p.nv12Ring)
+						}
+					}
+					if !shownDirect && !nonAYUV && p.showAYUV != nil {
+						if ad, ok := dec.(ayuvVideoDecoder); ok {
+							dst := &p.ayuvRing[p.ayuvIdx]
+							got, aerr := ad.DecodeAYUV(au, dst)
+							if errors.Is(aerr, mf.ErrNotAYUV) || errors.Is(aerr, mf.ErrNoYUV) {
+								nonAYUV = true
+								if errors.Is(aerr, mf.ErrNotAYUV) && dst.Fallback != nil {
+									fb := dst.Fallback
+									dst.Fallback = nil
+									shownDirect = true
+									p.n.mediaDecoded.Add(1)
+									frames = []mf.Frame{{RGBA: fb, Time: t}}
+								} else {
+									dst.Fallback = nil
+								}
+							} else {
+								dst.Fallback = nil
+								shownDirect = true
+								err = aerr
+								if err == nil && got {
+									p.n.mediaDecoded.Add(1)
+									p.maybePreferH264(codec, dec.Info())
+									info, allow := p.allowShow(dec.Info())
+									if allow && p.showAYUV(dst, mediaMode(codec, info.Output, image.Rect(0, 0, dst.Width, dst.Height)), info) {
+										p.ayuvIdx = (p.ayuvIdx + 1) % len(p.ayuvRing)
+									}
 								}
 							}
 						}
@@ -515,7 +659,8 @@ func (p *videoPipe) run() {
 				p.mode = mf.Software
 				dec.Close()
 				dec = nil
-				nonNV12 = false
+				nonNV12, nonAYUV, noShared = false, false, false
+				p.maybePreferH264(codec, mf.Info{})
 				continue
 			}
 		} else {
@@ -523,9 +668,32 @@ func (p *videoPipe) run() {
 		}
 		if len(frames) > 0 {
 			f := frames[len(frames)-1]
-			p.showFrame(f.RGBA, codec, dec.Info())
+			info := dec.Info()
+			p.maybePreferH264(codec, info)
+			p.showFrame(f.RGBA, codec, info)
 		}
 	}
+}
+
+// maybePreferH264 asks for H.264 4:2:0 once if an Auto HEVC stream ended up
+// on software decoding (at open or after mid-stream GPU fallback).
+func (p *videoPipe) maybePreferH264(codec media.Codec, info mf.Info) {
+	if p.h264Requested || p.preferH264 == nil || codec != media.HEVC {
+		return
+	}
+	if p.fellBack != "" || info.GPU == "" {
+		p.h264Requested = true
+		p.preferH264()
+	}
+}
+
+// fpsThrottled reports whether the display FPS cap would suppress a picture
+// shown right now, without advancing lastShow.
+func (p *videoPipe) fpsThrottled() bool {
+	if fps := p.showCap(); fps > 0 {
+		return time.Since(p.lastShow) < time.Second/time.Duration(fps)
+	}
+	return false
 }
 
 // allowShow records a decoded picture, applies the display FPS cap, and

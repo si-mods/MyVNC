@@ -16,6 +16,7 @@ import (
 	"image"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Codec is the compressed input format.
@@ -166,3 +167,78 @@ var ErrNoYUV = errors.New("mf: this decoder gives no YUV pictures")
 
 // ErrNotNV12 means the picture is not 4:2:0 NV12, such as a 4:4:4 frame.
 var ErrNotNV12 = errors.New("mf: picture is not NV12")
+
+// AYUV is a decoded packed 4:4:4 picture (V, U, Y, A byte order, 4 bytes
+// per pixel), as Media Foundation outputs for HEVC 4:4:4.
+//
+// Fallback is populated when DecodeAYUV decoded a non-AYUV picture and
+// returned ErrNotAYUV, so the caller can display Fallback without
+// re-feeding the access unit into Decode.
+type AYUV struct {
+	Width, Height    int
+	Stride           int
+	Pix              []byte
+	BT709, FullRange bool
+	Fallback         *image.RGBA
+}
+
+// ErrNotAYUV means the picture is not packed 4:4:4 AYUV, such as a 4:2:0 NV12 frame.
+var ErrNotAYUV = errors.New("mf: picture is not AYUV")
+
+// SharedFrame is a GPU-resident decoded picture exported via a Windows DXGI
+// NT shared handle with an IDXGIKeyedMutex (key 0). Format is "NV12" or
+// "AYUV". TexWidth and TexHeight give the shared texture's dimensions, which
+// may exceed the visible Width and Height when NV12 requires even alignment.
+// Handle remains valid while the decoder owns the texture slot; the decoder
+// reuses slots in a 3-slot ring.
+//
+// Fallback is populated when DecodeShared decoded a frame on a backend that
+// could not export a shared texture for it and returned ErrNoSharedTexture,
+// so the caller can display Fallback without re-feeding the access unit.
+type SharedFrame struct {
+	Handle              uintptr
+	ID                  uint64
+	Width, Height       int
+	TexWidth, TexHeight int
+	Format              string // "NV12" or "AYUV"
+	BT709, FullRange    bool
+	Fallback            *image.RGBA
+}
+
+// ErrNoSharedTexture means the decoder cannot export a DXGI shared texture
+// for the current frame.
+var ErrNoSharedTexture = errors.New("mf: this decoder gives no shared textures")
+
+// ErrSharedBusy means the next shared texture slot is still held by the
+// consumer (IDXGIKeyedMutex AcquireSync timed out). The failure is transient:
+// callers should not latch shared texture export off.
+var ErrSharedBusy = errors.New("mf: shared texture busy")
+
+type adapterLUID struct {
+	low  uint32
+	high int32
+	ok   bool
+}
+
+var (
+	sharedAdapterMu sync.RWMutex
+	sharedAdapter   adapterLUID
+)
+
+// SetSharedAdapterLUID records the DXGI adapter LUID of the UI's D3D11
+// renderer so hardware decoders prefer that adapter when MYVNC_GPU is unset
+// and only export shared textures on a matching adapter. Passing ok == false
+// disables shared texture export. Safe for concurrent use; no effect outside
+// Windows.
+func SetSharedAdapterLUID(low uint32, high int32, ok bool) {
+	sharedAdapterMu.Lock()
+	sharedAdapter = adapterLUID{low: low, high: high, ok: ok}
+	sharedAdapterMu.Unlock()
+}
+
+func getSharedAdapterLUID() adapterLUID {
+	sharedAdapterMu.RLock()
+	luid := sharedAdapter
+	sharedAdapterMu.RUnlock()
+	return luid
+}
