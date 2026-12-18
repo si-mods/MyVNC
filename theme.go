@@ -9,6 +9,7 @@ package main
 import (
 	"runtime"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,108 +28,108 @@ const (
 // toneColors are the background, border, foreground, and dot colors for a
 // semantic badgeTone in the active appearance.
 type toneColors struct {
-	bg     ui.Color
-	border ui.Color
-	fg     ui.Color
-	dot    ui.Color
+	bg     s.Color
+	border s.Color
+	fg     s.Color
+	dot    s.Color
 }
 
 // colors are the app's own, in light and dark windows.
 type colors struct {
 	// The window's background: a gradient from top through mid to bottom,
 	// and a tint toward the right.
-	bgTop, bgMid, bgLow, bgBottom, bgTint ui.Color
+	bgTop, bgMid, bgLow, bgBottom, bgTint s.Color
 
-	card, cardFocused, cardBorder, cardBorderFocused ui.Color
-	shadow, shadowFocused                            ui.Color
+	card, cardFocused, cardBorder, cardBorderFocused s.Color
+	shadow, shadowFocused                            s.Color
 
-	text, textMuted, textFaint, iconMuted ui.Color
-	hover, pressed                        ui.Color
+	text, textMuted, textFaint, iconMuted s.Color
+	hover, pressed                        s.Color
 
-	tabActive, tabSep ui.Color
+	tabActive, tabSep s.Color
 
 	// The security levels and banners: ok, warn and danger as dots and
 	// text on the cards.
-	ok, warn, danger ui.Color
+	ok, warn, danger s.Color
 
-	panel, panelBorder, backdrop ui.Color
+	panel, panelBorder, backdrop s.Color
 
 	// accent is the color of what is chosen or on.
-	accent, accentHover, accentPressed ui.Color
+	accent, accentHover, accentPressed s.Color
 	// surface is the face of controls, opaque as the popovers' panel.
-	surface, surfaceHover, surfacePressed ui.Color
+	surface, surfaceHover, surfacePressed s.Color
 }
 
 var lightColors = colors{
-	bgTop:    ui.Hex("#f6e7f6"),
-	bgMid:    ui.Hex("#efe1e6"),
-	bgLow:    ui.Hex("#eee0d3"),
-	bgBottom: ui.Hex("#ece1bd"),
-	bgTint:   ui.RGBA(242, 214, 222, 0.35),
+	bgTop:    s.Hex("#f6e7f6"),
+	bgMid:    s.Hex("#efe1e6"),
+	bgLow:    s.Hex("#eee0d3"),
+	bgBottom: s.Hex("#ece1bd"),
+	bgTint:   s.RGBA(242, 214, 222, 0.35),
 
-	card:              ui.RGBA(255, 255, 255, 0.68),
-	cardFocused:       ui.RGBA(255, 255, 255, 0.96),
-	cardBorder:        ui.RGBA(255, 255, 255, 0.76),
-	cardBorderFocused: ui.RGBA(255, 255, 255, 1),
-	shadow:            ui.RGBA(60, 40, 50, 0.065),
-	shadowFocused:     ui.RGBA(60, 40, 50, 0.12),
+	card:              s.RGBA(255, 255, 255, 0.68),
+	cardFocused:       s.RGBA(255, 255, 255, 0.96),
+	cardBorder:        s.RGBA(255, 255, 255, 0.76),
+	cardBorderFocused: s.RGBA(255, 255, 255, 1),
+	shadow:            s.RGBA(60, 40, 50, 0.065),
+	shadowFocused:     s.RGBA(60, 40, 50, 0.12),
 
-	text:      ui.Hex("#1d1d1f"),
-	textMuted: ui.Hex("#5c5c60"),
-	textFaint: ui.Hex("#86868b"),
-	iconMuted: ui.Hex("#828287"),
-	hover:     ui.RGBA(0, 0, 0, 0.055),
-	pressed:   ui.RGBA(0, 0, 0, 0.1),
+	text:      s.Hex("#1d1d1f"),
+	textMuted: s.Hex("#5c5c60"),
+	textFaint: s.Hex("#86868b"),
+	iconMuted: s.Hex("#828287"),
+	hover:     s.RGBA(0, 0, 0, 0.055),
+	pressed:   s.RGBA(0, 0, 0, 0.1),
 
-	tabActive: ui.RGBA(255, 255, 255, 0.97),
-	tabSep:    ui.RGBA(0, 0, 0, 0.12),
+	tabActive: s.RGBA(255, 255, 255, 0.97),
+	tabSep:    s.RGBA(0, 0, 0, 0.12),
 
-	ok:     ui.Hex("#1e8e3e"),
-	warn:   ui.Hex("#b45309"),
-	danger: ui.Hex("#d93025"),
+	ok:     s.Hex("#1e8e3e"),
+	warn:   s.Hex("#b45309"),
+	danger: s.Hex("#d93025"),
 
-	panel:       ui.RGBA(252, 252, 253, 0.97),
-	panelBorder: ui.RGBA(0, 0, 0, 0.085),
-	backdrop:    ui.RGBA(40, 20, 40, 0.18),
+	panel:       s.RGBA(252, 252, 253, 0.97),
+	panelBorder: s.RGBA(0, 0, 0, 0.085),
+	backdrop:    s.RGBA(40, 20, 40, 0.18),
 
-	accent: ui.Hex("#2e6fd0"), accentHover: ui.Hex("#2a64bd"), accentPressed: ui.Hex("#2459a8"),
-	surface: ui.Hex("#fcfcfd"), surfaceHover: ui.Hex("#efeff2"), surfacePressed: ui.Hex("#e3e3e8"),
+	accent: s.Hex("#2e6fd0"), accentHover: s.Hex("#2a64bd"), accentPressed: s.Hex("#2459a8"),
+	surface: s.Hex("#fcfcfd"), surfaceHover: s.Hex("#efeff2"), surfacePressed: s.Hex("#e3e3e8"),
 }
 
 var darkColors = colors{
-	bgTop:    ui.Hex("#2c2131"),
-	bgMid:    ui.Hex("#231e27"),
-	bgLow:    ui.Hex("#221f22"),
-	bgBottom: ui.Hex("#2a2619"),
-	bgTint:   ui.RGBA(80, 40, 60, 0.25),
+	bgTop:    s.Hex("#2c2131"),
+	bgMid:    s.Hex("#231e27"),
+	bgLow:    s.Hex("#221f22"),
+	bgBottom: s.Hex("#2a2619"),
+	bgTint:   s.RGBA(80, 40, 60, 0.25),
 
-	card:              ui.RGBA(22, 22, 26, 0.54),
-	cardFocused:       ui.RGBA(38, 38, 43, 0.94),
-	cardBorder:        ui.RGBA(255, 255, 255, 0.065),
-	cardBorderFocused: ui.RGBA(255, 255, 255, 0.15),
-	shadow:            ui.RGBA(0, 0, 0, 0.25),
-	shadowFocused:     ui.RGBA(0, 0, 0, 0.42),
+	card:              s.RGBA(22, 22, 26, 0.54),
+	cardFocused:       s.RGBA(38, 38, 43, 0.94),
+	cardBorder:        s.RGBA(255, 255, 255, 0.065),
+	cardBorderFocused: s.RGBA(255, 255, 255, 0.15),
+	shadow:            s.RGBA(0, 0, 0, 0.25),
+	shadowFocused:     s.RGBA(0, 0, 0, 0.42),
 
-	text:      ui.Hex("#f2f2f7"),
-	textMuted: ui.Hex("#aeaeb2"),
-	textFaint: ui.Hex("#8e8e93"),
-	iconMuted: ui.Hex("#98989d"),
-	hover:     ui.RGBA(255, 255, 255, 0.08),
-	pressed:   ui.RGBA(255, 255, 255, 0.14),
+	text:      s.Hex("#f2f2f7"),
+	textMuted: s.Hex("#aeaeb2"),
+	textFaint: s.Hex("#8e8e93"),
+	iconMuted: s.Hex("#98989d"),
+	hover:     s.RGBA(255, 255, 255, 0.08),
+	pressed:   s.RGBA(255, 255, 255, 0.14),
 
-	tabActive: ui.RGBA(255, 255, 255, 0.14),
-	tabSep:    ui.RGBA(255, 255, 255, 0.14),
+	tabActive: s.RGBA(255, 255, 255, 0.14),
+	tabSep:    s.RGBA(255, 255, 255, 0.14),
 
-	ok:     ui.Hex("#4ade80"),
-	warn:   ui.Hex("#fbbf24"),
-	danger: ui.Hex("#ff6b6b"),
+	ok:     s.Hex("#4ade80"),
+	warn:   s.Hex("#fbbf24"),
+	danger: s.Hex("#ff6b6b"),
 
-	panel:       ui.RGBA(38, 38, 42, 0.97),
-	panelBorder: ui.RGBA(255, 255, 255, 0.11),
-	backdrop:    ui.RGBA(0, 0, 0, 0.36),
+	panel:       s.RGBA(38, 38, 42, 0.97),
+	panelBorder: s.RGBA(255, 255, 255, 0.11),
+	backdrop:    s.RGBA(0, 0, 0, 0.36),
 
-	accent: ui.Hex("#6cb2ff"), accentHover: ui.Hex("#82bfff"), accentPressed: ui.Hex("#5aa2f0"),
-	surface: ui.Hex("#262629"), surfaceHover: ui.Hex("#303035"), surfacePressed: ui.Hex("#3a3a40"),
+	accent: s.Hex("#6cb2ff"), accentHover: s.Hex("#82bfff"), accentPressed: s.Hex("#5aa2f0"),
+	surface: s.Hex("#262629"), surfaceHover: s.Hex("#303035"), surfacePressed: s.Hex("#3a3a40"),
 }
 
 // palette is the colors of a light or dark window.
@@ -139,8 +140,52 @@ func palette(dark bool) *colors {
 	return &lightColors
 }
 
-// colorsOf is the palette of the appearance in force.
-func colorsOf(c *ui.Context) *colors { return palette(c.Theme().Dark) }
+// themeColors are the app's colors as pairs of LightDark: a style holding
+// them shows the light or the dark one as the window's appearance is, and
+// follows it without a binding.
+var themeColors = colors{
+	bgTop: pair(lightColors.bgTop, darkColors.bgTop), bgMid: pair(lightColors.bgMid, darkColors.bgMid),
+	bgLow: pair(lightColors.bgLow, darkColors.bgLow), bgBottom: pair(lightColors.bgBottom, darkColors.bgBottom),
+	bgTint: pair(lightColors.bgTint, darkColors.bgTint),
+
+	card: pair(lightColors.card, darkColors.card), cardFocused: pair(lightColors.cardFocused, darkColors.cardFocused),
+	cardBorder:        pair(lightColors.cardBorder, darkColors.cardBorder),
+	cardBorderFocused: pair(lightColors.cardBorderFocused, darkColors.cardBorderFocused),
+	shadow:            pair(lightColors.shadow, darkColors.shadow),
+	shadowFocused:     pair(lightColors.shadowFocused, darkColors.shadowFocused),
+
+	text: pair(lightColors.text, darkColors.text), textMuted: pair(lightColors.textMuted, darkColors.textMuted),
+	textFaint: pair(lightColors.textFaint, darkColors.textFaint), iconMuted: pair(lightColors.iconMuted, darkColors.iconMuted),
+	hover: pair(lightColors.hover, darkColors.hover), pressed: pair(lightColors.pressed, darkColors.pressed),
+
+	tabActive: pair(lightColors.tabActive, darkColors.tabActive), tabSep: pair(lightColors.tabSep, darkColors.tabSep),
+
+	ok: pair(lightColors.ok, darkColors.ok), warn: pair(lightColors.warn, darkColors.warn),
+	danger: pair(lightColors.danger, darkColors.danger),
+
+	panel: pair(lightColors.panel, darkColors.panel), panelBorder: pair(lightColors.panelBorder, darkColors.panelBorder),
+	backdrop: pair(lightColors.backdrop, darkColors.backdrop),
+
+	accent: pair(lightColors.accent, darkColors.accent), accentHover: pair(lightColors.accentHover, darkColors.accentHover),
+	accentPressed: pair(lightColors.accentPressed, darkColors.accentPressed),
+	surface:       pair(lightColors.surface, darkColors.surface), surfaceHover: pair(lightColors.surfaceHover, darkColors.surfaceHover),
+	surfacePressed: pair(lightColors.surfacePressed, darkColors.surfacePressed),
+}
+
+// pair is s.LightDark, named short for the table above.
+func pair(light, dark s.Color) s.Color { return s.LightDark(light, dark) }
+
+// colorsOf is the app's colors, which follow the appearance in force.
+func colorsOf() *colors { return &themeColors }
+
+// themeTones are tonePalette's colors as pairs of LightDark, by tone.
+var themeTones = func() (out [toneDanger + 1]toneColors) {
+	for tone := range out {
+		l, d := tonePalette(false, badgeTone(tone)), tonePalette(true, badgeTone(tone))
+		out[tone] = toneColors{bg: pair(l.bg, d.bg), border: pair(l.border, d.border), fg: pair(l.fg, d.fg), dot: pair(l.dot, d.dot)}
+	}
+	return out
+}()
 
 // tonePalette returns accessible semantic colors for tone in light or dark mode.
 func tonePalette(dark bool, tone badgeTone) toneColors {
@@ -151,34 +196,34 @@ func tonePalette(dark bool, tone badgeTone) toneColors {
 			return toneColors{
 				bg:     k.accent.Alpha(0.16),
 				border: k.accent.Alpha(0.32),
-				fg:     ui.Hex("#93c8ff"),
+				fg:     s.Hex("#93c8ff"),
 				dot:    k.accent,
 			}
 		case toneGood:
 			return toneColors{
 				bg:     k.ok.Alpha(0.15),
 				border: k.ok.Alpha(0.30),
-				fg:     ui.Hex("#86efac"),
+				fg:     s.Hex("#86efac"),
 				dot:    k.ok,
 			}
 		case toneWarn:
 			return toneColors{
 				bg:     k.warn.Alpha(0.15),
 				border: k.warn.Alpha(0.32),
-				fg:     ui.Hex("#fcd34d"),
+				fg:     s.Hex("#fcd34d"),
 				dot:    k.warn,
 			}
 		case toneDanger:
 			return toneColors{
 				bg:     k.danger.Alpha(0.16),
 				border: k.danger.Alpha(0.32),
-				fg:     ui.Hex("#fca5a5"),
+				fg:     s.Hex("#fca5a5"),
 				dot:    k.danger,
 			}
 		default:
 			return toneColors{
-				bg:     ui.RGBA(255, 255, 255, 0.08),
-				border: ui.RGBA(255, 255, 255, 0.13),
+				bg:     s.RGBA(255, 255, 255, 0.08),
+				border: s.RGBA(255, 255, 255, 0.13),
 				fg:     k.textMuted,
 				dot:    k.iconMuted,
 			}
@@ -189,44 +234,43 @@ func tonePalette(dark bool, tone badgeTone) toneColors {
 		return toneColors{
 			bg:     k.accent.Alpha(0.11),
 			border: k.accent.Alpha(0.24),
-			fg:     ui.Hex("#1f57ad"),
+			fg:     s.Hex("#1f57ad"),
 			dot:    k.accent,
 		}
 	case toneGood:
 		return toneColors{
 			bg:     k.ok.Alpha(0.11),
 			border: k.ok.Alpha(0.24),
-			fg:     ui.Hex("#166b30"),
+			fg:     s.Hex("#166b30"),
 			dot:    k.ok,
 		}
 	case toneWarn:
 		return toneColors{
 			bg:     k.warn.Alpha(0.11),
 			border: k.warn.Alpha(0.26),
-			fg:     ui.Hex("#92400e"),
+			fg:     s.Hex("#92400e"),
 			dot:    k.warn,
 		}
 	case toneDanger:
 		return toneColors{
 			bg:     k.danger.Alpha(0.10),
 			border: k.danger.Alpha(0.24),
-			fg:     ui.Hex("#b42318"),
+			fg:     s.Hex("#b42318"),
 			dot:    k.danger,
 		}
 	default:
 		return toneColors{
-			bg:     ui.RGBA(0, 0, 0, 0.055),
-			border: ui.RGBA(0, 0, 0, 0.095),
+			bg:     s.RGBA(0, 0, 0, 0.055),
+			border: s.RGBA(0, 0, 0, 0.095),
 			fg:     k.textMuted,
 			dot:    k.iconMuted,
 		}
 	}
 }
 
-// toneOf returns the semantic colors for tone in the active appearance.
-func toneOf(c *ui.Context, tone badgeTone) toneColors {
-	return tonePalette(c.Theme().Dark, tone)
-}
+// toneOf returns the semantic colors for tone, which follow the appearance
+// in force.
+func toneOf(tone badgeTone) toneColors { return themeTones[tone] }
 
 // themeFont returns the UI font family for goos: Segoe UI Variable on Windows,
 // and "" elsewhere so MyGo uses the platform's clean native system UI font.
@@ -237,8 +281,10 @@ func themeFont(goos string) string {
 	return ""
 }
 
-// paintBackground paints the window's background.
-func paintBackground(p *ui.Painter, r ui.Rect, k *colors) {
+// paintBackground paints the window's background, in the colors of the
+// appearance the painter's theme is.
+func paintBackground(p *ui.Painter, r ui.Rect) {
+	k := palette(p.Theme().Dark)
 	h1, h2 := r.H*0.38, r.H*0.32
 	p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h1 + 1}, ui.LinearGradient{From: k.bgTop, To: k.bgMid, Angle: 180, Oklab: true}, 0)
 	p.FillGradient(ui.Rect{X: r.X, Y: r.Y + h1, W: r.W, H: h2 + 1}, ui.LinearGradient{From: k.bgMid, To: k.bgLow, Angle: 180, Oklab: true}, 0)
@@ -248,13 +294,17 @@ func paintBackground(p *ui.Painter, r ui.Rect, k *colors) {
 	p.FillGradient(r, ui.LinearGradient{From: clear, To: k.bgTint, Angle: 90, Start: 0.35, End: 1, Oklab: true}, 0)
 }
 
-// appTheme builds the theme for the appearance in force. It is called
-// once a frame; the base theme knows whether the system is dark.
-func appTheme(c *ui.Context) *ui.Theme {
-	return themeFor(c.Theme().Dark, c.Preferences().TextScale)
+// setAppThemes gives the window the app's light and dark themes, the
+// window's appearance choosing between them, and gives them again as the
+// desktop's text size changes.
+func setAppThemes(c *ui.Context) {
+	ui.Watch(func() float32 { return c.Preferences().TextScale }, func(scale, _ float32) {
+		c.SetThemes(themeFor(false, scale), themeFor(true, scale))
+	})
 }
 
-// themeFor is appTheme without a context, for tests.
+// themeFor is the app's theme of a light or dark window, its text scale
+// times larger than usual.
 func themeFor(dark bool, textScale float32) *ui.Theme {
 	if textScale <= 0 {
 		textScale = 1
@@ -270,11 +320,11 @@ func themeFor(dark bool, textScale float32) *ui.Theme {
 	k := palette(dark)
 	t := widgetTheme(&base, k)
 	t.Danger, t.Warning, t.Success = k.danger, k.warn, k.ok
-	t.Inverse, t.InverseText = ui.Hex("#2b2b2e"), ui.Hex("#ffffff")
-	t.Scrollbar = ui.RGBA(0, 0, 0, 0.28)
+	t.Inverse, t.InverseText = s.Hex("#2b2b2e"), s.Hex("#ffffff")
+	t.Scrollbar = s.RGBA(0, 0, 0, 0.28)
 	if dark {
-		t.Inverse, t.InverseText = ui.Hex("#f2f2f7"), ui.Hex("#1d1d1f")
-		t.Scrollbar = ui.RGBA(255, 255, 255, 0.28)
+		t.Inverse, t.InverseText = s.Hex("#f2f2f7"), s.Hex("#1d1d1f")
+		t.Scrollbar = s.RGBA(255, 255, 255, 0.28)
 	}
 	return t
 }
@@ -287,9 +337,9 @@ func widgetTheme(base *ui.Theme, k *colors) *ui.Theme {
 	t := *base
 	t.Background, t.Surface, t.SurfaceHover, t.SurfacePressed = k.surface, k.surface, k.surfaceHover, k.surfacePressed
 	t.Border, t.Text, t.TextMuted = k.panelBorder, k.text, k.textMuted
-	t.Accent, t.AccentHover, t.AccentPressed, t.AccentText = k.accent, k.accentHover, k.accentPressed, ui.Hex("#ffffff")
+	t.Accent, t.AccentHover, t.AccentPressed, t.AccentText = k.accent, k.accentHover, k.accentPressed, s.Hex("#ffffff")
 	if t.Dark {
-		t.AccentText = ui.Hex("#10151c")
+		t.AccentText = s.Hex("#10151c")
 	}
 	t.Selection, t.Focus = k.accent.Alpha(0.3), k.accent.Alpha(0.55)
 	t.Radius = 9

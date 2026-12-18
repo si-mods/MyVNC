@@ -136,3 +136,14 @@ type Frame struct {
 	*image.RGBA
 	Time int64 // the input's time, 100 ns units
 }
+
+// YUV420 is a decoded 4:2:0 picture in three planes, as the decoder gave
+// its samples: Y has Width x Height, Cb and Cr (Width+1)/2 x (Height+1)/2.
+type YUV420 struct {
+	Width, Height    int
+	Y, Cb, Cr        []byte
+	YStride, CStride int
+}
+
+// ErrNoYUV means the decoder hands its pictures over only as RGBA.
+var ErrNoYUV = errors.New("mf: this decoder gives no YUV pictures")

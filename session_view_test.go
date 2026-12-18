@@ -9,9 +9,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -194,7 +196,7 @@ func TestSessionPopoverScrollableSummarySettingsAndDynResNote(t *testing.T) {
 	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
 
 	// Populate many transfers and shrink window height to exercise vertical scrolling.
-	a.tt.SetSize(800, 480)
+	a.tt.Resize(800, 480)
 	dir := t.TempDir()
 	for i := range 10 {
 		a.active.xfers.Download(fmt.Sprintf("/Users/me/file-%02d.bin", i), dir)
@@ -261,7 +263,7 @@ func TestStatsHUDPassThroughAndNoOverlap(t *testing.T) {
 	if !ok {
 		hudRect = ui.Rect{X: a.screenRect.X + 20, Y: a.screenRect.Y + 20, W: 100, H: 30}
 	}
-	a.tt.ClickAt(hudRect.X+16, hudRect.Y+10)
+	a.tt.ClickAt(ui.Point{X: hudRect.X + 16, Y: hudRect.Y + 10})
 	a.tt.Frame()
 	if len(clicks) == 0 {
 		t.Fatalf("click over stats HUD did not pass through to remote screen (hudRect=%+v, screenRect=%+v)", hudRect, a.screenRect)
@@ -335,17 +337,17 @@ func TestFullscreenEdgePillDragAndTouchOverlays(t *testing.T) {
 	// Horizontal drag on pill moves PillPos; canceled drag restores it; tap opens menu.
 	ww := float32(800)
 	left := float32(a.cfg.PillPos) * (ww - pillW)
-	a.dragPill(ui.InputEvent{Kind: ui.InputPointerDown, X: 20}, a.active, left, ww)
-	a.dragPill(ui.InputEvent{Kind: ui.InputPointerMove, X: 80}, a.active, left, ww)
+	a.dragPill(ptrEvent{Kind: ptrDown, X: 20}, a.active, left, ww)
+	a.dragPill(ptrEvent{Kind: ptrMove, X: 80}, a.active, left, ww)
 	if a.cfg.PillPos <= 0.5 {
 		t.Errorf("drag right did not increase PillPos: %v", a.cfg.PillPos)
 	}
-	a.dragPill(ui.InputEvent{Kind: ui.InputPointerUp, Canceled: true}, a.active, left, ww)
+	a.dragPill(ptrEvent{Kind: ptrUp, Canceled: true}, a.active, left, ww)
 	if a.cfg.PillPos != 0.5 {
 		t.Errorf("canceled drag did not restore PillPos=0.5: %v", a.cfg.PillPos)
 	}
-	a.dragPill(ui.InputEvent{Kind: ui.InputPointerDown, X: 20}, a.active, left, ww)
-	a.dragPill(ui.InputEvent{Kind: ui.InputPointerUp, X: 20}, a.active, left, ww)
+	a.dragPill(ptrEvent{Kind: ptrDown, X: 20}, a.active, left, ww)
+	a.dragPill(ptrEvent{Kind: ptrUp, X: 20}, a.active, left, ww)
 	if !a.tab().menuOpen {
 		t.Error("tap on fullscreen pill did not open session menu")
 	}
@@ -667,14 +669,44 @@ func TestModalHookKeyAndTabActivateCleanup(t *testing.T) {
 // Without the Win32 keyboard hook (macOS), the screen box takes typed text
 // itself; else printable keys never arrive as InputText.
 func TestSessionScreenTakesTextWithoutHook(t *testing.T) {
-	server, _ := fakeServer(t, 1, 64, 32)
+	sent := make(chan []byte, 1024)
+	server, _ := fakeServerWith(t, 1, 64, 32, func(r io.Reader) {
+		for {
+			b := make([]byte, 256)
+			n, err := r.Read(b)
+			if n > 0 {
+				sent <- b[:n]
+			}
+			if err != nil {
+				return
+			}
+		}
+	})
 	a := newTestApp(t)
 	a.winHooked = false
 	a.add(server)
 	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
-	a.tt.Press(400, 300)
-	a.tt.Release(400, 300)
+	a.tt.Press(ui.Point{X: 400, Y: 300}, 0)
+	a.tt.Release(ui.Point{X: 400, Y: 300})
+	// The window types into the session screen only as a text input,
+	// with input methods off.
 	if active, noIME := a.tt.TextInputActive(); !active || !noIME {
 		t.Errorf("text input active %v, without input method %v; want both true", active, noIME)
+	}
+	// What is typed reaches the session as key events.
+	a.tt.Type("h")
+	want := []byte{4, 1, 0, 0, 0, 0, 0, 'h'} // KeyEvent: down, keysym h
+	var stream []byte
+	deadline := time.After(10 * time.Second)
+	for !bytes.Contains(stream, want) {
+		select {
+		case b := <-sent:
+			stream = append(stream, b...)
+		case f := <-a.posted:
+			f()
+			a.tt.Frame()
+		case <-deadline:
+			t.Fatalf("no key event for the typed h; the client sent % x", stream)
+		}
 	}
 }

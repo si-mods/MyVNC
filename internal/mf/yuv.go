@@ -3,6 +3,7 @@
 package mf
 
 import (
+	"errors"
 	"image"
 	"runtime"
 	"sync"
@@ -207,6 +208,60 @@ func ycbcr444BiPlanarToRGBA(dst *image.RGBA, yp []byte, yPitch int, uv []byte, u
 			}
 		}
 	})
+}
+
+// copyNV12 copies the w x h bi-planar 4:2:0 picture yp, uv (CoreVideo
+// '420v'/'420f') into dst's three planes, splitting the interleaved CbCr.
+// It reuses dst's planes when they are large enough; it moves 1.5 bytes a
+// pixel, about 3 MB and well under a millisecond for 1920x1080.
+func copyNV12(dst *YUV420, yp []byte, yPitch int, uv []byte, uvPitch int, w, h int) {
+	cw, ch := (w+1)/2, (h+1)/2
+	dst.Width, dst.Height, dst.YStride, dst.CStride = w, h, w, cw
+	dst.Y = growBytes(dst.Y, w*h)
+	dst.Cb = growBytes(dst.Cb, cw*ch)
+	dst.Cr = growBytes(dst.Cr, cw*ch)
+	for y := range h {
+		copy(dst.Y[y*w:(y+1)*w], yp[y*yPitch:])
+	}
+	for y := range ch {
+		row := uv[y*uvPitch : y*uvPitch+2*cw]
+		cb := dst.Cb[y*cw : (y+1)*cw]
+		cr := dst.Cr[y*cw : (y+1)*cw]
+		for x := range cw {
+			cb[x], cr[x] = row[2*x], row[2*x+1]
+		}
+	}
+}
+
+// nv12Planes splits a contiguous NV12 buffer, rows pitch bytes apart, into
+// its Y and CbCr planes. The Y plane has frameH rows, or more when the
+// buffer's length shows the decoder aligned it; vis must lie in the planes.
+func nv12Planes(data []byte, pitch, frameH int, vis image.Rectangle) (yp, uv []byte, err error) {
+	if pitch <= 0 {
+		return nil, nil, errors.New("mf: NV12 buffer has no rows")
+	}
+	planeH := frameH
+	if h := len(data) * 2 / (3 * pitch); h >= vis.Max.Y && h < frameH+64 {
+		planeH = h
+	}
+	if pitch*planeH+pitch*((vis.Max.Y+1)/2) > len(data) {
+		return nil, nil, errors.New("mf: NV12 buffer is too small")
+	}
+	return data[:pitch*planeH], data[pitch*planeH:], nil
+}
+
+// copyNV12Area copies the area vis of the NV12 planes yp and uv, rows
+// pitch bytes apart, into dst. vis starts on even coordinates, as H.264
+// crops 4:2:0 pictures.
+func copyNV12Area(dst *YUV420, yp, uv []byte, pitch int, vis image.Rectangle) {
+	copyNV12(dst, yp[vis.Min.Y*pitch+vis.Min.X:], pitch, uv[vis.Min.Y/2*pitch+vis.Min.X&^1:], pitch, vis.Dx(), vis.Dy())
+}
+
+func growBytes(b []byte, n int) []byte {
+	if cap(b) < n {
+		return make([]byte, n)
+	}
+	return b[:n]
 }
 
 // bgraToRGBA converts packed 32-bit BGRA (CoreVideo 'BGRA') into dst.

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/internal/win32"
 	"github.com/si-mods/MyVNC/locales"
@@ -197,57 +198,62 @@ func rdpTabName(server string, c viewer.Computer) string {
 // editView is the Edit dialog of a saved computer: its friendly name,
 // connection settings, and for a Remote Desktop computer, its desktop size
 // and scale.
-func (a *app) editView(c *ui.Context, k *colors) {
-	comp := a.cfg.Computers[a.editFor]
-	title := comp.DisplayName()
-	if title == "" {
-		title = a.editFor
+func (a *app) editView(k *colors) {
+	title := func() string {
+		if title := a.cfg.Computers[a.editFor].DisplayName(); title != "" {
+			return title
+		}
+		return a.editFor
 	}
-	placeholder := comp.Name
-	if placeholder == "" {
-		placeholder = a.editFor
-	}
-	dialog(c, k, &a.editOpen, title, 420, func() {
-		ui.Text(c, title).FontSize(18).FontWeight(700).TextColor(k.text)
-		submit := false
-		isRDP := a.editForm.targetScheme() == viewer.SchemeRDP
-		a.editIsRDP = isRDP
-		ui.Scroll(c).Grow(1).MinHeight(0).Gap(12).Children(func() {
-			ui.Field(c, locales.ComputerName(), func() {
-				submit = ui.TextInput(c, &a.editForm.name).Placeholder(placeholder).AutoFocus().Submitted() || submit
+	// The password typed goes as the dialog closes.
+	open := a.dialogOpen(&a.editOpen, func() { a.editForm.pass = "" })
+	isRDP := func() bool { return a.editForm.targetScheme() == viewer.SchemeRDP }
+	dialog(k, open, a.str(title), 420, func() {
+		placeholder := a.cfg.Computers[a.editFor].Name
+		if placeholder == "" {
+			placeholder = a.editFor
+		}
+		submit := a.on(a.saveEdit)
+		ui.Watch(a.is(isRDP), func(rdp, _ bool) { a.editIsRDP = rdp })
+		ui.Text(title()).Style(s.FontSize(18), s.FontWeight(700), s.TextColor(k.text))
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(12)).Children(func() {
+			ui.Field(locales.ComputerName(), func() {
+				ui.TextInput(bind(a, &a.editForm.name)).Placeholder(placeholder).OnSubmit(submit).AutoFocus()
 			})
-			ui.Field(c, locales.Protocol(), func() {
-				selectValue(c, &a.editForm.proto, addProtocols, protocolName)
+			ui.Field(locales.Protocol(), func() {
+				selectOf(a, &a.editForm.proto, addProtocols, protocolName, nil)
 			})
-			ui.Field(c, locales.Server(), func() {
-				submit = ui.TextInput(c, &a.editForm.server).Placeholder(locales.ServerPlaceholder()).Submitted() || submit
+			ui.Field(locales.Server(), func() {
+				ui.TextInput(bind(a, &a.editForm.server)).Placeholder(locales.ServerPlaceholder()).OnSubmit(submit)
 			})
-			if isRDP || authKind(a.editForm.auth) != credVNC {
-				ui.Field(c, locales.Username(), func() {
-					ui.TextInput(c, &a.editForm.user).Placeholder(locales.UsernamePlaceholder())
+			a.show(func() bool { return isRDP() || authKind(a.editForm.auth) != credVNC }, func() {
+				ui.Field(locales.Username(), func() {
+					ui.TextInput(bind(a, &a.editForm.user)).Placeholder(locales.UsernamePlaceholder())
 				})
-			}
-			ui.Field(c, locales.Password(), func() {
-				in := ui.TextInput(c, &a.editForm.pass).Password()
-				if a.editForm.hasPass {
-					in.Placeholder(locales.KeepPassword())
-				}
-				submit = in.Submitted() || submit
 			})
-			if !isRDP {
-				ui.Field(c, locales.Authentication(), func() {
-					selectValue(c, &a.editForm.auth, authChoices, authName)
+			ui.Field(locales.Password(), func() {
+				ui.TextInput(bind(a, &a.editForm.pass)).Password(true).OnSubmit(submit).
+					Placeholder(a.str(func() string {
+						if a.editForm.hasPass {
+							return locales.KeepPassword()
+						}
+						return ""
+					}))
+			})
+			a.show(func() bool { return !isRDP() }, func() {
+				ui.Field(locales.Authentication(), func() {
+					selectOf(a, &a.editForm.auth, authChoices, authName, nil)
 				})
-			}
-			if switchRow(c, k, locales.RememberPassword(), &a.cfg.Remember) {
+			})
+			a.switchRow(k, locales.RememberPassword(), &a.cfg.Remember, func() {
 				a.applyRemember()
 				if !a.cfg.Remember {
 					a.editForm.hasPass = false
 				}
-			}
-			if isRDP {
-				ui.Field(c, locales.Resolution(), func() {
-					selectValue(c, &a.editForm.res, rdpResolutions, func(v string) string {
+			})
+			a.show(isRDP, func() {
+				ui.Field(locales.Resolution(), func() {
+					selectOf(a, &a.editForm.res, rdpResolutions, func(v string) string {
 						switch v {
 						case resFollow:
 							return locales.FollowWindow()
@@ -255,42 +261,37 @@ func (a *app) editView(c *ui.Context, k *colors) {
 							return locales.CustomSize()
 						}
 						return v
+					}, nil)
+				})
+				a.show(func() bool { return a.editForm.res == resCustom }, func() {
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Field(locales.SizeWidth(), func() { ui.TextInput(bind(a, &a.editForm.w)) })
+						ui.Field(locales.SizeHeight(), func() { ui.TextInput(bind(a, &a.editForm.h)) })
 					})
 				})
-				if a.editForm.res == resCustom {
-					ui.Row(c).Gap(8).Children(func() {
-						ui.Field(c, locales.SizeWidth(), func() { ui.TextInput(c, &a.editForm.w) })
-						ui.Field(c, locales.SizeHeight(), func() { ui.TextInput(c, &a.editForm.h) })
-					})
-				}
-				ui.Field(c, locales.DesktopScale(), func() {
-					selectValue(c, &a.editForm.zoom, rdpScales, func(v int) string {
+				ui.Field(locales.DesktopScale(), func() {
+					selectOf(a, &a.editForm.zoom, rdpScales, func(v int) string {
 						if v == 0 {
 							return locales.FollowThisPC()
 						}
 						return fmt.Sprintf("%d%%", v)
-					})
+					}, nil)
 				})
-				settingSwitch(c, k, locales.LocalScale(), locales.LocalScaleHint(), &a.editForm.local)
-			}
+				a.settingSwitch(k, locales.LocalScale(), locales.LocalScaleHint(), &a.editForm.local, nil)
+			})
 		})
-		if a.editErr != "" {
-			ui.Text(c, a.editErr).FontSize(12.5).TextColor(k.danger).Wrap()
-		}
-		ui.Text(c, locales.AppliesNextConnection()).FontSize(12).TextColor(k.textFaint).Wrap()
-		ui.Row(c).Gap(8).Justify(ui.End).Padding(4, 0, 0, 0).Children(func() {
-			if ui.Button(c, locales.Cancel()).Clicked() {
+		a.show(func() bool { return a.editErr != "" }, func() {
+			ui.Text(a.str(func() string { return a.editErr })).Style(s.FontSize(12.5), s.TextColor(k.danger))
+		})
+		ui.Text(locales.AppliesNextConnection()).Style(s.FontSize(12), s.TextColor(k.textFaint))
+		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
+			ui.Button(locales.Cancel()).OnClick(a.on(func() {
 				a.editForm.pass = ""
 				a.editOpen = false
-			}
-			if ui.PrimaryButton(c, locales.Save()).Clicked() || submit {
-				a.saveEdit()
-			}
+			}))
+			ui.PrimaryButton(locales.Save()).OnClick(submit)
 		})
 	})
-	if !a.editOpen && a.editForm.pass != "" {
-		a.editForm.pass = ""
-	}
 }
 
 // saveEdit keeps the dialog's choices for the computer, or shows why not.

@@ -2,7 +2,11 @@
 // switch does not react. SPDX-License-Identifier: GPL-2.0-or-later
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // fullscreenSession connects to a fake server and opens the session menu.
 func fullscreenSession(t *testing.T) (*testApp, *[]bool) {
@@ -73,7 +77,7 @@ func TestViewOnlyMenuSwitchToggles(t *testing.T) {
 		t.Error("cfg.ViewOnly still false after clicking its switch")
 	}
 	// The switch itself, right of its label in the popover, flips it back.
-	a.tt.ClickAt(r.X+r.W+12+18, r.Y+r.H/2)
+	a.tt.ClickAt(ui.Point{X: r.X + r.W + 12 + 18, Y: r.Y + r.H/2})
 	a.tt.Frame()
 	if a.cfg.ViewOnly {
 		t.Error("cfg.ViewOnly still true after clicking the switch")

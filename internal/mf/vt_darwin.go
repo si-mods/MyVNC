@@ -70,6 +70,7 @@ type vtOutputCallbackRecord struct {
 
 type vtAPI struct {
 	// CoreFoundation
+	cfRetain       func(cf uintptr) uintptr
 	cfRelease      func(cf uintptr)
 	cfEqual        func(a, b uintptr) bool
 	cfDictCreate   func(alloc uintptr, keys, values *uintptr, num int, keyCB, valCB uintptr) uintptr
@@ -105,6 +106,8 @@ type vtAPI struct {
 	cvCopyAttachment func(buf, key uintptr, mode *uint32) uintptr
 
 	keyPixelFormatType uintptr
+	keyIOSurfaceProps  uintptr
+	keyMetalCompatible uintptr
 	keyYCbCrMatrix     uintptr
 	matrixITU709       uintptr
 	matrixITU601       uintptr
@@ -190,6 +193,7 @@ func loadVT() (*vtAPI, error) {
 			fn   any
 			name string
 		}{
+			{cf, &a.cfRetain, "CFRetain"},
 			{cf, &a.cfRelease, "CFRelease"},
 			{cf, &a.cfEqual, "CFEqual"},
 			{cf, &a.cfDictCreate, "CFDictionaryCreate"},
@@ -263,6 +267,8 @@ func loadVT() (*vtAPI, error) {
 			{cf, &a.cfBoolTrue, "kCFBooleanTrue"},
 			{cf, &a.cfBoolFalse, "kCFBooleanFalse"},
 			{cv, &a.keyPixelFormatType, "kCVPixelBufferPixelFormatTypeKey"},
+			{cv, &a.keyIOSurfaceProps, "kCVPixelBufferIOSurfacePropertiesKey"},
+			{cv, &a.keyMetalCompatible, "kCVPixelBufferMetalCompatibilityKey"},
 			{cv, &a.keyYCbCrMatrix, "kCVImageBufferYCbCrMatrixKey"},
 			{cv, &a.matrixITU709, "kCVImageBufferYCbCrMatrix_ITU_R_709_2"},
 			{cv, &a.matrixITU601, "kCVImageBufferYCbCrMatrix_ITU_R_601_4"},
@@ -383,6 +389,11 @@ type vtDecoder struct {
 	// Parameter sets currently baked into formatDesc.
 	activePS [][]byte
 	is444    bool
+	// yuvOut: DecodeYUV uses the decoder, whose session then outputs 4:2:0
+	// in the range the SPS signals (fullRange), so VideoToolbox passes the
+	// samples through rather than converting them.
+	yuvOut    bool
+	fullRange bool
 
 	formatDesc uintptr
 	session    uintptr
@@ -398,6 +409,9 @@ type vtDecoder struct {
 	cbMu     sync.Mutex
 	cbFrames []Frame
 	cbErr    error
+	cbYUV    *YUV420       // DecodeYUV's destination; nil for RGBA
+	cbBuf    bool          // DecodeBuffer's: keep the pixel buffers
+	cbBufs   []PixelBuffer // retained by the callback for DecodeBuffer
 }
 
 func (d *vtDecoder) resetCB(hidden bool) {
@@ -481,6 +495,58 @@ func (d *vtDecoder) Decode(au []byte, t int64, hidden bool) ([]Frame, error) {
 	return all, nil
 }
 
+// DecodeYUV decodes au as Decode does and copies its picture into dst as
+// 4:2:0 planes.
+func (d *vtDecoder) DecodeYUV(au []byte, dst *YUV420) (bool, error) {
+	d.useYUV()
+	d.cbMu.Lock()
+	d.cbYUV = dst
+	d.cbMu.Unlock()
+	frames, err := d.Decode(au, 0, false)
+	d.cbMu.Lock()
+	d.cbYUV = nil
+	d.cbMu.Unlock()
+	return len(frames) > 0, err
+}
+
+// DecodeBuffer decodes au as Decode does and returns its picture's pixel
+// buffer, retained, without copying its planes.
+func (d *vtDecoder) DecodeBuffer(au []byte) (PixelBuffer, bool, error) {
+	d.useYUV()
+	d.cbMu.Lock()
+	d.cbBuf = true
+	d.cbMu.Unlock()
+	_, err := d.Decode(au, 0, false)
+	d.cbMu.Lock()
+	bufs := d.cbBufs
+	d.cbBuf, d.cbBufs = false, nil
+	d.cbMu.Unlock()
+	if err != nil || len(bufs) == 0 {
+		for _, b := range bufs {
+			d.api.cfRelease(b.Ref)
+		}
+		return PixelBuffer{}, false, err
+	}
+	// One unit gives one picture; should more come, the last is it.
+	for _, b := range bufs[:len(bufs)-1] {
+		d.api.cfRelease(b.Ref)
+	}
+	return bufs[len(bufs)-1], true, nil
+}
+
+// useYUV has the session output 4:2:0 as the stream codes it, for
+// DecodeYUV and DecodeBuffer, in buffers Metal reads (IOSurfaces).
+func (d *vtDecoder) useYUV() {
+	if !d.yuvOut {
+		d.yuvOut = true
+		if d.session != 0 {
+			pool := d.api.poolPush()
+			d.closeSession() // the next unit opens one with 4:2:0 output
+			d.api.poolPop(pool)
+		}
+	}
+}
+
 func (d *vtDecoder) decodeUnit(nals [][]byte, t int64, hidden bool) ([]Frame, error) {
 	var (
 		newVPS, newSPS, newPPS [][]byte
@@ -536,6 +602,7 @@ func (d *vtDecoder) decodeUnit(nals [][]byte, t int64, hidden bool) ([]Frame, er
 			d.is444 = p == ProfileHEVCMain444 || p == ProfileHEVCMain10444 || p == ProfileHEVCSCC
 		} else {
 			d.is444 = h264Profile(newSPS[0]) == ProfileH264Ext
+			d.fullRange = h264FullRange(newSPS[0])
 		}
 	}
 	if len(newPPS) > 0 {
@@ -596,6 +663,11 @@ func (d *vtDecoder) decodeUnit(nals [][]byte, t int64, hidden bool) ([]Frame, er
 	if st := d.api.vtDecodeFrame(d.session, sampleBuf, 0, uintptr(t), &infoFlags); st != 0 {
 		d.takeCB()
 		return nil, fmt.Errorf("mf: VTDecompressionSessionDecodeFrame failed (OSStatus %d)", st)
+	}
+	if d.yuvOut {
+		// DecodeYUV's callers need the picture now: should VideoToolbox
+		// have deferred it, wait for it. VideoToolbox bounds the wait.
+		d.api.vtWaitForAsync(d.session)
 	}
 
 	return d.takeCB()
@@ -706,9 +778,14 @@ func (d *vtDecoder) createSession(fd uintptr) (uintptr, []string, error) {
 	// preserves native chroma (4:4:4 vs 4:2:0) and avoids wasted conversion
 	// on DecodeHidden frames, with BGRA as universal fallback.
 	var fmts []uint32
-	if d.is444 {
+	switch {
+	case d.yuvOut && d.fullRange:
+		fmts = []uint32{cvPixFmt420f, cvPixFmt420v}
+	case d.yuvOut:
+		fmts = []uint32{cvPixFmt420v, cvPixFmt420f}
+	case d.is444:
 		fmts = []uint32{cvPixFmt444f, cvPixFmt444v, cvPixFmt32BGRA}
-	} else {
+	default:
 		fmts = []uint32{cvPixFmt420f, cvPixFmt420v, cvPixFmt32BGRA}
 	}
 	offered := make([]string, len(fmts))
@@ -737,9 +814,19 @@ func (d *vtDecoder) createSession(fd uintptr) (uintptr, []string, error) {
 	}
 	defer d.api.cfRelease(fmtArray)
 
-	dstKey := d.api.keyPixelFormatType
-	dstVal := fmtArray
-	dstAttrs := d.api.cfDictCreate(0, &dstKey, &dstVal, 1, d.api.cfDictKeyCB, d.api.cfDictValCB)
+	dstKeys := []uintptr{d.api.keyPixelFormatType}
+	dstVals := []uintptr{fmtArray}
+	if d.yuvOut {
+		// Pictures for the GPU (DecodeBuffer): in IOSurfaces Metal reads.
+		ioProps := d.api.cfDictCreate(0, nil, nil, 0, d.api.cfDictKeyCB, d.api.cfDictValCB)
+		if ioProps == 0 {
+			return 0, nil, errors.New("mf: CFDictionaryCreate(IOSurfaceProperties) failed")
+		}
+		defer d.api.cfRelease(ioProps)
+		dstKeys = append(dstKeys, d.api.keyIOSurfaceProps, d.api.keyMetalCompatible)
+		dstVals = append(dstVals, ioProps, d.api.cfBoolTrue)
+	}
+	dstAttrs := d.api.cfDictCreate(0, &dstKeys[0], &dstVals[0], len(dstKeys), d.api.cfDictKeyCB, d.api.cfDictValCB)
 	if dstAttrs == 0 {
 		return 0, nil, errors.New("mf: CFDictionaryCreate(dstAttrs) failed")
 	}
@@ -795,6 +882,40 @@ func vtOutputCallback(refCon, srcRefCon uintptr, status int32, infoFlags uint32,
 	}
 
 	frameTime := int64(srcRefCon)
+	d.cbMu.Lock()
+	yuv, keep := d.cbYUV, d.cbBuf
+	d.cbMu.Unlock()
+	if keep {
+		// imageBuf is VideoToolbox's only during the call: retain it.
+		b, output, err := d.api.yuvBuffer(imageBuf)
+		d.cbMu.Lock()
+		if err != nil {
+			if d.cbErr == nil {
+				d.cbErr = err
+			}
+		} else {
+			d.api.cfRetain(imageBuf)
+			d.info.Output = output
+			d.cbBufs = append(d.cbBufs, b)
+			d.cbFrames = append(d.cbFrames, Frame{Time: frameTime})
+		}
+		d.cbMu.Unlock()
+		return
+	}
+	if yuv != nil {
+		output, err := d.extractYUV(imageBuf, yuv)
+		d.cbMu.Lock()
+		if err != nil {
+			if d.cbErr == nil {
+				d.cbErr = err
+			}
+		} else {
+			d.info.Output = output
+			d.cbFrames = append(d.cbFrames, Frame{Time: frameTime})
+		}
+		d.cbMu.Unlock()
+		return
+	}
 	if d.hidden.Load() {
 		d.cbMu.Lock()
 		d.cbFrames = append(d.cbFrames, Frame{Time: frameTime})
@@ -882,6 +1003,55 @@ func (d *vtDecoder) extractImage(pixelBuf uintptr) (*image.RGBA, string, error) 
 	default:
 		return nil, "", fmt.Errorf("mf: unsupported CoreVideo pixel format %s", outName)
 	}
+}
+
+// extractYUV copies a 4:2:0 pixel buffer's planes into dst.
+func (d *vtDecoder) extractYUV(pixelBuf uintptr, dst *YUV420) (string, error) {
+	return d.api.readYUV(pixelBuf, dst)
+}
+
+// yuvBuffer checks that pixelBuf holds a 4:2:0 picture, bi-planar, and
+// returns it as a PixelBuffer, not retained, with its pixel format.
+func (a *vtAPI) yuvBuffer(pixelBuf uintptr) (PixelBuffer, string, error) {
+	pixFmt := a.cvGetPixelFormat(pixelBuf)
+	name := vtFourCC(pixFmt)
+	if pixFmt != cvPixFmt420v && pixFmt != cvPixFmt420f {
+		return PixelBuffer{}, name, fmt.Errorf("mf: VideoToolbox gave %s, not 4:2:0 YCbCr", name)
+	}
+	w := int(a.cvGetWidth(pixelBuf))
+	h := int(a.cvGetHeight(pixelBuf))
+	if w <= 0 || h <= 0 || !a.cvIsPlanar(pixelBuf) || a.cvGetPlaneCount(pixelBuf) < 2 {
+		return PixelBuffer{}, name, fmt.Errorf("mf: invalid %s buffer %dx%d", name, w, h)
+	}
+	return PixelBuffer{Ref: pixelBuf, Width: w, Height: h}, name, nil
+}
+
+// readYUV copies a 4:2:0 pixel buffer's planes into dst, locked for
+// reading meanwhile.
+func (a *vtAPI) readYUV(pixelBuf uintptr, dst *YUV420) (string, error) {
+	if rc := a.cvLockBase(pixelBuf, cvPixelBufferLockReadOnly); rc != 0 {
+		return "", fmt.Errorf("mf: CVPixelBufferLockBaseAddress failed (%d)", rc)
+	}
+	defer a.cvUnlockBase(pixelBuf, cvPixelBufferLockReadOnly)
+
+	b, name, err := a.yuvBuffer(pixelBuf)
+	if err != nil {
+		return name, err
+	}
+	w, h := b.Width, b.Height
+	yBase := a.cvGetPlaneBase(pixelBuf, 0)
+	uvBase := a.cvGetPlaneBase(pixelBuf, 1)
+	yPitch := int(a.cvGetPlaneBPR(pixelBuf, 0))
+	uvPitch := int(a.cvGetPlaneBPR(pixelBuf, 1))
+	yH := int(a.cvGetPlaneHeight(pixelBuf, 0))
+	uvH := int(a.cvGetPlaneHeight(pixelBuf, 1))
+	if yBase == 0 || uvBase == 0 || yPitch < w || yH < h || uvPitch < (w+1)&^1 || uvH < (h+1)/2 {
+		return "", fmt.Errorf("mf: invalid YCbCr planes for %s", name)
+	}
+	yp := unsafe.Slice((*byte)(vtNative(yBase)), yPitch*yH)
+	uv := unsafe.Slice((*byte)(vtNative(uvBase)), uvPitch*uvH)
+	copyNV12(dst, yp, yPitch, uv, uvPitch, w, h)
+	return name, nil
 }
 
 func (d *vtDecoder) isBT709(pixelBuf uintptr) bool {

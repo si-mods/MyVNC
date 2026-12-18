@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/locales"
 )
@@ -24,21 +24,25 @@ const (
 var ownControls = runtime.GOOS == "windows"
 
 // closeRed is the face of the close button under the pointer: Windows 11's.
-var closeRed = ui.Hex("#c42b1c")
+var closeRed = s.Hex("#c42b1c")
 
 // titleBar draws a title bar that drags the window: fn's elements, then
 // the window's controls.
-func (a *app) titleBar(c *ui.Context, k *colors, fn func()) {
-	bar := c.TitleBar()
-	left := bar.Left
-	if left == 0 {
-		left = 12 // in full screen, or beside no controls
-	} else {
-		left += 14
-	}
-	ui.Row(c).Height(titleH).Shrink(0).Padding(0, max(bar.Right, 8), 0, left).Gap(10).AlignItems(ui.Center).DragWindow().Children(func() {
+func (a *app) titleBar(k *colors, fn func()) {
+	bar := ui.Current().TitleBar()
+	ui.Row().Style(s.Height(titleH), s.NoShrink(true), s.Gap(10), s.Align(s.Center),
+		s.Padding(func() s.Edges {
+			b := bar.Get()
+			left := b.Left
+			if left == 0 {
+				left = 12 // in full screen, or beside no controls
+			} else {
+				left += 14
+			}
+			return s.Pad(0, max(b.Right, 8), 0, left)
+		})).DragWindow().Children(func() {
 		fn()
-		windowControls(c, k, a.win, a.rdpShown())
+		a.windowControls(k)
 	})
 }
 
@@ -51,21 +55,19 @@ func (a *app) rdpShown() bool {
 // barTip is e's tooltip in the title bar. Under the title bar a Remote
 // Desktop control, a native window, would cover it: then it goes beside
 // e, before it or, with after, after it.
-func barTip(c *ui.Context, e ui.Element, s string, beside, after bool) ui.Element {
+func barTip[V ui.StringValue](e ui.Element, text V, beside, after bool) ui.Element {
 	if !beside {
-		return e.Tooltip(s)
+		return e.Tooltip(text)
 	}
-	e.Description(s)
-	t := c.Theme()
-	ui.TooltipBase(c, e, func(tip ui.Element) {
-		if after {
-			tip.AttachTo(e, ui.AnchorEnd, ui.AnchorStart).MarginStart(6)
-		} else {
-			tip.AttachTo(e, ui.AnchorStart, ui.AnchorEnd).MarginEnd(6)
+	e.Description(text)
+	ui.TooltipBase(e, text, func(tip ui.Element) {
+		place := s.Of(s.Attach(s.AnchorEnd, s.AnchorStart), s.MarginStart(6))
+		if !after {
+			place = s.Of(s.Attach(s.AnchorStart, s.AnchorEnd), s.MarginEnd(6))
 		}
-		tip.Padding(5, 8).Radius(5).Background(t.Inverse).TextColor(t.InverseText).FontSize(12).
-			Shadow(0, 2, 8, 0, ui.RGBA(0, 0, 0, 0.2))
-		tip.Children(func() { ui.Text(c, s) })
+		tip.Style(place, s.Padding(5, 8), s.Radius(5), s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText), s.FontSize(12),
+			s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)}))
+		ui.Text(text)
 	})
 	return e
 }
@@ -73,106 +75,84 @@ func barTip(c *ui.Context, e ui.Element, s string, beside, after bool) ui.Elemen
 // windowControls draws the buttons that minimize, maximize and close the
 // window, when it has none of its own; close's face turns red, as
 // Windows has it.
-func windowControls(c *ui.Context, k *colors, win *mygo.Window, beside bool) {
-	if !ownControls || win == nil || win.IsFullScreen() {
+func (a *app) windowControls(k *colors) {
+	win := a.win
+	if !ownControls || win == nil {
 		return
 	}
-	maximized := win.IsMaximized()
-	ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Box(c).Size(1, 16).Margin(0, 6).Background(k.tabSep)
-		if barTip(c, iconButton(c, k, "minus", locales.WindowMinimize(), 30, 16), locales.WindowMinimize(), beside, false).Clicked() {
-			win.Minimize()
-		}
-		glyph, label := "square", locales.WindowMaximize()
-		if maximized {
-			glyph, label = "copy", locales.WindowRestore()
-		}
-		// MaximizeButton shows Windows 11's snap layouts over the button.
-		if barTip(c, iconButton(c, k, glyph, label, 30, 13), label, beside, false).MaximizeButton().Clicked() {
-			if maximized {
-				win.Unmaximize()
-			} else {
-				win.Maximize()
-			}
-		}
-		b := ui.ButtonBase(c).Size(30, 30).Shrink(0).Center().Radius(30 / 2.6).Cursor(ui.CursorPointer).Role(ui.RoleButton).
-			Label(locales.WindowClose())
-		barTip(c, b, locales.WindowClose(), beside, false)
-		col := k.iconMuted
-		if b.Pressed() {
-			b.Background(closeRed.Alpha(0.8))
-			col = ui.Hex("#ffffff")
-		} else if b.Hovered() || b.FocusVisible() {
-			b.Background(closeRed)
-			col = ui.Hex("#ffffff")
-		}
-		b.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
-		b.Children(func() {
-			ui.Icon(c, icon("x")).Size(17, 17).TextColor(col)
+	beside := a.rdpShown()
+	a.show(func() bool { return !win.IsFullScreen() }, func() {
+		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Box().Style(s.Width(1), s.Height(16), s.Margin(0, 6), s.Background(k.tabSep))
+			barTip(iconButton(k, "minus", locales.WindowMinimize(), 30, 16), locales.WindowMinimize(), beside, false).OnClick(win.Minimize)
+			keyed(a, win.IsMaximized, func(maximized bool) {
+				glyph, label := "square", locales.WindowMaximize()
+				if maximized {
+					glyph, label = "copy", locales.WindowRestore()
+				}
+				// MaximizeButton shows Windows 11's snap layouts over the button.
+				barTip(iconButton(k, glyph, label, 30, 13), label, beside, false).MaximizeButton().OnClick(a.on(func() {
+					if maximized {
+						win.Unmaximize()
+					} else {
+						win.Maximize()
+					}
+				}))
+			})
+			white := s.TextColor(s.Hex("#ffffff"))
+			b := ui.ButtonBase().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(30/2.6),
+				s.Cursor(s.CursorPointer), s.TextColor(k.iconMuted),
+				s.Hover(s.Background(closeRed), white), s.FocusVisible(s.Background(closeRed), white),
+				s.Pressed(s.Background(closeRed.Alpha(0.8)), white), colorsAnim(130)).
+				Role(ui.RoleButton).Label(locales.WindowClose())
+			barTip(b, locales.WindowClose(), beside, false)
+			b.Children(func() {
+				ui.Icon(icon("x")).Style(s.Width(17), s.Height(17))
+			})
+			b.OnClick(win.Close)
 		})
-		if b.Clicked() {
-			win.Close()
-		}
 	})
+}
+
+// buttonStates are the hover, press and focus looks of the app's borderless
+// buttons.
+func buttonStates(k *colors) s.Attr {
+	return s.Of(s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)), s.Pressed(s.Background(k.pressed)))
 }
 
 // iconButton is a borderless, keyboard-accessible button of an icon, with a
 // calm hover, press, and focus state; label names it for screen readers.
-func iconButton(c *ui.Context, k *colors, name, label string, size, iconSize float32) ui.Element {
-	b := ui.ButtonBase(c).Size(size, size).Shrink(0).Center().Radius(size / 2.6).
-		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(label)
-	switch {
-	case b.Pressed():
-		b.Background(k.pressed)
-	case b.Hovered() || b.FocusVisible():
-		b.Background(k.hover)
-	}
-	b.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
-	col := k.iconMuted
-	if b.Hovered() || b.Pressed() || b.FocusVisible() {
-		col = k.text
-	}
+func iconButton(k *colors, name, label string, size, iconSize float32) ui.Element {
+	b := ui.ButtonBase().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(size/2.6),
+		s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130)).
+		Role(ui.RoleButton).Label(label).Group()
 	b.Children(func() {
-		ui.Icon(c, icon(name)).Size(iconSize, iconSize).TextColor(col)
+		ui.Icon(icon(name)).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(k.iconMuted),
+			s.GroupHover(s.TextColor(k.text)), s.GroupPressed(s.TextColor(k.text)), s.GroupFocusWithin(s.TextColor(k.text)))
 	})
 	return b
 }
 
 // sessionToolButton is a compact, tactile icon button for the session title
 // bar with an active accent tint, keyboard focus support, and tooltip.
-func sessionToolButton(c *ui.Context, iconName, label, tip string, active bool, onClick func()) ui.Element {
-	k := colorsOf(c)
-	b := ui.ButtonBase(c).Size(30, 30).Shrink(0).Center().Radius(9).
-		Cursor(ui.CursorPointer).Role(ui.RoleButton).Label(label)
-	if tip == "" {
-		tip = label
-	}
-	if tip != "" {
+func sessionToolButton[V ui.StringValue](iconName string, label, tip V, active func() bool, onClick func()) ui.Element {
+	k := colorsOf()
+	b := ui.ButtonBase().Role(ui.RoleButton).Label(label).Group()
+	if t, ok := any(tip).(string); !ok || t != "" {
 		b.Tooltip(tip)
-	}
-	var bg, border, fg ui.Color
-	if active {
-		t := toneOf(c, toneAccent)
-		bg, border, fg = t.bg, t.border, t.fg
-		switch {
-		case b.Pressed():
-			bg = bg.MixOklab(k.accent, 0.24)
-		case b.Hovered() || b.FocusVisible():
-			bg = bg.MixOklab(k.accent, 0.12)
-		}
 	} else {
-		fg = k.iconMuted
-		switch {
-		case b.Pressed():
-			bg, fg = k.pressed, k.text
-		case b.Hovered() || b.FocusVisible():
-			bg, fg = k.hover, k.text
-		}
+		b.Tooltip(label)
 	}
-	b.Background(bg).Border(1, border).Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
+	t := toneOf(toneAccent)
+	b.Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(9),
+		s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(s.Transparent), buttonStates(k), colorsAnim(130),
+		s.When(active, s.Background(t.bg), s.BorderColor(t.border),
+			s.Hover(s.Background(toolHover)), s.FocusVisible(s.Background(toolHover)), s.Pressed(s.Background(toolPressed))))
 	b.Children(func() {
 		if iconName != "" {
-			ui.Icon(c, icon(iconName)).Size(16, 16).TextColor(fg)
+			ui.Icon(icon(iconName)).Style(s.Width(16), s.Height(16), s.TextColor(k.iconMuted),
+				s.GroupHover(s.TextColor(k.text)), s.GroupPressed(s.TextColor(k.text)), s.GroupFocusWithin(s.TextColor(k.text)),
+				s.When(active, s.TextColor(t.fg), s.GroupHover(s.TextColor(t.fg)), s.GroupPressed(s.TextColor(t.fg)), s.GroupFocusWithin(s.TextColor(t.fg))))
 		}
 	})
 	if onClick != nil {
@@ -181,107 +161,107 @@ func sessionToolButton(c *ui.Context, iconName, label, tip string, active bool, 
 	return b
 }
 
+// The faces of an active session tool button under the pointer and
+// pressed: its accent tint mixed toward the accent.
+var (
+	toolHover   = toneOf(toneAccent).bg.MixOklab(colorsOf().accent, 0.12)
+	toolPressed = toneOf(toneAccent).bg.MixOklab(colorsOf().accent, 0.24)
+)
+
 // pillBadge draws a crisp, compact semantic status pill (for protocol tags,
 // View only, Ungrabbed, and similar compact indicators).
-func pillBadge(c *ui.Context, iconName, label string, tone badgeTone) ui.Element {
-	t := toneOf(c, tone)
-	el := ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(5).Padding(2.5, 8).Radius(999).
-		Background(t.bg).Border(1, t.border).
-		Transition(ui.ElementTransition{Colors: true, Duration: 150 * time.Millisecond})
+func pillBadge(iconName, label string, tone badgeTone) ui.Element {
+	t := toneOf(tone)
+	el := ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(5), s.Padding(2.5, 8), s.Radius(999), s.Background(t.bg),
+		s.BorderWidth(1), s.BorderColor(t.border), colorsAnim(150))
 	el.Children(func() {
 		if iconName != "" {
-			ui.Icon(c, icon(iconName)).Size(12, 12).TextColor(t.fg).Shrink(0)
+			ui.Icon(icon(iconName)).Style(s.Width(12), s.Height(12), s.TextColor(t.fg), s.NoShrink(true))
 		}
 		if label != "" {
-			ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(t.fg).SingleLine()
+			ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(t.fg), s.SingleLine(true))
 		}
 	})
 	return el
 }
 
-// card gives e the look of a card: translucent white on the gradient.
-func card(e ui.Element, k *colors) ui.Element {
-	return e.Radius(cardR).Background(k.card).Border(1, k.cardBorder).
-		Shadow(0, 1, 2, 0, k.shadow).Shadow(0, 6, 22, -2, k.shadow)
+// cardLook is the look of a card: translucent white on the gradient.
+func cardLook(k *colors) s.Attr {
+	return s.Of(s.Radius(cardR), s.Background(k.card), s.BorderWidth(1), s.BorderColor(k.cardBorder),
+		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}, s.BoxShadow{Y: 6, Blur: 22, Spread: -2, Color: k.shadow}))
 }
+
+// card gives e the look of a card.
+func card(e ui.Element, k *colors) ui.Element { return e.Style(cardLook(k)) }
 
 // hoverCard gives e the look of a clickable card, which rises under the
 // pointer and settles when pressed.
 func hoverCard(e ui.Element, k *colors) ui.Element {
-	card(e, k)
-	switch {
-	case e.Pressed():
-		e.Background(k.cardFocused).Border(1, k.cardBorderFocused).Shadow(0, 1, 2, 0, k.shadow)
-	case e.Hovered() || e.FocusVisible():
-		e.Background(k.cardFocused).Border(1, k.cardBorderFocused).Shadow(0, 8, 26, -2, k.shadowFocused)
-	}
-	return e.Transition(ui.ElementTransition{Colors: true, Shadows: true, Duration: 160 * time.Millisecond})
+	up := s.Of(s.Background(k.cardFocused), s.BorderColor(k.cardBorderFocused),
+		s.Shadow(s.BoxShadow{Y: 8, Blur: 26, Spread: -2, Color: k.shadowFocused}))
+	return card(e, k).Style(s.Hover(up), s.FocusVisible(up),
+		s.Pressed(s.Background(k.cardFocused), s.BorderColor(k.cardBorderFocused), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow})),
+		ui.Animate(&ui.Transition{Colors: true, Shadow: true, Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}}))
 }
 
 // panelLook gives e the look of a popover's or dialog's panel.
 func panelLook(e ui.Element, k *colors) ui.Element {
-	return e.Radius(14).Background(k.panel).Border(1, k.panelBorder).Shadow(0, 12, 32, 0, k.shadowFocused)
+	return e.Style(s.Radius(14), s.Background(k.panel), s.BorderWidth(1), s.BorderColor(k.panelBorder),
+		s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: k.shadowFocused}))
 }
 
 // textButton is a borderless button of text in the accent color, as a
 // banner's or a transfer's.
-func textButton(c *ui.Context, k *colors, label string) ui.Element {
-	b := ui.ButtonBase(c).Label(label).Padding(4, 10).Radius(8).Shrink(0).Cursor(ui.CursorPointer)
-	if b.Pressed() {
-		b.Background(k.pressed)
-	} else if b.Hovered() || b.FocusVisible() {
-		b.Background(k.hover)
-	}
-	b.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
+func textButton(k *colors, label string) ui.Element {
+	b := ui.ButtonBase().Label(label).Style(s.Padding(4, 10), s.Radius(8), s.NoShrink(true), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130))
 	b.Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(k.accent).SingleLine()
+		ui.Text(label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
 	})
 	return b
 }
 
 // menuItem is a row of the session panel that does something: an icon
 // and its label, in color when it is not the text's.
-func menuItem(c *ui.Context, k *colors, glyph, label string, color ui.Color) ui.Element {
-	b := ui.ButtonBase(c).Label(label).Padding(7, 10).Radius(9).Gap(10).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	if b.Pressed() {
-		b.Background(k.pressed)
-	} else if b.Hovered() || b.FocusVisible() {
-		b.Background(k.hover)
-	}
-	b.Transition(ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond})
-	if color.A == 0 {
+func menuItem(k *colors, glyph, label string, color s.Color) ui.Element {
+	b := ui.ButtonBase().Label(label).Style(s.Direction(s.Horizontal), s.Padding(7, 10), s.Radius(9), s.Gap(10), s.Align(s.Center),
+		s.Justify(s.Start), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130))
+	if !color.IsSet() {
 		color = k.text
 	}
 	b.Children(func() {
-		ui.Icon(c, icon(glyph)).Size(16, 16).TextColor(color)
-		ui.Text(c, label).FontSize(13.5).TextColor(color).Grow(1).MinWidth(0)
+		ui.Icon(icon(glyph)).Style(s.Width(16), s.Height(16), s.TextColor(color))
+		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(color), s.Grow(1), s.MinWidth(0))
 	})
 	return b
 }
 
-// switchRow is a label beside a switch bound to v; a click anywhere on
-// the row flips it. It reports whether this build flipped it.
-func switchRow(c *ui.Context, k *colors, label string, v *bool) bool {
-	row := ui.Row(c).Gap(12).Padding(5, 2).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-	changed := false
-	row.Children(func() {
-		ui.Text(c, label).FontSize(13.5).TextColor(k.text).Grow(1).MinWidth(0).Wrap()
-		changed = ui.Switch(c, v).Label(label).Changed()
-	})
-	if !changed && row.Clicked() {
-		*v = !*v
-		changed = true
+// switchRow is a label beside a switch bound to *v; a click anywhere on
+// the row flips it. changed runs after the user flips it.
+func (a *app) switchRow(k *colors, label string, v *bool, changed func()) {
+	on := bind(a, v)
+	flipped := func() {
+		*v = on.Peek()
+		if changed != nil {
+			changed()
+		}
+		a.bump()
 	}
-	return changed
+	row := ui.Row().Style(s.Gap(12), s.Padding(5, 2), s.Align(s.Center), s.Cursor(s.CursorPointer))
+	row.Children(func() {
+		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+		ui.Switch(on, "").Label(label).OnChange(flipped)
+	})
+	row.OnClick(func() {
+		on.Set(!on.Peek())
+		flipped()
+	})
 }
 
 // banner is a message on a card, its color's dot before it, and a button.
-func banner(c *ui.Context, k *colors, color ui.Color, text, button string, act func()) {
-	panelLook(ui.Row(c).Gap(10).Padding(8, 8, 8, 14).AlignItems(ui.Center), k).Radius(cardR).Children(func() {
-		ui.Box(c).Size(8, 8).Radius(4).Background(color).Shrink(0)
-		ui.Text(c, text).FontSize(13).TextColor(k.text).Wrap().Grow(1).MinWidth(0)
-		if textButton(c, k, button).Clicked() {
-			act()
-		}
+func banner[V ui.StringValue](k *colors, color s.Color, text V, button string, act func()) {
+	panelLook(ui.Row().Style(s.Gap(10), s.Padding(8, 8, 8, 14), s.Align(s.Center)), k).Style(s.Radius(cardR)).Children(func() {
+		ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(color), s.NoShrink(true))
+		ui.Text(text).Style(s.FontSize(13), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+		textButton(k, button).OnClick(act)
 	})
 }

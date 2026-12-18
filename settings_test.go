@@ -32,7 +32,7 @@ func TestSettingsMCPSwitch(t *testing.T) {
 		t.Fatalf("no switch row; texts %q", a.tt.Texts())
 	}
 	for _, want := range []bool{true, false} {
-		a.tt.ClickAt(r.X+r.W+20, r.Y+r.H/2)
+		a.tt.ClickAt(ui.Point{X: r.X + r.W + 20, Y: r.Y + r.H/2})
 		a.tt.Frame()
 		saved, err := viewer.LoadConfig(path)
 		if a.cfg.MCPEnabled != want || saved.MCPEnabled != want || err != nil {
@@ -45,7 +45,7 @@ func TestSettingsMCPSwitch(t *testing.T) {
 // collapsible Advanced section, Custom preset detection, and HP/encoding sync.
 func TestSettingsVideoControls(t *testing.T) {
 	a := newTestApp(t)
-	a.tt.SetSize(900, 900)
+	a.tt.Resize(900, 900)
 	a.tt.Frame()
 	if err := a.tt.Click("Settings"); err != nil {
 		t.Fatal(err)

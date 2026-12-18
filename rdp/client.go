@@ -24,7 +24,11 @@ import (
 // support the MS-RDPEDISP display control channel.
 var ErrNoDynamicResize = errors.New("rdp: server does not support dynamic display resize")
 
-// Handler receives decoded desktop updates and session events on Run's goroutine.
+// Handler receives decoded desktop updates and session events. Cursor, Bell,
+// Clipboard and Name come on Run's goroutine. Resize, Updated, UpdateDone
+// and VideoFrame (VideoFrameHandler) come on Run's goroutine or, for the
+// graphics pipeline, on the goroutine that decodes it, never two at once;
+// they can overlap the other four.
 type Handler interface {
 	Resize(w, h int)
 	Updated(r image.Rectangle)
@@ -101,6 +105,7 @@ type Client struct {
 	framesToAck   []uint32
 	insideFrame   bool
 	dirtyCount    int
+	pendingSince  time.Time // first unflushed update outside a frame; zero when none
 	lastErrorInfo uint32
 	channelChunks map[uint16][]byte
 
@@ -109,10 +114,14 @@ type Client struct {
 	mouse     rdpMouse
 	clipboard *clipboardChannel
 	dynvc     *dynamicChannels
+	gfx       *gfxPipeline // the graphics goroutine's while Run runs (gfx_worker.go)
+	gfxDecomp gfxDecompressor
+	gfxW      *gfxWorker // set while Run runs
 	closed    atomic.Bool
 
 	bytesRecv atomic.Int64
 	decodeNs  atomic.Int64
+	gfxStats  gfxCounters
 }
 
 // Dial connects to addr, negotiates TLS/CredSSP, completes MCS and capability
@@ -577,12 +586,21 @@ func (c *Client) connectMCS(onPhase func(string)) error {
 	return nil
 }
 
-// Run reads and dispatches server updates until Close is called or an error occurs.
+// Run reads and dispatches server updates until Close is called or an error
+// occurs. The graphics pipeline decodes on a goroutine Run starts and ends.
 func (c *Client) Run() error {
+	w := c.startGFXWorker()
+	defer func() {
+		c.stopGFXWorker(w)
+		c.releaseGFX()
+	}()
 	for {
 		if err := c.readAndDispatchOne(); err != nil {
 			if c.closed.Load() {
 				return nil
+			}
+			if werr := c.gfxFailure(); werr != nil {
+				return werr
 			}
 			if errors.Is(err, ErrConnectionClosed) && c.lastErrorInfo != 0 {
 				return &EndedError{Reason: c.lastErrorInfo}
@@ -611,9 +629,7 @@ func (c *Client) readAndDispatchOne() error {
 				return err
 			}
 		}
-		if c.state == stateActive && !c.insideFrame && c.dirtyCount > 0 {
-			c.flushUpdates()
-		}
+		c.scheduleFlush()
 	case frameTPKT:
 		payload, err := parseX224Data(frame.body)
 		if err != nil {
@@ -681,6 +697,7 @@ func (c *Client) handleIO(data []byte) error {
 }
 
 func (c *Client) confirmActive(shareID uint32, caps serverCapabilities) error {
+	c.gfxIdle() // the framebuffer can be replaced below
 	c.writeMu.Lock()
 	c.shareID = shareID
 	c.srvCaps = caps
@@ -707,6 +724,10 @@ func (c *Client) confirmActive(shareID uint32, caps serverCapabilities) error {
 		return err
 	}
 
+	// Present coalesced updates before the framebuffer can be replaced.
+	if !c.pendingSince.IsZero() {
+		c.flushUpdates()
+	}
 	if c.fb == nil || c.fb.Rect.Dx() != w || c.fb.Rect.Dy() != h {
 		c.fb = image.NewRGBA(image.Rect(0, 0, w, h))
 		if c.handler != nil {
@@ -732,9 +753,7 @@ func (c *Client) handleShareData(dataType byte, body []byte) error {
 		if err := c.applyUpdate(u); err != nil {
 			return err
 		}
-		if c.state == stateActive && !c.insideFrame && c.dirtyCount > 0 {
-			c.flushUpdates()
-		}
+		c.scheduleFlush()
 	case shareDataPointer:
 		u, err := parseSlowPathPointer(body)
 		if err != nil {
@@ -757,6 +776,7 @@ func (c *Client) handleShareData(dataType byte, body []byte) error {
 func (c *Client) applyUpdate(u outputUpdate) error {
 	switch u.kind {
 	case updBitmaps:
+		c.gfxIdle()
 		if c.fb == nil {
 			return nil
 		}
@@ -784,6 +804,7 @@ func (c *Client) applyUpdate(u outputUpdate) error {
 	case updPalette:
 		c.palette = u.palette
 	case updSurfaceBits:
+		c.gfxIdle()
 		if c.fb == nil || u.codec != 0 || u.bpp != 32 || len(u.data) < u.width*u.height*4 {
 			return nil
 		}
@@ -827,11 +848,38 @@ func (c *Client) applyUpdate(u outputUpdate) error {
 	return nil
 }
 
+// Legacy bitmap updates carry no frame markers, and Windows servers split one
+// screen change over many PDUs. To present a burst as one frame, a flush is
+// postponed until the input goes quiet for up to coalesceDelay after the first
+// unflushed update, or until the burst has run for coalesceMaxDelay.
+const (
+	coalesceDelay    = 16 * time.Millisecond
+	coalesceMaxDelay = 33 * time.Millisecond
+)
+
+// scheduleFlush marks updates outside a frame as pending. It flushes at once
+// only when a continuous burst has been pending for coalesceMaxDelay.
+func (c *Client) scheduleFlush() {
+	if c.state != stateActive || c.insideFrame || c.dirtyCount == 0 {
+		return
+	}
+	now := time.Now()
+	if c.pendingSince.IsZero() {
+		c.pendingSince = now
+		return
+	}
+	if now.Sub(c.pendingSince) >= coalesceMaxDelay {
+		c.flushUpdates()
+	}
+}
+
 func (c *Client) flushUpdates() {
 	if c.dirtyCount > 0 && c.handler != nil {
+		c.gfxIdle()
 		c.handler.UpdateDone()
 	}
 	c.dirtyCount = 0
+	c.pendingSince = time.Time{}
 	if len(c.framesToAck) > 0 {
 		last := c.framesToAck[len(c.framesToAck)-1]
 		c.framesToAck = c.framesToAck[:0]
@@ -935,9 +983,20 @@ func (c *Client) handleVirtualChannel(channel uint16, data []byte) error {
 		if err == nil {
 			layoutMsgs = dyn.takeLayoutMessages()
 		}
+		gfxReset, gfxMsgs := dyn.takeGraphics()
+		gfxID := dyn.graphicsID
 		c.writeMu.Unlock()
 		if err != nil {
 			return err
+		}
+		if gfxReset {
+			if c.gfxW != nil {
+				if err := c.queueGFXReset(); err != nil {
+					return err
+				}
+			} else {
+				c.resetGFX()
+			}
 		}
 		for _, rep := range replies {
 			if err := c.sendChannel(channel, rep, false); err != nil {
@@ -946,6 +1005,25 @@ func (c *Client) handleVirtualChannel(channel uint16, data []byte) error {
 		}
 		for _, lm := range layoutMsgs {
 			if err := c.sendChannel(channel, lm, false); err != nil {
+				return err
+			}
+		}
+		for _, gm := range gfxMsgs {
+			if c.gfxW != nil {
+				if err := c.queueGFX(gm, gfxID, channel); err != nil {
+					return err
+				}
+				continue
+			}
+			out, err := c.handleGFXMessage(gm)
+			for _, pdu := range out {
+				for _, dvc := range dynVCDataPDUs(gfxID, pdu) {
+					if err := c.sendChannel(channel, dvc, false); err != nil {
+						return err
+					}
+				}
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -1017,6 +1095,19 @@ func (c *Client) WheelEvent(vertical, horizontal, x, y int) error {
 	evs := append(c.kbd.sendHeldBackModifiers(), c.mouse.wheel(vertical, horizontal, x, y)...)
 	c.writeMu.Unlock()
 	return c.sendInputEvents(evs)
+}
+
+// RefreshRect asks the server to repaint r (a Refresh Rect PDU, MS-RDPBCGR
+// 2.2.11.2). r is clipped to the desktop.
+func (c *Client) RefreshRect(r image.Rectangle) error {
+	r = r.Intersect(image.Rect(0, 0, c.cfg.desktopWidth, c.cfg.desktopHeight))
+	if r.Empty() {
+		return nil
+	}
+	c.writeMu.Lock()
+	sid := c.shareID
+	c.writeMu.Unlock()
+	return c.sendIO(shareDataPDU(shareDataRefreshRect, sid, c.userChannel, refreshRectBody(r)))
 }
 
 func (c *Client) SetDesktopSize(w, h, scalePercent int) error {
@@ -1158,10 +1249,47 @@ func (c *Client) readFrame() (pduFrame, error) {
 		if ok {
 			return f, nil
 		}
-		if err := c.readMore(64 * 1024); err != nil {
+		if err := c.gfxFailure(); err != nil {
+			return pduFrame{}, err
+		}
+		if err := c.readMoreOrFlush(); err != nil {
+			if werr := c.gfxFailure(); werr != nil {
+				return pduFrame{}, werr
+			}
 			return pduFrame{}, err
 		}
 	}
+}
+
+// readMoreOrFlush reads more input. While a coalesced flush is pending, the
+// read gets a deadline at the flush point; on timeout the pending updates are
+// presented and reading goes on, so the tail of a burst is never left unshown.
+// A read timeout is recoverable on both the raw conn and *tls.Conn (tls only
+// records non-temporary read errors; only a write timeout corrupts its state).
+func (c *Client) readMoreOrFlush() error {
+	if c.pendingSince.IsZero() || c.insideFrame {
+		return c.readMore(64 * 1024)
+	}
+	due := c.pendingSince.Add(coalesceDelay)
+	if !time.Now().Before(due) {
+		c.flushUpdates()
+		return c.readMore(64 * 1024)
+	}
+	c.writeMu.Lock()
+	conn := c.conn
+	c.writeMu.Unlock()
+	if conn == nil {
+		return ErrConnectionClosed
+	}
+	_ = conn.SetReadDeadline(due)
+	err := c.readMore(64 * 1024)
+	_ = conn.SetReadDeadline(time.Time{})
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		c.flushUpdates()
+		return nil
+	}
+	return err
 }
 
 func (c *Client) readExactly(n int) ([]byte, error) {

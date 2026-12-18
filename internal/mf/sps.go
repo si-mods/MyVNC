@@ -148,6 +148,98 @@ func hevcProfile(nal []byte) string {
 	return "HEVC"
 }
 
+func (r *bits) se() int32 {
+	v := r.ue()
+	if v&1 == 1 {
+		return int32(v/2 + 1)
+	}
+	return -int32(v / 2)
+}
+
+// h264FullRange reads an H.264 SPS's video_full_range_flag, false when its
+// VUI does not give one (the default, video range).
+func h264FullRange(nal []byte) bool {
+	r := newBits(nal)
+	r.u(8) // NAL header
+	idc := r.u(8)
+	r.u(16) // constraint flags, level_idc
+	r.ue()  // seq_parameter_set_id
+	switch idc {
+	case 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135:
+		chroma := r.ue()
+		if chroma == 3 {
+			r.u(1)
+		}
+		r.ue()
+		r.ue()           // bit depths
+		r.u(1)           // qpprime_y_zero_transform_bypass_flag
+		if r.u(1) == 1 { // seq_scaling_matrix_present_flag
+			lists := 8
+			if chroma == 3 {
+				lists = 12
+			}
+			for i := range lists {
+				if r.u(1) == 0 {
+					continue
+				}
+				size := 16
+				if i >= 6 {
+					size = 64
+				}
+				last, next := int32(8), int32(8)
+				for range size {
+					if next != 0 {
+						next = (last + r.se() + 256) % 256
+					}
+					if next != 0 {
+						last = next
+					}
+				}
+			}
+		}
+	}
+	r.ue()          // log2_max_frame_num_minus4
+	switch r.ue() { // pic_order_cnt_type
+	case 0:
+		r.ue()
+	case 1:
+		r.u(1)
+		r.se()
+		r.se()
+		for n := r.ue(); n > 0 && n < 256; n-- {
+			r.se()
+		}
+	}
+	r.ue()
+	r.u(1) // max_num_ref_frames, gaps_in_frame_num_value_allowed_flag
+	r.ue()
+	r.ue()           // picture size in macroblocks
+	if r.u(1) == 0 { // frame_mbs_only_flag
+		r.u(1)
+	}
+	r.u(1) // direct_8x8_inference_flag
+	if r.u(1) == 1 {
+		r.ue()
+		r.ue()
+		r.ue()
+		r.ue() // frame cropping
+	}
+	if r.u(1) == 0 { // vui_parameters_present_flag
+		return false
+	}
+	if r.u(1) == 1 && r.u(8) == 255 { // aspect_ratio_info, Extended_SAR
+		r.u(32)
+	}
+	if r.u(1) == 1 { // overscan_info_present_flag
+		r.u(1)
+	}
+	if r.u(1) == 0 { // video_signal_type_present_flag
+		return false
+	}
+	r.u(3) // video_format
+	return r.u(1) == 1
+}
+
 func h264Profile(nal []byte) string {
 	r := newBits(nal)
 	r.u(8) // NAL header

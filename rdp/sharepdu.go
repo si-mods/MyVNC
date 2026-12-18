@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"image"
 )
 
 const (
@@ -109,6 +110,21 @@ func shareSuppressOutputPDU(shareID uint32, source uint16, allow bool, width, he
 		w.u16le(uint16(height - 1))
 	}
 	return shareDataPDU(shareDataSuppressOutput, shareID, source, w.data)
+}
+
+// refreshRectBody is the body of a TS_REFRESH_RECT_PDU (MS-RDPBCGR 2.2.11.2)
+// for one area; the rectangle is TS_RECTANGLE16, whose right and bottom are
+// inclusive.
+func refreshRectBody(r image.Rectangle) []byte {
+	w := newWireWriter(12)
+	w.u8(1) // numberOfAreas
+	w.u8(0)
+	w.u16le(0) // pad3Octets
+	w.u16le(uint16(r.Min.X))
+	w.u16le(uint16(r.Min.Y))
+	w.u16le(uint16(r.Max.X - 1))
+	w.u16le(uint16(r.Max.Y - 1))
+	return w.data
 }
 
 func shareFrameAckPDU(shareID uint32, source uint16, frame uint32) []byte {

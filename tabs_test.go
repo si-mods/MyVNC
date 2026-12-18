@@ -188,7 +188,7 @@ func TestTabsPointerReleased(t *testing.T) {
 	a := tabsApp(t)
 	t1, _ := a.openTwo(s1, s2)
 	a.tt.Frame()
-	a.tt.Press(400, 300)
+	a.tt.Press(ui.Point{X: 400, Y: 300}, 0)
 	a.until("the press on server 2", func() bool {
 		return s2.has(func() bool { return slices.Contains(s2.masks, 1) })
 	})
@@ -199,7 +199,7 @@ func TestTabsPointerReleased(t *testing.T) {
 	if s1.has(func() bool { return slices.Contains(s1.masks, 1) }) {
 		t.Errorf("server 1 got the press: %v", s1.masks)
 	}
-	a.tt.Release(400, 300)
+	a.tt.Release(ui.Point{X: 400, Y: 300})
 }
 
 // The local clipboard goes to the active tab only, which is also the only

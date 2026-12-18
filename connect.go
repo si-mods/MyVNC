@@ -76,7 +76,7 @@ func (a *app) followWindow(t *tab, p *ui.Painter, r ui.Rect) {
 	t.dynUrgent = false
 	size, ok, wait := t.dyn.Due(p.Now())
 	if wait > 0 {
-		p.After(wait)
+		p.RepaintAfter(wait)
 	}
 	if !ok {
 		return
@@ -937,7 +937,8 @@ func (a *app) disconnectRDP(t *tab) {
 }
 
 func (a *app) endSession(t *tab) {
-	a.saveThumbnail(t.server, t.sess.Shown)
+	a.saveThumbnail(t.server, t.sess.Snapshot())
+	t.sess.ReleaseVideo()
 	t.sess, t.emb = nil, nil
 	t.xfers.Detach()
 	if a.sc != nil && t == a.active {

@@ -149,7 +149,7 @@ func TestDynamicResolution(t *testing.T) {
 	}
 
 	a.tt.Advance(time.Second) // the session's first second follows at once
-	a.tt.SetSize(1001, 701)
+	a.tt.Resize(1001, 701)
 	a.tt.Frame()
 	a.tt.Advance(100 * time.Millisecond)
 	noSize(t, sizes, "while the window is being dragged")
@@ -181,7 +181,7 @@ func TestDynamicResolutionRefused(t *testing.T) {
 	if a.scaling() != "Fit" {
 		t.Errorf("scaling %q after a refusal", a.scaling())
 	}
-	a.tt.SetSize(900, 650)
+	a.tt.Resize(900, 650)
 	a.tt.Advance(time.Second)
 	noSize(t, sizes, "after the refusal")
 

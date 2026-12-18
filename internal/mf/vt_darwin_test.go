@@ -5,6 +5,7 @@
 package mf
 
 import (
+	"bytes"
 	"os"
 	"sync"
 	"testing"
@@ -143,4 +144,50 @@ func TestVTARD444DecodeTiming(t *testing.T) {
 	}
 	avg := time.Since(start) / iters
 	t.Logf("HEVC 4:4:4 1920x1080 on %s (%s): hidden %v/frame, full %v/frame", d.Info().Decoding(), d.Info().Output, hiddenAvg, avg)
+}
+
+// TestVTDecodeBuffer decodes the red clip into pixel buffers, as the RDP
+// graphics pipeline does on macOS, and reads them back as DecodeYUV gives
+// the same pictures.
+func TestVTDecodeBuffer(t *testing.T) {
+	data, err := os.ReadFile("testdata/red420.h264")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bd, err := NewDecoder(H264, Auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bd.Close()
+	yd, err := NewDecoder(H264, Auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer yd.Close()
+	var want, got YUV420
+	for i, u := range split(H264, data) {
+		b, ok, err := bd.DecodeBuffer(u)
+		if err != nil || !ok {
+			t.Fatalf("unit %d: %v, %v", i, ok, err)
+		}
+		if ok, err := yd.DecodeYUV(u, &want); err != nil || !ok {
+			t.Fatalf("unit %d, DecodeYUV: %v, %v", i, ok, err)
+		}
+		if b.Width < 128 || b.Height < 72 {
+			t.Fatalf("unit %d: a %dx%d buffer", i, b.Width, b.Height)
+		}
+		RetainPixelBuffer(b.Ref)
+		err = ReadPixelBuffer(b, &got)
+		ReleasePixelBuffer(b.Ref)
+		if err != nil {
+			t.Fatalf("unit %d: %v", i, err)
+		}
+		if got.Width != want.Width || got.Height != want.Height || !bytes.Equal(got.Y, want.Y) || !bytes.Equal(got.Cb, want.Cb) || !bytes.Equal(got.Cr, want.Cr) {
+			t.Fatalf("unit %d: the buffer's planes (%dx%d) differ from DecodeYUV's (%dx%d)", i, got.Width, got.Height, want.Width, want.Height)
+		}
+		ReleasePixelBuffer(b.Ref)
+	}
+	if out := bd.Info().Output; out != "420v" && out != "420f" {
+		t.Fatalf("output %q", out)
+	}
 }
