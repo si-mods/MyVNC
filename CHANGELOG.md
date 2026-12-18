@@ -3,6 +3,12 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.7.0
+
+- Apple Remote Desktop high-performance media & multi-band acceleration: per-SSRC reorder, sequence, NACK, feedback, and frame-loss tracking keep multi-band (4-band) streams intact across interleaved SSRCs; first NACKs now send immediately instead of waiting 200 ms, FIR triggers after unanswered PLIs, RTCP receiver reports carry the remote media SSRC, and Mirror mode negotiates multi-tile streams on 5K/6K displays. Multi-band frames now decode in parallel with `DecodeHidden` backlog draining and reusable RGBA stacks, while single-band 4:2:0 streams present directly on the GPU (`UpdateVideo` on macOS, `UpdateYUV` NV12 on Windows) (#128, #129).
+- Pure-Go Remote Desktop (RDP) pipeline acceleration: tuned TCP sockets and reusable read/inbound buffers, moved ZGFX decompression off the network read goroutine onto `gfxWorker` with accurate byte and frame queue-depth accounting, lazily allocated surface backing pixels, parallelized CPU YUV-to-RGBA fallback (~3.4x–4.6x faster in 1080p/4K benchmarks), registered Windows Media Foundation H.264 decoding for pure-Go `RDPGFX`, added a Windows full-frame `UpdateYUV` fast path, and pipelined GPU `VideoFrame` handoff (#128, #129).
+- Shared video decode & UI presentation: parallelized `nv12ToRGBA`, added direct `DecodeNV12` output with bounded pre-consumption HEVC 4:4:4 detection and GPU stall software fallback, reused per-AU scratch buffers in Media Foundation and VideoToolbox, cleared sticky full-frame copies after the first partial RFB update, and decoupled steady-state canvas repaints (`frameRev`) from global UI state updates (`a.rev`) (#128, #129).
+
 ## 0.6.0
 
 - Remote Desktop graphics pipeline on macOS: the pure-Go RDP client now negotiates the RDP 8+ graphics pipeline (MS-RDPEGFX) with H.264 AVC420/AVC444, ClearCodec, RemoteFX Progressive and Planar. Whole frames replace strip-by-strip repaints, and bandwidth against a Windows 11 host dropped from about 81 Mbit/s to about 1 Mbit/s for the same workload. VideoToolbox decodes on the GPU and a Metal shader recombines AVC444 and converts color, so the CPU does no per-pixel work for H.264. Graphics decoding runs off the network read loop (#126).
