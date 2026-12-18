@@ -235,6 +235,8 @@ loop:
 	if *gfx != "" {
 		res["gfx"] = c.GFXStats()
 	}
+	ad := c.AutoDetectStats()
+	res["autodetect"] = ad
 	if *pngPath != "" {
 		if err := capture(c, runErr, ended, *settle, *pngPath); err != nil {
 			fatal("png: %v", err)
@@ -261,6 +263,9 @@ loop:
 		res["update_interval_p50_ms"], res["update_interval_p95_ms"])
 	fmt.Printf("dirty pixels      %d = %.1f full-screen equivalents, %.2f/s\n", dirty, fse, fse/secs)
 	fmt.Printf("process CPU       %.2f s = %.0f%% of one core\n", cpu.Seconds(), res["cpu_percent_of_one_core"])
+	fmt.Printf("auto-detect       %d RTT, %d bandwidth (last %d B in %d ms), %d results (avg RTT %d ms, %d kbit/s), %d heartbeats\n",
+		ad.RTTResponses, ad.BandwidthResults, ad.LastByteCount, ad.LastTimeDeltaMs,
+		ad.NetCharResults, ad.AverageRTTMs, ad.BandwidthKbps, ad.Heartbeats)
 	if *pngPath != "" {
 		fmt.Printf("framebuffer       %s\n", *pngPath)
 	}

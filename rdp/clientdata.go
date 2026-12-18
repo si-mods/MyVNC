@@ -23,11 +23,17 @@ const (
 	earlyCapSupportErrInfo         uint16 = 0x0001
 	earlyCapWant32BPPSession       uint16 = 0x0002
 	earlyCapValidConnectionType    uint16 = 0x0020
+	earlyCapSupportNetcharAutoDet  uint16 = 0x0080
 	earlyCapSupportDynVCGFX        uint16 = 0x0100
+	earlyCapSupportHeartbeatPDU    uint16 = 0x0400
 	earlyCapSupportSkipChannelJoin uint16 = 0x0800
 
 	clientEarlyCaps = earlyCapSupportErrInfo | earlyCapWant32BPPSession |
 		earlyCapValidConnectionType | earlyCapSupportSkipChannelJoin
+
+	// connectionType values of TS_UD_CS_CORE ([MS-RDPBCGR] 2.2.1.3.2).
+	connectionTypeLAN        uint8 = 0x06
+	connectionTypeAutoDetect uint8 = 0x07
 )
 
 // UsableSize clamps desktop dimensions to RDP's protocol limits: even width, 200..8192.
@@ -71,7 +77,13 @@ func splitAccount(username string) (domain, user string) {
 	return "", trimmed
 }
 
-func clientDataBlocks(cfg clientConfig, selected SecurityProtocol, channels []staticChannelDef) []byte {
+// clientDataBlocks builds the GCC client data. With msgChannel the client
+// asks for the MCS message channel (CS_MCS_MSGCHANNEL, an Extended Client
+// Data Block, so only for a server that sets EXTENDED_CLIENT_DATA_SUPPORTED)
+// and, as the auto-detect and heartbeat PDUs travel on it, offers network
+// auto-detection ([MS-RDPBCGR] 2.2.14) and the Heartbeat PDU (2.2.16) and
+// lets the server detect the connection type.
+func clientDataBlocks(cfg clientConfig, selected SecurityProtocol, channels []staticChannelDef, msgChannel bool) []byte {
 	width, height := UsableSize(cfg.desktopWidth, cfg.desktopHeight)
 	scale := min(500, max(100, cfg.desktopScaleFactor))
 	devScale := cfg.deviceScaleFactor
@@ -106,9 +118,14 @@ func clientDataBlocks(cfg clientConfig, selected SecurityProtocol, channels []st
 	w.u32le(0)
 	w.u16le(24)     // high color depth; 32 via WANT_32BPP_SESSION
 	w.u16le(0x000F) // 24, 16, 15, 32 bpp
-	w.u16le(earlyCaps())
+	caps, connType := earlyCaps(), connectionTypeLAN
+	if msgChannel {
+		caps |= earlyCapSupportNetcharAutoDet | earlyCapSupportHeartbeatPDU
+		connType = connectionTypeAutoDetect
+	}
+	w.u16le(caps)
 	w.zeros(64) // clientDigProductId
-	w.u8(0x06)  // CONNECTION_TYPE_LAN
+	w.u8(connType)
 	w.u8(0)
 	w.u32le(uint32(selected))
 	mm := func(px int) uint32 {
@@ -144,6 +161,13 @@ func clientDataBlocks(cfg clientConfig, selected SecurityProtocol, channels []st
 			w.bytes(chName[:])
 			w.u32le(ch.options)
 		}
+	}
+
+	// CS_MCS_MSGCHANNEL ([MS-RDPBCGR] 2.2.1.3.7)
+	if msgChannel {
+		w.u16le(0xC006)
+		w.u16le(8)
+		w.u32le(0) // flags: reserved
 	}
 	return w.data
 }
