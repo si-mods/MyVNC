@@ -3,6 +3,13 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.6.0
+
+- Remote Desktop graphics pipeline on macOS: the pure-Go RDP client now negotiates the RDP 8+ graphics pipeline (MS-RDPEGFX) with H.264 AVC420/AVC444, ClearCodec, RemoteFX Progressive and Planar. Whole frames replace strip-by-strip repaints, and bandwidth against a Windows 11 host dropped from about 81 Mbit/s to about 1 Mbit/s for the same workload. VideoToolbox decodes on the GPU and a Metal shader recombines AVC444 and converts color, so the CPU does no per-pixel work for H.264. Graphics decoding runs off the network read loop (#126).
+- Legacy RDP bitmap updates are coalesced into one presented frame instead of many strips (#126).
+- macOS: typed text reaches the Remote Desktop session again (#124).
+- UI toolkit moved to mygo 1.0 (si-mods fork). Toasts now appear at the bottom center of the window (#126).
+
 ## 0.5.0
 
 - Apple Remote Desktop file upload integrity: a file with both compressible and incompressible parts, such as a PDF, dropped on a Mac no longer arrives with the right size and wrong bytes while the transfer reports success. A chunk sent uncompressed after a trial compression stayed in the deflate window, so later compressed chunks pointed into data the Mac never inflated; the deflater is now reset after such a chunk and the zlib header goes out with the first compressed record. Verified against macOS 27.2 by SHA-256 (#121, #122).
