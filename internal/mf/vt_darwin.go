@@ -408,14 +408,15 @@ type vtDecoder struct {
 	// Per-Decode callback state. Guarded by cbMu / atomic so Go's race
 	// detector is satisfied even when VideoToolbox invokes the callback
 	// from an internal worker thread before returning synchronously.
-	hidden   atomic.Bool
-	cbMu     sync.Mutex
-	cbFrames []Frame
-	cbErr    error
-	cbYUV    *YUV420       // DecodeYUV's destination; nil for RGBA
-	cbNV12   *NV12         // decodeNV12's destination; nil for RGBA
-	cbBuf    bool          // DecodeBuffer's: keep the pixel buffers
-	cbBufs   []PixelBuffer // retained by the callback for DecodeBuffer
+	hidden        atomic.Bool
+	cbMu          sync.Mutex
+	cbFrames      []Frame
+	cbErr         error
+	cbYUV         *YUV420       // DecodeYUV's destination; nil for RGBA
+	cbNV12        *NV12         // decodeNV12's destination; nil for RGBA
+	cbBuf         bool          // DecodeBuffer's: keep the pixel buffers
+	cbBufs        []PixelBuffer // retained by the callback for DecodeBuffer
+	cbBufFallback *image.RGBA   // non-4:2:0 decoded image when DecodeBuffer consumed au
 }
 
 func (d *vtDecoder) resetCB(hidden bool) {
@@ -423,6 +424,7 @@ func (d *vtDecoder) resetCB(hidden bool) {
 	d.cbMu.Lock()
 	d.cbFrames = nil
 	d.cbErr = nil
+	d.cbBufFallback = nil
 	d.cbMu.Unlock()
 }
 
@@ -532,21 +534,27 @@ func (d *vtDecoder) decodeNV12(au []byte, dst *NV12) (bool, error) {
 func (d *vtDecoder) DecodeBuffer(au []byte) (PixelBuffer, bool, error) {
 	d.cbMu.Lock()
 	d.cbBuf = true
+	d.cbBufFallback = nil
 	d.cbMu.Unlock()
 	_, err := d.Decode(au, 0, false)
 	d.cbMu.Lock()
 	bufs := d.cbBufs
-	d.cbBuf, d.cbBufs = false, nil
+	fb := d.cbBufFallback
+	d.cbBuf, d.cbBufs, d.cbBufFallback = false, nil, nil
 	d.cbMu.Unlock()
 	if err != nil || len(bufs) == 0 {
 		for _, b := range bufs {
-			d.api.cfRelease(b.Ref)
+			if b.Ref != 0 {
+				d.api.cfRelease(b.Ref)
+			}
 		}
-		return PixelBuffer{}, false, err
+		return PixelBuffer{Fallback: fb}, false, err
 	}
 	// One unit gives one picture; should more come, the last is it.
 	for _, b := range bufs[:len(bufs)-1] {
-		d.api.cfRelease(b.Ref)
+		if b.Ref != 0 {
+			d.api.cfRelease(b.Ref)
+		}
 	}
 	return bufs[len(bufs)-1], true, nil
 }
@@ -920,6 +928,25 @@ func vtOutputCallback(refCon, srcRefCon uintptr, status int32, infoFlags uint32,
 	yuv, nv12, keep := d.cbYUV, d.cbNV12, d.cbBuf
 	d.cbMu.Unlock()
 	if keep {
+		pixFmt := d.api.cvGetPixelFormat(imageBuf)
+		if pixFmt != cvPixFmt420v && pixFmt != cvPixFmt420f {
+			img, output, err := d.extractImage(imageBuf)
+			if err == nil {
+				err = fmt.Errorf("%w: VideoToolbox gave %s, not 4:2:0 YCbCr", ErrNotNV12, output)
+			}
+			d.cbMu.Lock()
+			if output != "" {
+				d.info.Output = output
+			}
+			if err != nil && d.cbErr == nil {
+				d.cbErr = err
+			}
+			if img != nil {
+				d.cbBufFallback = img
+			}
+			d.cbMu.Unlock()
+			return
+		}
 		// imageBuf is VideoToolbox's only during the call: retain it.
 		b, output, err := d.api.yuvBuffer(imageBuf)
 		d.cbMu.Lock()

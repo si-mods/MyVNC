@@ -621,3 +621,156 @@ func TestStreamEvictIdleSSRCPreservesMonotonicLoss(t *testing.T) {
 		}
 	})
 }
+
+func TestStreamPerSSRCFrameExtTracking(t *testing.T) {
+	// 1. Interleaved trackFrame and frameMisses across two SSRCs stay isolated
+	// without overwriting each other's in-flight frame state.
+	s := &Stream{}
+	src1 := &videoSource{ssrc: 0x101}
+	src2 := &videoSource{ssrc: 0x102}
+	hdr := func(ssrc uint32, seq, total uint16, ts uint32) RTPHeader {
+		return RTPHeader{SSRC: ssrc, FrameSeq: seq, FramePackets: total, HasFrameExt: true, Timestamp: ts}
+	}
+
+	s.trackFrame(src1, hdr(src1.ssrc, 10, 8, 1000))
+	s.trackFrame(src2, hdr(src2.ssrc, 50, 4, 1000))
+	if src1.frameSeq != 10 || src1.framePackets != 8 || src2.frameSeq != 50 || src2.framePackets != 4 {
+		t.Fatalf("interleaved trackFrame overwrote state: src1=%+v src2=%+v", src1, src2)
+	}
+	if d := s.takeDamage(); d != nil {
+		t.Fatalf("unexpected damage before any frame closed: %+v", d)
+	}
+
+	s.frameMisses(src1, 2)
+	s.frameMisses(src2, 1)
+	if src1.frameLost != 2 || src2.frameLost != 1 {
+		t.Fatalf("frameLost src1=%d src2=%d, want 2 and 1", src1.frameLost, src2.frameLost)
+	}
+
+	// Closing src2's frame reports damage for 0x102 without disturbing src1.
+	s.trackFrame(src2, hdr(src2.ssrc, 51, 6, 4000))
+	d := s.takeDamage()
+	if d == nil || d.ssrc != src2.ssrc || d.seq != 50 || d.total != 4 || d.lost != 1 || d.ts != 1000 {
+		t.Fatalf("src2 damage = %+v, want ssrc=%#x seq=50 total=4 lost=1 ts=1000", d, src2.ssrc)
+	}
+	if src1.frameSeq != 10 || src1.framePackets != 8 || src1.frameLost != 2 {
+		t.Fatalf("closing src2 touched src1: %+v", src1)
+	}
+
+	// Closing src1's frame reports damage for 0x101.
+	s.trackFrame(src1, hdr(src1.ssrc, 11, 9, 4000))
+	d = s.takeDamage()
+	if d == nil || d.ssrc != src1.ssrc || d.seq != 10 || d.total != 8 || d.lost != 2 || d.ts != 1000 {
+		t.Fatalf("src1 damage = %+v, want ssrc=%#x seq=10 total=8 lost=2 ts=1000", d, src1.ssrc)
+	}
+
+	// 2. End-to-end Stream test: interleaved 2-SSRC packets carrying Apple's
+	// media-control frame extension; packet loss on 0x101 sends FrameLoss
+	// targeting 0x101 even when 0x102 was received last.
+	synctest.Test(t, func(t *testing.T) {
+		sec := testSecrets()
+		d := &pipeDialer{t: t, far: map[int]net.Conn{}, reads: make(chan pipeDatagram, 256)}
+		units := make(chan *Unit, 8)
+		st, err := Listen(StreamConfig{
+			Local: net.IPv4(127, 0, 0, 1), Peer: net.IPv4(127, 0, 0, 2),
+			AudioPort: 5004, VideoPort: 5006, Secrets: sec, Dialer: d, DONL: true,
+			OnUnit: func(u *Unit) { units <- u },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		st.SetBandCount(2)
+
+		keys := newSessionKeys(&sec.Video.Down, 0)
+		video := d.far[5006]
+		sendExt := func(ssrc uint32, marker, hasExt bool, seq uint16, ts uint32, framePkts, frameSeq uint16, payload []byte) {
+			b0 := byte(0x80)
+			if hasExt {
+				b0 = 0x90
+			}
+			pt := byte(100)
+			if marker {
+				pt |= 0x80
+			}
+			b := []byte{b0, pt, byte(seq >> 8), byte(seq),
+				byte(ts >> 24), byte(ts >> 16), byte(ts >> 8), byte(ts),
+				byte(ssrc >> 24), byte(ssrc >> 16), byte(ssrc >> 8), byte(ssrc)}
+			if hasExt {
+				b = append(b, 2<<6, 0x01, 0, 1,
+					byte(framePkts>>8), byte(framePkts),
+					byte(frameSeq>>8), byte(frameSeq))
+			}
+			if _, err := video.Write(protectRTP(keys, 0, append(b, payload...))); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		const ssrc1, ssrc2 = uint32(0x101), uint32(0x102)
+		// Frame 1 (ts=1000): IDR syncs both bands.
+		sendExt(ssrc1, true, true, 1, 1000, 1, 1, apDON(5, hevcNAL(32, 1), hevcNAL(19, 1)))
+		sendExt(ssrc2, true, true, 1, 1000, 1, 20, donPayload(hevcNAL(19, 2), 5))
+		synctest.Wait()
+		select {
+		case u := <-units:
+			if !u.Key {
+				t.Fatalf("expected initial keyframe, got %+v", u)
+			}
+		default:
+			t.Fatal("missing initial keyframe")
+		}
+
+		// Frame 2 (ts=4000): band 0x101 drops pkt 1 (seq 2 missing) while band 0x102
+		// completes ts=4000, leaving compound waiting on ts=4000.
+		sendExt(ssrc2, true, true, 2, 4000, 1, 200, donPayload(hevcNAL(1, 2), 6))
+		synctest.Wait()
+
+		// Frame 3 (ts=7000): band 0x102 finishes ts=7000 (FrameSeq=201, FramePackets=5),
+		// causing compound to report lost=true for incomplete ts=4000 -> frameMisses(src2, 1)
+		// and PLI (sets asked). Interleaved 0x101 (FrameSeq=3, FramePackets=9) arrives next
+		// and must NOT overwrite 0x102's in-flight FrameSeq=201 / frameLost=1.
+		sendExt(ssrc2, true, true, 3, 7000, 5, 201, donPayload(hevcNAL(1, 3), 7))
+		sendExt(ssrc1, true, true, 3, 7000, 9, 3, donPayload(hevcNAL(1, 4), 7))
+		synctest.Wait()
+
+		// Frame 4 (ts=10000) arrives within keyframeInterval: 0x102 closes FrameSeq=201
+		// with damage (ssrc=0x102, seq=201, total=5, lost=1); then 0x101 arrives last so
+		// mediaSSRC becomes 0x101 != d.ssrc.
+		sendExt(ssrc2, true, true, 4, 10000, 1, 202, donPayload(hevcNAL(1, 5), 8))
+		sendExt(ssrc1, true, true, 4, 10000, 1, 4, donPayload(hevcNAL(1, 6), 8))
+		synctest.Wait()
+
+		// Advance past keyframeInterval (1s) so rate tick emits FrameLoss targeting d.ssrc (0x102).
+		time.Sleep(1100 * time.Millisecond)
+		synctest.Wait()
+
+		auth := NewSRTCPReceiver(&sec.Video.Up)
+		srtcpKeys := newSessionKeys(&sec.Video.Up, 3)
+		var gotFrameLoss bool
+		for len(d.reads) > 0 {
+			dg := <-d.reads
+			p := dg.data
+			if len(p) < 4+TagLen || auth.Authenticate(p) != nil {
+				continue
+			}
+			plain := append([]byte(nil), p[:len(p)-4-TagLen]...)
+			idx := uint64(binary.BigEndian.Uint32(p[len(p)-4-TagLen:]) & 0x7fffffff)
+			srtcpKeys.xor(binary.BigEndian.Uint32(plain[4:8]), idx, plain[8:])
+			if len(plain) == 24 && plain[1] == 206 && plain[0]&0x1f == 15 && binary.BigEndian.Uint32(plain[12:16]) == 6 {
+				media := binary.BigEndian.Uint32(plain[8:12])
+				frameTS := binary.BigEndian.Uint32(plain[16:20])
+				frameSeq := binary.BigEndian.Uint16(plain[20:22])
+				totalPkts := plain[22]
+				lostPkts := plain[23]
+				if media != ssrc2 || frameTS != 7000 || frameSeq != 201 || totalPkts != 5 || lostPkts != 1 {
+					t.Fatalf("FrameLoss = media:%#x ts:%d seq:%d total:%d lost:%d, want media:%#x ts:7000 seq:201 total:5 lost:1",
+						media, frameTS, frameSeq, totalPkts, lostPkts, ssrc2)
+				}
+				gotFrameLoss = true
+			}
+		}
+		if !gotFrameLoss {
+			t.Fatalf("expected FrameLoss RTCP for damaged band %#x; stats %+v", ssrc2, st.Stats())
+		}
+	})
+}

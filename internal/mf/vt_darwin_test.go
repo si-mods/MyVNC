@@ -9,9 +9,11 @@ import (
 	"errors"
 	"image"
 	"os"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // TestVTMidStreamFormatSwitch checks that a single hardware Decoder handles
@@ -299,5 +301,99 @@ func TestVTDecodeNV12(t *testing.T) {
 	}
 	if frames, err := d.Decode(clip444, 0); err != nil || len(frames) != 1 || frames[0].Rect.Dx() != 1920 {
 		t.Fatalf("4:4:4 Decode after ErrNotNV12: %d frames err=%v", len(frames), err)
+	}
+}
+
+// TestVTDecodeBufferNon420Fallback verifies that when VideoToolbox consumes an AU
+// in DecodeBuffer and produces a non-4:2:0 buffer (e.g. BGRA) without is444 set,
+// DecodeBuffer converts the decoded picture into PixelBuffer.Fallback and
+// returns ErrNotNV12 without retaining the CoreVideo buffer.
+func TestVTDecodeBufferNon420Fallback(t *testing.T) {
+	const fakeBuf uintptr = 0x1234
+	bgra := []byte{
+		10, 20, 30, 255, 40, 50, 60, 255,
+		70, 80, 90, 255, 100, 110, 120, 255,
+	}
+	var retained, released int
+	var d *vtDecoder
+	api := &vtAPI{
+		poolPush: func() uintptr { return 0 },
+		poolPop:  func(uintptr) {},
+		cfRetain: func(cf uintptr) uintptr {
+			retained++
+			return cf
+		},
+		cfRelease: func(cf uintptr) {
+			released++
+		},
+		cmBlockCreate:  func(_, _, _, _, _, _, _ uintptr, _ uint32, out *uintptr) int32 { *out = 1; return 0 },
+		cmBlockReplace: func(_ unsafe.Pointer, _, _, _ uintptr) int32 { return 0 },
+		cmSampleCreate: func(_, _, _ uintptr, _, _ int, _ *cmSampleTimingInfo, _ int, _ *uintptr, out *uintptr) int32 {
+			*out = 2
+			return 0
+		},
+		vtWaitForAsync: func(uintptr) int32 { return 0 },
+		cvLockBase:     func(uintptr, uint64) int32 { return 0 },
+		cvUnlockBase:   func(uintptr, uint64) int32 { return 0 },
+		cvGetPixelFormat: func(uintptr) uint32 {
+			return cvPixFmt32BGRA
+		},
+		cvGetWidth:       func(uintptr) uintptr { return 2 },
+		cvGetHeight:      func(uintptr) uintptr { return 2 },
+		cvGetBytesPerRow: func(uintptr) uintptr { return 8 },
+		cvGetBaseAddr:    func(uintptr) uintptr { return uintptr(unsafe.Pointer(&bgra[0])) },
+	}
+	api.vtDecodeFrame = func(_, _ uintptr, _ uint32, srcRefCon uintptr, _ *uint32) int32 {
+		vtOutputCallback(d.id, srcRefCon, 0, 0, fakeBuf, cmTime{}, cmTime{})
+		return 0
+	}
+
+	d = &vtDecoder{
+		api:        api,
+		codec:      HEVC,
+		id:         vtSeq.Add(1),
+		vps:        [][]byte{{0x40, 0x01}},
+		sps:        [][]byte{{0x42, 0x01}},
+		pps:        [][]byte{{0x44, 0x01}},
+		activePS:   [][]byte{{0x40, 0x01}, {0x42, 0x01}, {0x44, 0x01}},
+		formatDesc: 10,
+		session:    20,
+		yuvOut:     true,
+	}
+	vtRegMu.Lock()
+	vtReg[d.id] = d
+	vtRegMu.Unlock()
+	t.Cleanup(func() {
+		vtRegMu.Lock()
+		delete(vtReg, d.id)
+		vtRegMu.Unlock()
+	})
+
+	b, ok, err := d.DecodeBuffer([]byte{0, 0, 1, 0x26, 0x01})
+	runtime.KeepAlive(bgra)
+	if ok || !errors.Is(err, ErrNotNV12) {
+		t.Fatalf("DecodeBuffer non-4:2:0: ok=%v err=%v, want false, ErrNotNV12", ok, err)
+	}
+	if b.Ref != 0 || retained != 0 {
+		t.Fatalf("non-4:2:0 fallback retained pixel buffer: Ref=%v retained=%d", b.Ref, retained)
+	}
+	if b.Fallback == nil || b.Fallback.Rect != image.Rect(0, 0, 2, 2) {
+		t.Fatalf("Fallback = %v, want 2x2 RGBA", b.Fallback)
+	}
+	if got := b.Fallback.RGBAAt(0, 0); got.R != 30 || got.G != 20 || got.B != 10 || got.A != 255 {
+		t.Fatalf("Fallback(0,0) = %v, want RGBA{30,20,10,255}", got)
+	}
+	if got := b.Fallback.RGBAAt(1, 1); got.R != 120 || got.G != 110 || got.B != 100 || got.A != 255 {
+		t.Fatalf("Fallback(1,1) = %v, want RGBA{120,110,100,255}", got)
+	}
+	if out := d.Info().Output; out != "BGRA" {
+		t.Fatalf("Info().Output = %q, want BGRA", out)
+	}
+
+	// Pre-consumption 4:4:4 still returns ErrNotNV12 with Fallback == nil.
+	d.is444 = true
+	b2, ok2, err2 := d.DecodeBuffer([]byte{0, 0, 1, 0x26, 0x01})
+	if ok2 || !errors.Is(err2, ErrNotNV12) || b2.Fallback != nil {
+		t.Fatalf("pre-consumption 4:4:4: ok=%v err=%v fallback=%v", ok2, err2, b2.Fallback)
 	}
 }

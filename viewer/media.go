@@ -440,6 +440,16 @@ func (p *videoPipe) run() {
 						buf, got, berr := bd.DecodeBuffer(au)
 						if errors.Is(berr, mf.ErrNotNV12) || errors.Is(berr, mf.ErrNoPixelBuffer) || errors.Is(berr, mf.ErrNoYUV) {
 							nonNV12 = true
+							if errors.Is(berr, mf.ErrNotNV12) && buf.Fallback != nil {
+								if buf.Ref != 0 {
+									releasePixelBuffer(buf.Ref)
+								}
+								shownDirect = true
+								p.n.mediaDecoded.Add(1)
+								frames = []mf.Frame{{RGBA: buf.Fallback, Time: t}}
+							} else if buf.Ref != 0 {
+								releasePixelBuffer(buf.Ref)
+							}
 						} else {
 							shownDirect = true
 							err = berr

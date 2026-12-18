@@ -163,6 +163,7 @@ func (d *Decoder) moveTo(g *GPU, why string) error {
 		if err == nil {
 			d.b.close()
 			d.b, d.gpu = b, g
+			d.empty = 0
 			logf(slog.LevelInfo, "video decoding moved to another GPU", "codec", d.codec, "gpu", g.Name, "profile", d.need)
 			return nil
 		}
@@ -174,6 +175,7 @@ func (d *Decoder) moveTo(g *GPU, why string) error {
 	}
 	d.b.close()
 	d.b, d.gpu, d.fallback = b, nil, why
+	d.empty = 0
 	logf(slog.LevelInfo, "video decoding moved to software", "codec", d.codec, "mode", d.mode, "reason", why)
 	return nil
 }
@@ -303,7 +305,8 @@ func (d *Decoder) DecodeYUV(au []byte, dst *YUV420) (bool, error) {
 // when no picture came out, ErrNotNV12 when the picture is not 4:2:0 NV12
 // (for instance 4:4:4), and ErrNoYUV where the backend cannot output YUV.
 // A decoder used so gives no RGBA pictures; there is no fallback to
-// software on a GPU decode error here.
+// software on a GPU decode error here, only when the GPU stalls
+// producing no pictures.
 func (d *Decoder) DecodeNV12(au []byte, dst *NV12) (bool, error) {
 	var ok bool
 	var err error
@@ -313,7 +316,7 @@ func (d *Decoder) DecodeNV12(au []byte, dst *NV12) (bool, error) {
 			return
 		}
 		dst.Fallback = nil
-		p, _ := scan(d.codec, au)
+		p, picture := scan(d.codec, au)
 		if err = d.checkAutoGPU(p); err != nil {
 			return
 		}
@@ -323,6 +326,26 @@ func (d *Decoder) DecodeNV12(au []byte, dst *NV12) (bool, error) {
 			return
 		}
 		ok, err = nb.decodeNV12(au, dst)
+		if d.gpu != nil && err == nil && picture {
+			if ok {
+				d.empty = 0
+			} else {
+				d.empty++
+				if d.empty >= stallUnits {
+					d.empty = 0
+					if e := d.moveTo(nil, "GPU produced no pictures"); e != nil {
+						err = errors.Join(errStalled, e)
+						return
+					}
+					nb, can = d.b.(nv12Backend)
+					if !can {
+						err = ErrNoYUV
+						return
+					}
+					ok, err = nb.decodeNV12(au, dst)
+				}
+			}
+		}
 	}) {
 		return false, errClosed
 	}

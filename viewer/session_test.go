@@ -692,3 +692,162 @@ func TestShowMediaBufferColorSpaceRetentionAndSnapshot(t *testing.T) {
 		t.Fatalf("after post-ReleaseVideo ShowMediaBuffer: refs[106]=%d lastMediaBuf=%+v", refs[106], s.lastMediaBuf)
 	}
 }
+
+func makeSplitNV12(w, h int) *mf.NV12 {
+	uvW := (w + 1) &^ 1
+	ch := (h + 1) / 2
+	y := make([]byte, w*h)
+	for row := range h {
+		for col := range w {
+			if col < w/2 {
+				y[row*w+col] = 220 // bright left half
+			} else {
+				y[row*w+col] = 30 // dark right half
+			}
+		}
+	}
+	uv := make([]byte, uvW*ch)
+	for i := range uv {
+		uv[i] = 128
+	}
+	return &mf.NV12{
+		Width: w, Height: h,
+		YStride: w, UVStride: uvW,
+		Y: y, UV: uv,
+		BT709: true, FullRange: true,
+	}
+}
+
+func TestShowMediaRotationOrderingRace(t *testing.T) {
+	t.Run("ShowMediaBuffer", func(t *testing.T) {
+		oldRel := releasePixelBuffer
+		oldRead := readPixelBuffer
+		oldUpd := updateVideo
+		t.Cleanup(func() {
+			releasePixelBuffer = oldRel
+			readPixelBuffer = oldRead
+			updateVideo = oldUpd
+		})
+
+		refs := map[uintptr]int{201: 1}
+		releasePixelBuffer = func(ref uintptr) { refs[ref]-- }
+
+		nv := makeSplitNV12(16, 8)
+		cw, ch := (16+1)/2, (8+1)/2
+		cb, cr := make([]byte, cw*ch), make([]byte, cw*ch)
+		for i := range cb {
+			cb[i], cr[i] = 128, 128
+		}
+		readPixelBuffer = func(buf mf.PixelBuffer, dst *mf.YUV420) error {
+			*dst = mf.YUV420{Width: 16, Height: 8, Y: nv.Y, Cb: cb, Cr: cr, YStride: 16, CStride: cw}
+			return nil
+		}
+		updateCalls := 0
+		updateVideo = func(_ *ui.Bitmap, _ *ui.VideoUpdate) { updateCalls++ }
+
+		var frameQueue []func()
+		s := &Session{
+			post: func(f func()) { f() },
+			free: make(chan struct{}, 1),
+			done: make(chan struct{}),
+		}
+		s.free <- struct{}{}
+		s.SetFramePoster(func(f func()) { frameQueue = append(frameQueue, f) }, nil)
+
+		// Enqueue ShowMediaBuffer while rotation == 0.
+		s.ShowMediaBuffer(mf.PixelBuffer{Ref: 201, Width: 16, Height: 8, BT709: true, FullRange: true}, "HEVC 4:2:0 16×8", mf.Info{Output: "420f"})
+		if len(frameQueue) != 1 {
+			t.Fatalf("queued frame closures = %d, want 1", len(frameQueue))
+		}
+
+		// Rotate 90° clockwise BEFORE the queued UI closure executes.
+		s.SetRotation(90)
+		frameQueue[0]()
+
+		if updateCalls != 0 {
+			t.Fatalf("updateVideo called %d times while rotated, want 0", updateCalls)
+		}
+		if refs[201] != 0 || s.lastMediaBuf.Ref != 0 {
+			t.Fatalf("pixel buffer not released: refs[201]=%d lastMediaBuf=%+v", refs[201], s.lastMediaBuf)
+		}
+		if s.w != 8 || s.h != 16 {
+			t.Fatalf("session size = %dx%d, want 8x16", s.w, s.h)
+		}
+		if bw, bh := s.Screen.Size(); bw != 8 || bh != 16 {
+			t.Fatalf("Screen size = %dx%d, want 8x16", bw, bh)
+		}
+		if s.Shown == nil || s.Shown.Rect != image.Rect(0, 0, 8, 16) {
+			t.Fatalf("Shown = %v, want 8x16", s.Shown)
+		}
+		// 90° CW maps bright left half (x<8) to top half (y<8) and dark right half to bottom half.
+		if top := s.Shown.RGBAAt(0, 0); top.R < 180 {
+			t.Fatalf("rotated top pixel = %v, want bright", top)
+		}
+		if bot := s.Shown.RGBAAt(0, 15); bot.R > 60 {
+			t.Fatalf("rotated bottom pixel = %v, want dark", bot)
+		}
+		select {
+		case <-s.free:
+		default:
+			t.Fatal("free token was not returned")
+		}
+
+		// Rotating back to 0° uses s.lastSrc cleanly.
+		s.SetRotation(0)
+		if s.w != 16 || s.h != 8 || s.Shown.Rect != image.Rect(0, 0, 16, 8) {
+			t.Fatalf("after unrotate: size=%dx%d Shown=%v, want 16x8", s.w, s.h, s.Shown)
+		}
+	})
+
+	t.Run("ShowMediaYUV", func(t *testing.T) {
+		var frameQueue []func()
+		s := &Session{
+			post: func(f func()) { f() },
+			free: make(chan struct{}, 1),
+			done: make(chan struct{}),
+		}
+		s.free <- struct{}{}
+		s.SetFramePoster(func(f func()) { frameQueue = append(frameQueue, f) }, nil)
+
+		nv := makeSplitNV12(16, 8)
+		if !s.ShowMediaYUV(nv, "HEVC 4:2:0 16×8", mf.Info{Output: "NV12"}) {
+			t.Fatal("ShowMediaYUV failed")
+		}
+		if len(frameQueue) != 1 {
+			t.Fatalf("queued frame closures = %d, want 1", len(frameQueue))
+		}
+
+		// Rotate 90° clockwise BEFORE the queued UI closure executes.
+		s.SetRotation(90)
+		frameQueue[0]()
+
+		if s.lastMediaNV12 != nil {
+			t.Fatal("lastMediaNV12 should be cleared after rotated present")
+		}
+		if s.w != 8 || s.h != 16 {
+			t.Fatalf("session size = %dx%d, want 8x16", s.w, s.h)
+		}
+		if bw, bh := s.Screen.Size(); bw != 8 || bh != 16 {
+			t.Fatalf("Screen size = %dx%d, want 8x16", bw, bh)
+		}
+		if s.Shown == nil || s.Shown.Rect != image.Rect(0, 0, 8, 16) {
+			t.Fatalf("Shown = %v, want 8x16", s.Shown)
+		}
+		if top := s.Shown.RGBAAt(0, 0); top.R < 180 {
+			t.Fatalf("rotated top pixel = %v, want bright", top)
+		}
+		if bot := s.Shown.RGBAAt(0, 15); bot.R > 60 {
+			t.Fatalf("rotated bottom pixel = %v, want dark", bot)
+		}
+		select {
+		case <-s.free:
+		default:
+			t.Fatal("free token was not returned")
+		}
+
+		s.SetRotation(0)
+		if s.w != 16 || s.h != 8 || s.Shown.Rect != image.Rect(0, 0, 16, 8) {
+			t.Fatalf("after unrotate: size=%dx%d Shown=%v, want 16x8", s.w, s.h, s.Shown)
+		}
+	})
+}

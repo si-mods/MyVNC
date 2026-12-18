@@ -101,26 +101,27 @@ func TestFIRPacket(t *testing.T) {
 
 func TestDamagedFrameAggregation(t *testing.T) {
 	s := &Stream{}
+	src := &videoSource{ssrc: 0x101}
 	h := func(seq, total, ts uint32) RTPHeader {
-		return RTPHeader{FrameSeq: uint16(seq), FramePackets: uint16(total), HasFrameExt: true, Timestamp: ts}
+		return RTPHeader{SSRC: src.ssrc, FrameSeq: uint16(seq), FramePackets: uint16(total), HasFrameExt: true, Timestamp: ts}
 	}
-	s.trackFrame(h(1, 8, 2))
-	s.frameMisses(2)
-	s.trackFrame(h(2, 8, 2)) // frame 1 ends damaged
-	d := s.takeDamage()      // the loop drains between frames
-	if d == nil || d.ts != 2 || d.seq != 1 || d.total != 8 || d.lost != 2 {
+	s.trackFrame(src, h(1, 8, 2))
+	s.frameMisses(src, 2)
+	s.trackFrame(src, h(2, 8, 2)) // frame 1 ends damaged
+	d := s.takeDamage()           // the loop drains between frames
+	if d == nil || d.ssrc != src.ssrc || d.ts != 2 || d.seq != 1 || d.total != 8 || d.lost != 2 {
 		t.Fatalf("first damage: %+v", d)
 	}
 	if d := s.takeDamage(); d != nil {
 		t.Fatalf("damage reported twice: %+v", d)
 	}
-	s.frameMisses(1)
-	s.trackFrame(h(3, 4, 2)) // frame 2 ends damaged
+	s.frameMisses(src, 1)
+	s.trackFrame(src, h(3, 4, 2)) // frame 2 ends damaged
 	d = s.takeDamage()
-	if d == nil || d.seq != 2 || d.lost != 1 || d.total != 8 {
+	if d == nil || d.ssrc != src.ssrc || d.seq != 2 || d.lost != 1 || d.total != 8 {
 		t.Fatalf("second damage: %+v", d)
 	}
-	s.trackFrame(h(4, 4, 2)) // frame 3 ends undamaged
+	s.trackFrame(src, h(4, 4, 2)) // frame 3 ends undamaged
 	if d := s.takeDamage(); d != nil {
 		t.Fatalf("clean frame reported damaged: %+v", d)
 	}
