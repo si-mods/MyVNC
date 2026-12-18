@@ -24,7 +24,11 @@ import (
 // support the MS-RDPEDISP display control channel.
 var ErrNoDynamicResize = errors.New("rdp: server does not support dynamic display resize")
 
-// Handler receives decoded desktop updates and session events on Run's goroutine.
+// Handler receives decoded desktop updates and session events. Cursor, Bell,
+// Clipboard and Name come on Run's goroutine. Resize, Updated, UpdateDone
+// and VideoFrame (VideoFrameHandler) come on Run's goroutine or, for the
+// graphics pipeline, on the goroutine that decodes it, never two at once;
+// they can overlap the other four.
 type Handler interface {
 	Resize(w, h int)
 	Updated(r image.Rectangle)
@@ -114,7 +118,9 @@ type Client struct {
 	mouse     rdpMouse
 	clipboard *clipboardChannel
 	dynvc     *dynamicChannels
-	gfx       *gfxPipeline // touched only on Run's goroutine
+	gfx       *gfxPipeline // the graphics goroutine's while Run runs (gfx_worker.go)
+	gfxDecomp gfxDecompressor
+	gfxW      *gfxWorker // set while Run runs
 	closed    atomic.Bool
 
 	bytesRecv atomic.Int64
@@ -594,13 +600,21 @@ func (c *Client) connectMCS(onPhase func(string)) error {
 	return nil
 }
 
-// Run reads and dispatches server updates until Close is called or an error occurs.
+// Run reads and dispatches server updates until Close is called or an error
+// occurs. The graphics pipeline decodes on a goroutine Run starts and ends.
 func (c *Client) Run() error {
-	defer c.releaseGFX()
+	w := c.startGFXWorker()
+	defer func() {
+		c.stopGFXWorker(w)
+		c.releaseGFX()
+	}()
 	for {
 		if err := c.readAndDispatchOne(); err != nil {
 			if c.closed.Load() {
 				return nil
+			}
+			if werr := c.gfxFailure(); werr != nil {
+				return werr
 			}
 			if errors.Is(err, ErrConnectionClosed) && c.lastErrorInfo != 0 {
 				return &EndedError{Reason: c.lastErrorInfo}
@@ -702,6 +716,7 @@ func (c *Client) handleIO(data []byte) error {
 }
 
 func (c *Client) confirmActive(shareID uint32, caps serverCapabilities) error {
+	c.gfxIdle() // the framebuffer can be replaced below
 	c.writeMu.Lock()
 	c.shareID = shareID
 	c.srvCaps = caps
@@ -780,6 +795,7 @@ func (c *Client) handleShareData(dataType byte, body []byte) error {
 func (c *Client) applyUpdate(u outputUpdate) error {
 	switch u.kind {
 	case updBitmaps:
+		c.gfxIdle()
 		if c.fb == nil {
 			return nil
 		}
@@ -807,6 +823,7 @@ func (c *Client) applyUpdate(u outputUpdate) error {
 	case updPalette:
 		c.palette = u.palette
 	case updSurfaceBits:
+		c.gfxIdle()
 		if c.fb == nil || u.codec != 0 || u.bpp != 32 || len(u.data) < u.width*u.height*4 {
 			return nil
 		}
@@ -877,6 +894,7 @@ func (c *Client) scheduleFlush() {
 
 func (c *Client) flushUpdates() {
 	if c.dirtyCount > 0 && c.handler != nil {
+		c.gfxIdle()
 		c.handler.UpdateDone()
 	}
 	c.dirtyCount = 0
@@ -991,7 +1009,13 @@ func (c *Client) handleVirtualChannel(channel uint16, data []byte) error {
 			return err
 		}
 		if gfxReset {
-			c.resetGFX()
+			if c.gfxW != nil {
+				if err := c.queueGFXReset(); err != nil {
+					return err
+				}
+			} else {
+				c.resetGFX()
+			}
 		}
 		for _, rep := range replies {
 			if err := c.sendChannel(channel, rep, false); err != nil {
@@ -1004,6 +1028,12 @@ func (c *Client) handleVirtualChannel(channel uint16, data []byte) error {
 			}
 		}
 		for _, gm := range gfxMsgs {
+			if c.gfxW != nil {
+				if err := c.queueGFX(gm, gfxID, channel); err != nil {
+					return err
+				}
+				continue
+			}
 			out, err := c.handleGFXMessage(gm)
 			for _, pdu := range out {
 				for _, dvc := range dynVCDataPDUs(gfxID, pdu) {
@@ -1242,7 +1272,13 @@ func (c *Client) readFrame() (pduFrame, error) {
 			f.at = c.lastRead
 			return f, nil
 		}
+		if err := c.gfxFailure(); err != nil {
+			return pduFrame{}, err
+		}
 		if err := c.readMoreOrFlush(); err != nil {
+			if werr := c.gfxFailure(); werr != nil {
+				return pduFrame{}, werr
+			}
 			return pduFrame{}, err
 		}
 	}

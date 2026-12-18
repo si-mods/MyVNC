@@ -38,7 +38,7 @@ func (p *YUV420) ToRGBA(dst *image.RGBA) { yuv420ToRGBA(dst, p, dst.Rect) }
 // pipeline H.264 without converting it to RGBA. While the output is one
 // unscaled surface the size of the desktop whose every block came from
 // H.264 (AVC420 or AVC444), a frame of H.264 alone goes to VideoFrame, on
-// Run's goroutine, in place of Updated and UpdateDone, and Framebuffer
+// the graphics goroutine (see Handler), in place of Updated and UpdateDone, and Framebuffer
 // falls behind. Once a frame is not such, the client converts what the
 // handler showed into the framebuffer and reports the whole desktop as
 // Updated.

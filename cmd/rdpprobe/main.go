@@ -232,8 +232,18 @@ loop:
 		"update_interval_p95_ms": float64(pct(gaps, 0.95)) / 1e6,
 		"cpu_s":                  cpu.Seconds(), "cpu_percent_of_one_core": cpu.Seconds() / secs * 100,
 	}
+	var gs rdp.GFXStats
 	if *gfx != "" {
-		res["gfx"] = c.GFXStats()
+		gs = c.GFXStats()
+		res["gfx"] = gs
+		// queueDepth of the Frame Acknowledge PDUs: bytes of graphics PDUs
+		// received and not yet decoded; frames: End Frames among them.
+		q := map[string]any{"acks": gs.Acks, "max_bytes": gs.QueueDepthMax, "max_frames": gs.QueuedFramesMax}
+		if gs.Acks > 0 {
+			q["avg_bytes"] = float64(gs.QueueDepthSum) / float64(gs.Acks)
+			q["avg_frames"] = float64(gs.QueuedFramesSum) / float64(gs.Acks)
+		}
+		res["queue_depth"] = q
 	}
 	ad := c.AutoDetectStats()
 	res["autodetect"] = ad
@@ -263,6 +273,10 @@ loop:
 		res["update_interval_p50_ms"], res["update_interval_p95_ms"])
 	fmt.Printf("dirty pixels      %d = %.1f full-screen equivalents, %.2f/s\n", dirty, fse, fse/secs)
 	fmt.Printf("process CPU       %.2f s = %.0f%% of one core\n", cpu.Seconds(), res["cpu_percent_of_one_core"])
+	if gs.Acks > 0 {
+		fmt.Printf("queue depth       %d acks; max %d B, %d frames; avg %.0f B, %.2f frames\n", gs.Acks,
+			gs.QueueDepthMax, gs.QueuedFramesMax, float64(gs.QueueDepthSum)/float64(gs.Acks), float64(gs.QueuedFramesSum)/float64(gs.Acks))
+	}
 	fmt.Printf("auto-detect       %d RTT, %d bandwidth (last %d B in %d ms), %d results (avg RTT %d ms, %d kbit/s), %d heartbeats\n",
 		ad.RTTResponses, ad.BandwidthResults, ad.LastByteCount, ad.LastTimeDeltaMs,
 		ad.NetCharResults, ad.AverageRTTMs, ad.BandwidthKbps, ad.Heartbeats)

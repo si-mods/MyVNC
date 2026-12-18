@@ -334,9 +334,9 @@ type gfxCacheEntry struct {
 	pix           []byte
 }
 
-// gfxPipeline holds the client state of one graphics channel instance.
+// gfxPipeline holds the client state of one graphics channel instance. It
+// belongs to the goroutine that decodes graphics (see gfx_worker.go).
 type gfxPipeline struct {
-	decomp        gfxDecompressor
 	video         gfxVideoDecoder
 	capsVersion   uint32
 	capsFlags     uint32
@@ -353,9 +353,6 @@ func newGFXPipeline() *gfxPipeline {
 	g := &gfxPipeline{
 		surfaces: map[uint16]*gfxSurface{},
 		cache:    map[uint16]*gfxCacheEntry{},
-	}
-	if newGFXDecompressor != nil {
-		g.decomp = newGFXDecompressor()
 	}
 	if newGFXVideoDecoder != nil {
 		g.video = newGFXVideoDecoder()
@@ -392,6 +389,16 @@ type GFXStats struct {
 	// DecodeErrors counts AVC updates the video decoder failed on; they are
 	// skipped, and their areas stay stale until the server's next keyframe.
 	DecodeErrors int64
+	// Acks counts the Frame Acknowledge PDUs sent. Their queueDepth is the
+	// bytes of graphics PDUs received and not yet decoded ([MS-RDPEGFX]
+	// 2.2.2.13): QueueDepthMax is its largest value, QueueDepthSum the sum.
+	// QueuedFramesMax and QueuedFramesSum are the same over the frames whose
+	// End Frame was received and not yet decoded, at each acknowledgement.
+	Acks            int64
+	QueueDepthMax   int64
+	QueueDepthSum   int64
+	QueuedFramesMax int64
+	QueuedFramesSum int64
 }
 
 type gfxCounters struct {
@@ -404,6 +411,12 @@ type gfxCounters struct {
 	progressive  atomic.Int64
 	skipped      atomic.Int64
 	decodeErrors atomic.Int64
+
+	acks            atomic.Int64
+	queueDepthMax   atomic.Int64
+	queueDepthSum   atomic.Int64
+	queuedFramesMax atomic.Int64
+	queuedFramesSum atomic.Int64
 }
 
 // GFXStats returns graphics pipeline counters; safe to call from any goroutine.
@@ -419,10 +432,27 @@ func (c *Client) GFXStats() GFXStats {
 		Progressive:  n.progressive.Load(),
 		Skipped:      n.skipped.Load(),
 		DecodeErrors: n.decodeErrors.Load(),
+
+		Acks:            n.acks.Load(),
+		QueueDepthMax:   n.queueDepthMax.Load(),
+		QueueDepthSum:   n.queueDepthSum.Load(),
+		QueuedFramesMax: n.queuedFramesMax.Load(),
+		QueuedFramesSum: n.queuedFramesSum.Load(),
 	}
 }
 
+// resetGFX starts the graphics channel over: a new bulk decompressor and
+// a new pipeline. Used where graphics are decoded where they are read.
 func (c *Client) resetGFX() {
+	c.gfxDecomp = nil
+	if newGFXDecompressor != nil {
+		c.gfxDecomp = newGFXDecompressor()
+	}
+	c.resetGFXPipeline()
+}
+
+// resetGFXPipeline replaces the pipeline with a new one.
+func (c *Client) resetGFXPipeline() {
 	c.releaseGFX()
 	c.gfx = newGFXPipeline()
 	c.gfxStats.version.Store(0)
@@ -503,57 +533,86 @@ func gfxPDU(cmd uint16, body []byte) []byte {
 	return w.data
 }
 
-func gfxFrameAcknowledgePDU(frameID, totalDecoded uint32) []byte {
+// gfxFrameAcknowledgePDU builds RDPGFX_FRAME_ACKNOWLEDGE_PDU ([MS-RDPEGFX]
+// 2.2.2.13). queueDepth is below SUSPEND_FRAME_ACKNOWLEDGEMENT: the client
+// never asks the server to stop waiting for acknowledgements.
+func gfxFrameAcknowledgePDU(queueDepth, frameID, totalDecoded uint32) []byte {
 	w := newWireWriter(12)
-	w.u32le(0) // QUEUE_DEPTH_UNAVAILABLE: never asks the server to suspend acks
+	w.u32le(queueDepth)
 	w.u32le(frameID)
 	w.u32le(totalDecoded)
 	return gfxPDU(gfxCmdFrameAcknowledge, w.data)
 }
 
 // handleGFXMessage processes one complete graphics channel message (an
-// RDP_SEGMENTED_DATA structure) and returns the RDPGFX PDUs to send back.
+// RDP_SEGMENTED_DATA structure) where it was read, and returns the RDPGFX
+// PDUs to send back: before Run, and in tests.
 func (c *Client) handleGFXMessage(msg []byte) ([][]byte, error) {
 	if c.gfx == nil {
 		c.resetGFX()
 	}
-	if c.gfx.decomp == nil {
-		return nil, errUnsupported("graphics pipeline bulk decompression")
-	}
-	stream, err := c.gfx.decomp.Decompress(msg)
+	stream, err := c.gfxDecompress(msg)
 	if err != nil {
 		return nil, err
 	}
 	var out [][]byte
+	err = c.handleGFXStream(stream, nil, func(pdu []byte) error {
+		out = append(out, pdu)
+		return nil
+	})
+	return out, err
+}
+
+// gfxDecompress unwraps a graphics channel message into the RDPGFX PDUs it
+// carries. The result is valid until the next call.
+func (c *Client) gfxDecompress(msg []byte) ([]byte, error) {
+	if c.gfxDecomp == nil {
+		if newGFXDecompressor == nil {
+			return nil, errUnsupported("graphics pipeline bulk decompression")
+		}
+		c.gfxDecomp = newGFXDecompressor()
+	}
+	return c.gfxDecomp.Decompress(msg)
+}
+
+// handleGFXStream processes the RDPGFX PDUs of stream in order. onPDU, when
+// set, learns the cmdId and length of each PDU before it is processed;
+// emit sends a reply as soon as its PDU is done.
+func (c *Client) handleGFXStream(stream []byte, onPDU func(cmd uint16, n int), emit func([]byte) error) error {
 	r := newWireReader(stream)
 	for !r.isAtEnd() {
 		cmd, err := r.u16le("gfx cmdId")
 		if err != nil {
-			return out, err
+			return err
 		}
 		if _, err := r.u16le("gfx flags"); err != nil {
-			return out, err
+			return err
 		}
 		pduLen, err := r.u32le("gfx pduLength")
 		if err != nil {
-			return out, err
+			return err
 		}
 		if pduLen < 8 {
-			return out, errMalformed("gfx pduLength below header size")
+			return errMalformed("gfx pduLength below header size")
 		}
 		body, err := r.sub(int(pduLen-8), "gfx PDU body")
 		if err != nil {
-			return out, err
+			return err
+		}
+		if onPDU != nil {
+			onPDU(cmd, int(pduLen))
 		}
 		reply, err := c.handleGFXPDU(cmd, &body)
 		if err != nil {
-			return out, err
+			return err
 		}
 		if reply != nil {
-			out = append(out, reply)
+			if err := emit(reply); err != nil {
+				return err
+			}
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func (c *Client) handleGFXPDU(cmd uint16, r *wireReader) ([]byte, error) {
@@ -682,10 +741,12 @@ func (c *Client) handleGFXPDU(cmd uint16, r *wireReader) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		// The frame is acknowledged once presented, with what is queued
+		// behind it.
 		c.gfxPresent()
 		g.framesDecoded++
 		c.gfxStats.frames.Add(1)
-		return gfxFrameAcknowledgePDU(frameID, g.framesDecoded), nil
+		return gfxFrameAcknowledgePDU(c.gfxQueueDepth(), frameID, g.framesDecoded), nil
 
 	case gfxCmdSolidFill:
 		return nil, c.gfxSolidFill(r)
@@ -1294,6 +1355,7 @@ func (c *Client) gfxPresent() {
 		}
 	}
 	slices.Sort(ids)
+	updated := 0
 	for _, id := range ids {
 		if c.fb == nil {
 			break
@@ -1303,7 +1365,7 @@ func (c *Client) gfxPresent() {
 			if out.Empty() {
 				continue
 			}
-			c.dirtyCount++
+			updated++
 			if c.handler != nil {
 				c.handler.Updated(out)
 			}
@@ -1312,7 +1374,9 @@ func (c *Client) gfxPresent() {
 	for _, s := range g.surfaces {
 		s.dirty = s.dirty[:0]
 	}
-	c.flushUpdates()
+	if updated > 0 && c.handler != nil {
+		c.handler.UpdateDone()
+	}
 }
 
 // composeSurfaceRect draws rect of surface s onto the framebuffer and returns

@@ -10,7 +10,8 @@ import (
 	"github.com/si-mods/MyVNC/rdp"
 )
 
-// VideoFrame is rdp.VideoFrameHandler, on Run's goroutine. It retains the
+// VideoFrame is rdp.VideoFrameHandler, on the client's graphics goroutine,
+// never at the same time as Resize, Updated or UpdateDone. It retains the
 // frame's pictures as the decoder left them, on macOS VideoToolbox's pixel
 // buffers, and has the UI draw them with Bitmap.UpdateVideo: the GPU
 // converts them, and keeps the desktop they add up to, without the CPU

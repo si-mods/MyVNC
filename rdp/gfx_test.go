@@ -713,7 +713,7 @@ func TestClientGraphicsChannelOverWire(t *testing.T) {
 	want := [][]byte{
 		{0x10, 0x07, 0, 0, 0, 0},
 		append([]byte{0x30, 0x07}, gfxCapsAdvertisePDU()...),
-		append([]byte{0x30, 0x07}, gfxFrameAcknowledgePDU(42, 1)...),
+		append([]byte{0x30, 0x07}, gfxFrameAcknowledgePDU(0, 42, 1)...),
 	}
 	for i, w := range want {
 		_ = serverPipe.SetReadDeadline(time.Now().Add(3 * time.Second))
