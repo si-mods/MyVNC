@@ -408,6 +408,9 @@ func parseProgTile(typ uint16, r *wireReader, numQuant, numProgQuant, cols, rows
 // decode applies the parsed regions to surface s in order, decoding the
 // tiles of a region in parallel, and returns the number of tiles skipped.
 func (p *progCodec) decode(s *gfxSurface) int {
+	if len(p.regions) > 0 && len(p.rects) > 0 {
+		s.ensurePix()
+	}
 	ps := s.prog
 	bad := 0
 	for ri := range p.regions {

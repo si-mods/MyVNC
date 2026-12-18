@@ -28,6 +28,11 @@ type yuvBackend interface {
 	DecodeYUV(au []byte, dst *YUV420) (bool, error)
 }
 
+// nv12Backend is a backend that hands 4:2:0 pictures over directly as NV12.
+type nv12Backend interface {
+	decodeNV12(au []byte, dst *NV12) (bool, error)
+}
+
 // The platform's MFTs and GPUs; tests replace them.
 var (
 	openBackend = openMFT // a nil GPU is software
@@ -173,18 +178,21 @@ func (d *Decoder) moveTo(g *GPU, why string) error {
 	return nil
 }
 
+func (d *Decoder) checkAutoGPU(p string) error {
+	if d.gpu != nil && d.mode == Auto && p != "" && p != d.need {
+		d.need = p
+		if !d.gpu.has(p) {
+			g, why := pick(Auto, p, gpuList())
+			return d.moveTo(g, why)
+		}
+	}
+	return nil
+}
+
 func (d *Decoder) decode(au []byte, t int64, hidden bool) ([]Frame, error) {
 	p, picture := scan(d.codec, au)
-	if d.gpu != nil && d.mode == Auto {
-		if p != "" && p != d.need {
-			d.need = p
-			if !d.gpu.has(p) {
-				g, why := pick(Auto, p, gpuList())
-				if err := d.moveTo(g, why); err != nil {
-					return nil, err
-				}
-			}
-		}
+	if err := d.checkAutoGPU(p); err != nil {
+		return nil, err
 	}
 	frames, err := d.b.Decode(au, t, hidden)
 	if d.gpu != nil && err == nil && picture {
@@ -283,6 +291,38 @@ func (d *Decoder) DecodeYUV(au []byte, dst *YUV420) (bool, error) {
 			return
 		}
 		ok, err = yb.DecodeYUV(au, dst)
+	}) {
+		return false, errClosed
+	}
+	return ok, err
+}
+
+// DecodeNV12 feeds one whole access unit (Annex B) and copies its picture
+// into dst as bi-planar 4:2:0 NV12 (Y and interleaved CbCr), reusing
+// dst's planes, without splitting or converting to RGBA. It reports false
+// when no picture came out, ErrNotNV12 when the picture is not 4:2:0 NV12
+// (for instance 4:4:4), and ErrNoYUV where the backend cannot output YUV.
+// A decoder used so gives no RGBA pictures; there is no fallback to
+// software on a GPU decode error here.
+func (d *Decoder) DecodeNV12(au []byte, dst *NV12) (bool, error) {
+	var ok bool
+	var err error
+	if !d.do(func() {
+		if dst == nil {
+			err = errors.New("mf: nil NV12 destination")
+			return
+		}
+		dst.Fallback = nil
+		p, _ := scan(d.codec, au)
+		if err = d.checkAutoGPU(p); err != nil {
+			return
+		}
+		nb, can := d.b.(nv12Backend)
+		if !can {
+			err = ErrNoYUV
+			return
+		}
+		ok, err = nb.decodeNV12(au, dst)
 	}) {
 		return false, errClosed
 	}

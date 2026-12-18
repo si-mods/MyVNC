@@ -327,3 +327,415 @@ func repeat(err error, n int) []error {
 	}
 	return out
 }
+
+type fakeNV12Decoder struct {
+	mu          sync.Mutex
+	notNV12     bool
+	fallbackImg *image.RGBA
+	gpu         string
+	nv12Calls   int
+	decodeCalls int
+	hiddenCalls int
+	seq         byte
+	closed      bool
+	output      string
+}
+
+func (d *fakeNV12Decoder) DecodeNV12(_ []byte, dst *mf.NV12) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.nv12Calls++
+	if d.notNV12 {
+		dst.Fallback = d.fallbackImg
+		return false, mf.ErrNotNV12
+	}
+	d.seq++
+	dst.Width, dst.Height = 16, 8
+	dst.YStride, dst.UVStride = 16, 16
+	dst.Y = make([]byte, 16*8)
+	dst.UV = make([]byte, 16*4)
+	dst.Y[0] = d.seq
+	dst.BT709 = true
+	return true, nil
+}
+
+func (d *fakeNV12Decoder) Decode([]byte, int64) ([]mf.Frame, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.decodeCalls++
+	return []mf.Frame{{RGBA: image.NewRGBA(image.Rect(0, 0, 16, 8))}}, nil
+}
+
+func (d *fakeNV12Decoder) DecodeHidden(b []byte, t int64) (int, error) {
+	d.mu.Lock()
+	d.hiddenCalls++
+	d.mu.Unlock()
+	return 1, nil
+}
+
+func (d *fakeNV12Decoder) Info() mf.Info {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := d.output
+	if out == "" {
+		out = "NV12"
+	}
+	return mf.Info{Output: out, GPU: d.gpu}
+}
+
+func (d *fakeNV12Decoder) Close() {
+	d.mu.Lock()
+	d.closed = true
+	d.mu.Unlock()
+}
+
+func TestVideoPipeNV12Path(t *testing.T) {
+	oldPB := pixelBuffers
+	oldNew := newVideoDecoder
+	t.Cleanup(func() {
+		pixelBuffers = oldPB
+		newVideoDecoder = oldNew
+	})
+	pixelBuffers = false
+
+	var mu sync.Mutex
+	var decs []*fakeNV12Decoder
+	newVideoDecoder = func(c media.Codec, m mf.Mode) (videoDecoder, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		d := &fakeNV12Decoder{}
+		decs = append(decs, d)
+		return d, nil
+	}
+
+	type nvEvent struct {
+		ptr *mf.NV12
+		val byte
+		how string
+	}
+	nvCh := make(chan nvEvent, 16)
+	rgbaCh := make(chan string, 16)
+	var accept atomic.Bool
+	accept.Store(true)
+	var rotated atomic.Bool
+
+	var n counters
+	p := newVideoPipeWithHooks(mf.Hardware, 0, func() {},
+		func(img *image.RGBA, how string, _ mf.Info) {
+			rgbaCh <- how
+		},
+		videoHooks{
+			showNV12: func(img *mf.NV12, how string, _ mf.Info) bool {
+				ok := accept.Load()
+				nvCh <- nvEvent{ptr: img, val: img.Y[0], how: how}
+				return ok
+			},
+			rotated: func() bool { return rotated.Load() },
+		},
+		func(error) {}, nil, nil, &n, nil, nil)
+	t.Cleanup(p.close)
+
+	pushHEVC := func() {
+		p.push(&media.Unit{Codec: media.HEVC, Key: true, NALs: [][]byte{{0x26, 1}}})
+	}
+
+	// 1. Four accepted frames cycle through 3-slot nv12Ring: 0, 1, 2, 0.
+	var seenPtrs [4]*mf.NV12
+	for i := range 4 {
+		pushHEVC()
+		ev := <-nvCh
+		seenPtrs[i] = ev.ptr
+		if ev.how != "HEVC 4:2:0 16×8" {
+			t.Fatalf("frame %d mode %q, want HEVC 4:2:0 16×8", i, ev.how)
+		}
+	}
+	if seenPtrs[0] == seenPtrs[1] || seenPtrs[1] == seenPtrs[2] || seenPtrs[0] == seenPtrs[2] {
+		t.Fatalf("expected 3 distinct ring slots, got %v", seenPtrs[:3])
+	}
+	if seenPtrs[3] != seenPtrs[0] {
+		t.Fatalf("frame 3 did not wrap to slot 0")
+	}
+
+	// 2. Rejected showNV12 keeps nv12Idx on slot 1 for the next accepted frame.
+	accept.Store(false)
+	pushHEVC()
+	rej := <-nvCh
+	if rej.ptr != seenPtrs[1] {
+		t.Fatalf("rejected frame used wrong slot")
+	}
+	accept.Store(true)
+	pushHEVC()
+	acc := <-nvCh
+	if acc.ptr != seenPtrs[1] {
+		t.Fatalf("accepted frame after rejection did not reuse slot 1")
+	}
+
+	// 3. Rotation falls back to RGBA Decode, then returns to DecodeNV12 when unrotated.
+	rotated.Store(true)
+	pushHEVC()
+	select {
+	case <-rgbaCh:
+	case <-time.After(time.Second):
+		t.Fatal("expected RGBA frame while rotated")
+	}
+	rotated.Store(false)
+	pushHEVC()
+	select {
+	case ev := <-nvCh:
+		if ev.ptr != seenPtrs[2] {
+			t.Fatalf("expected slot 2 after unrotating")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected NV12 frame after unrotating")
+	}
+
+	// 4. ErrNotNV12 sets nonNV12 and immediately falls through to Decode on the same AU.
+	mu.Lock()
+	d0 := decs[0]
+	d0.mu.Lock()
+	d0.notNV12 = true
+	d0.output = "AYUV"
+	d0.mu.Unlock()
+	mu.Unlock()
+
+	pushHEVC()
+	select {
+	case how := <-rgbaCh:
+		if how != "HEVC 4:4:4 16×8" {
+			t.Fatalf("4:4:4 fallback mode = %q", how)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected immediate RGBA fallback on ErrNotNV12")
+	}
+	d0.mu.Lock()
+	nvBefore := d0.nv12Calls
+	decBefore := d0.decodeCalls
+	d0.mu.Unlock()
+	// Next HEVC unit skips DecodeNV12 because nonNV12 is latched.
+	pushHEVC()
+	<-rgbaCh
+	d0.mu.Lock()
+	if d0.nv12Calls != nvBefore || d0.decodeCalls != decBefore+1 {
+		t.Fatalf("latched nonNV12 still called DecodeNV12 (%d -> %d)", nvBefore, d0.nv12Calls)
+	}
+	d0.mu.Unlock()
+
+	// 5. Codec switch opens a new decoder and resets nonNV12 = false.
+	p.push(&media.Unit{Codec: media.H264, Key: true, NALs: [][]byte{{0x65, 1}}})
+	select {
+	case ev := <-nvCh:
+		if !strings.HasPrefix(ev.how, "H.264 4:2:0") {
+			t.Fatalf("after codec switch mode = %q", ev.how)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected DecodeNV12 after codec change")
+	}
+}
+
+type fakeBufferDecoder struct {
+	mu          sync.Mutex
+	notNV12     bool
+	seq         uintptr
+	bufCalls    int
+	decodeCalls int
+}
+
+func (d *fakeBufferDecoder) DecodeBuffer([]byte) (mf.PixelBuffer, bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.bufCalls++
+	if d.notNV12 {
+		return mf.PixelBuffer{}, false, mf.ErrNotNV12
+	}
+	d.seq++
+	return mf.PixelBuffer{Ref: d.seq, Width: 16, Height: 8}, true, nil
+}
+
+func (d *fakeBufferDecoder) Decode([]byte, int64) ([]mf.Frame, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.decodeCalls++
+	return []mf.Frame{{RGBA: image.NewRGBA(image.Rect(0, 0, 16, 8))}}, nil
+}
+
+func (d *fakeBufferDecoder) DecodeHidden([]byte, int64) (int, error) { return 1, nil }
+func (d *fakeBufferDecoder) Info() mf.Info {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.notNV12 {
+		return mf.Info{Output: "444f"}
+	}
+	return mf.Info{Output: "420f"}
+}
+func (d *fakeBufferDecoder) Close() {}
+
+func TestVideoPipeBufferPath(t *testing.T) {
+	oldPB := pixelBuffers
+	oldRel := releasePixelBuffer
+	oldNew := newVideoDecoder
+	t.Cleanup(func() {
+		pixelBuffers = oldPB
+		releasePixelBuffer = oldRel
+		newVideoDecoder = oldNew
+	})
+	pixelBuffers = true
+
+	released := make(chan uintptr, 16)
+	releasePixelBuffer = func(ref uintptr) { released <- ref }
+
+	dec := &fakeBufferDecoder{}
+	newVideoDecoder = func(media.Codec, mf.Mode) (videoDecoder, error) { return dec, nil }
+
+	bufCh := make(chan mf.PixelBuffer, 16)
+	rgbaCh := make(chan string, 16)
+	var n counters
+	p := newVideoPipeWithHooks(mf.Hardware, 0, func() {},
+		func(_ *image.RGBA, how string, _ mf.Info) { rgbaCh <- how },
+		videoHooks{
+			showBuffer: func(buf mf.PixelBuffer, _ string, _ mf.Info) { bufCh <- buf },
+		},
+		func(error) {}, nil, nil, &n, nil, nil)
+	t.Cleanup(p.close)
+
+	pushHEVC := func() {
+		p.push(&media.Unit{Codec: media.HEVC, Key: true, NALs: [][]byte{{0x26, 1}}})
+	}
+
+	// Normal buffer path.
+	pushHEVC()
+	b := <-bufCh
+	if b.Ref != 1 || b.Width != 16 || b.Height != 8 {
+		t.Fatalf("unexpected buffer %+v", b)
+	}
+
+	// Background FPS cap (2 fps) drops the immediate next buffer and releases it.
+	p.setBackground(true)
+	pushHEVC() // 1st in background allowed
+	<-bufCh
+	pushHEVC() // 2nd in background throttled and released
+	select {
+	case ref := <-released:
+		if ref != 3 {
+			t.Fatalf("released ref %d, want 3", ref)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("throttled pixel buffer was not released")
+	}
+	if len(bufCh) != 0 {
+		t.Fatalf("throttled buffer reached showBuffer")
+	}
+	p.setBackground(false)
+
+	// ErrNotNV12 falls through immediately to Decode on the same AU.
+	dec.mu.Lock()
+	dec.notNV12 = true
+	dec.mu.Unlock()
+	pushHEVC()
+	select {
+	case how := <-rgbaCh:
+		if how != "HEVC 4:4:4 16×8" {
+			t.Fatalf("fallback mode = %q", how)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected immediate RGBA fallback on ErrNotNV12")
+	}
+}
+
+func TestVideoPipeNV12FallbackNoReDecode(t *testing.T) {
+	oldPB := pixelBuffers
+	oldNew := newVideoDecoder
+	t.Cleanup(func() {
+		pixelBuffers = oldPB
+		newVideoDecoder = oldNew
+	})
+	pixelBuffers = false
+
+	fbImg := image.NewRGBA(image.Rect(0, 0, 16, 8))
+	fbImg.Pix[0] = 0xab
+	dec := &fakeNV12Decoder{
+		notNV12:     true,
+		fallbackImg: fbImg,
+		output:      "AYUV",
+		gpu:         "Test GPU",
+	}
+	var opened atomic.Int32
+	newVideoDecoder = func(media.Codec, mf.Mode) (videoDecoder, error) {
+		opened.Add(1)
+		return dec, nil
+	}
+
+	type rgbaShown struct {
+		img  *image.RGBA
+		how  string
+		info mf.Info
+	}
+	rgbaCh := make(chan rgbaShown, 4)
+	keys := make(chan struct{}, 4)
+	var n counters
+	p := newVideoPipeWithHooks(mf.Hardware, 0, func() { keys <- struct{}{} },
+		func(img *image.RGBA, how string, info mf.Info) {
+			rgbaCh <- rgbaShown{img: img, how: how, info: info}
+		},
+		videoHooks{
+			showNV12: func(*mf.NV12, string, mf.Info) bool {
+				t.Error("showNV12 must not be called when DecodeNV12 returns ErrNotNV12")
+				return true
+			},
+		},
+		func(error) {}, nil, nil, &n, nil, nil)
+	t.Cleanup(p.close)
+
+	pushHEVC := func() {
+		p.push(&media.Unit{Codec: media.HEVC, Key: true, NALs: [][]byte{{0x26, 1}}})
+	}
+
+	// First AU: DecodeNV12 returns ErrNotNV12 with Fallback != nil.
+	// videoPipe must show Fallback directly without re-feeding AU into Decode.
+	pushHEVC()
+	select {
+	case ev := <-rgbaCh:
+		if ev.img != fbImg {
+			t.Fatalf("shown img = %p, want Fallback %p", ev.img, fbImg)
+		}
+		if ev.how != "HEVC 4:4:4 16×8" || ev.info.Fallback != "" {
+			t.Fatalf("shown mode=%q fallback=%q, want HEVC 4:4:4 16×8 and empty fallback", ev.how, ev.info.Fallback)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for Fallback RGBA")
+	}
+	dec.mu.Lock()
+	nv1, dec1 := dec.nv12Calls, dec.decodeCalls
+	dec.mu.Unlock()
+	if nv1 != 1 || dec1 != 0 {
+		t.Fatalf("after first AU: nv12Calls=%d decodeCalls=%d, want 1 and 0", nv1, dec1)
+	}
+	if got := n.mediaDecoded.Load(); got != 1 {
+		t.Fatalf("mediaDecoded after Fallback = %d, want 1", got)
+	}
+	if len(keys) != 0 || opened.Load() != 1 {
+		t.Fatalf("unexpected keyframe=%d opened=%d", len(keys), opened.Load())
+	}
+	// Ensure nv12Ring did not retain the Fallback pointer.
+	for i := range p.nv12Ring {
+		if p.nv12Ring[i].Fallback != nil {
+			t.Fatalf("nv12Ring[%d].Fallback was not cleared", i)
+		}
+	}
+
+	// Second AU: nonNV12 is latched, so DecodeNV12 is skipped and Decode runs.
+	pushHEVC()
+	select {
+	case ev := <-rgbaCh:
+		if ev.img == fbImg {
+			t.Fatal("second AU unexpectedly reused Fallback image")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for second AU Decode")
+	}
+	dec.mu.Lock()
+	nv2, dec2 := dec.nv12Calls, dec.decodeCalls
+	dec.mu.Unlock()
+	if nv2 != 1 || dec2 != 1 {
+		t.Fatalf("after second AU: nv12Calls=%d decodeCalls=%d, want 1 and 1", nv2, dec2)
+	}
+}

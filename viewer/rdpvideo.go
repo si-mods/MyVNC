@@ -9,9 +9,8 @@ import (
 
 // mfH264 is an rdp.H264Decoder over an mf.Decoder, for the RDP graphics
 // pipeline's H.264 surfaces. VideoToolbox and Media Foundation give the
-// 4:2:0 pictures it needs (mf.Decoder.DecodeYUV). Only macOS registers it
-// in the app: on Windows the app uses the native RDP control, and only
-// cmd/rdpprobe uses it.
+// 4:2:0 pictures it needs (mf.Decoder.DecodeYUV); macOS and Windows register
+// it via init() in rdpvideo_darwin.go and rdpvideo_windows.go.
 type mfH264 struct{ d *mf.Decoder }
 
 // mfH264Buffers is an mfH264 that leaves its pictures in VideoToolbox's

@@ -174,6 +174,8 @@ type mft struct {
 	haveOutput bool
 	hidden     bool    // no conversion
 	yuvDst     *YUV420 // DecodeYUV's destination; nil for RGBA
+	nv12Dst    *NV12   // decodeNV12's destination; nil for RGBA
+	auBuf      []byte  // reusable AU+AUD input buffer
 	out        uintptr // the output buffer, see outputSample
 	outFor     uint32  // the output size out was made for
 	staging    uintptr // the ID3D11Texture2D pictures are read back through
@@ -474,7 +476,8 @@ var auds = map[Codec][]byte{HEVC: {0, 0, 0, 1, 0x46, 0x01, 0x50}, H264: {0, 0, 0
 func (d *mft) Decode(au []byte, t int64, hidden bool) ([]Frame, error) {
 	d.hidden = hidden
 	if aud := auds[d.codec]; len(aud) > 0 {
-		au = append(au[:len(au):len(au)], aud...)
+		d.auBuf = append(append(d.auBuf[:0], au...), aud...)
+		au = d.auBuf
 	}
 	sample, err := newInputSample(au)
 	if err != nil {
@@ -504,6 +507,22 @@ func (d *mft) Decode(au []byte, t int64, hidden bool) ([]Frame, error) {
 func (d *mft) DecodeYUV(au []byte, dst *YUV420) (bool, error) {
 	d.yuvDst = dst
 	defer func() { d.yuvDst = nil }()
+	frames, err := d.Decode(au, 0, false)
+	return len(frames) > 0, err
+}
+
+// decodeNV12 feeds au as Decode does and copies its picture into dst as
+// bi-planar 4:2:0 NV12, cropped to the visible area.
+func (d *mft) decodeNV12(au []byte, dst *NV12) (bool, error) {
+	dst.Fallback = nil
+	if d.sub != (guid{}) && d.sub != subtypeNV12 {
+		return false, ErrNotNV12
+	}
+	if d.codec == HEVC && isHEVC444(au) {
+		return false, ErrNotNV12
+	}
+	d.nv12Dst = dst
+	defer func() { d.nv12Dst = nil }()
 	frames, err := d.Decode(au, 0, false)
 	return len(frames) > 0, err
 }
@@ -570,6 +589,15 @@ func (d *mft) drain(frames []Frame) ([]Frame, error) {
 		var err error
 		if d.hidden {
 			comCall(ob.sample, 35, uintptr(unsafe.Pointer(&f.Time))) // GetSampleTime
+		} else if d.nv12Dst != nil && d.sub != subtypeNV12 {
+			dst := d.nv12Dst
+			d.nv12Dst = nil
+			f, err = d.frame(ob.sample)
+			d.nv12Dst = dst
+			if err == nil {
+				dst.Fallback = f.RGBA
+				err = ErrNotNV12
+			}
 		} else {
 			f, err = d.frame(ob.sample)
 		}
@@ -657,6 +685,16 @@ func (d *mft) convert(f Frame, base uintptr, pitch, length int) (Frame, error) {
 		yp, uv, err := nv12Planes(data, pitch, d.frameH, vis)
 		if err == nil {
 			copyNV12Area(d.yuvDst, yp, uv, pitch, vis)
+		}
+		return f, err
+	}
+	if d.nv12Dst != nil {
+		if d.sub != subtypeNV12 {
+			return f, ErrNotNV12
+		}
+		yp, uv, err := nv12Planes(data, pitch, d.frameH, vis)
+		if err == nil {
+			copyNV12AreaDirect(d.nv12Dst, yp, uv, pitch, vis, d.bt709, d.fullRange)
 		}
 		return f, err
 	}

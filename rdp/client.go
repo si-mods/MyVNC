@@ -85,8 +85,10 @@ type Client struct {
 	log     *slog.Logger
 	handler Handler
 
-	conn    net.Conn
-	inbound []byte
+	conn       net.Conn
+	readBuf    []byte
+	inboundBuf []byte
+	inbound    []byte
 
 	selectedProto SecurityProtocol
 	serverName    string
@@ -230,9 +232,15 @@ func (c *Client) negotiateAndAuth(
 	for {
 		c.closeConn()
 		c.inbound = nil
+		c.inboundBuf = nil
 		rawConn, err := dialFn(ctx, "tcp", addr)
 		if err != nil {
 			return err
+		}
+		if tc, ok := rawConn.(*net.TCPConn); ok {
+			_ = tc.SetNoDelay(true)
+			_ = tc.SetReadBuffer(4 << 20)
+			_ = tc.SetWriteBuffer(1 << 20)
 		}
 		c.conn = rawConn
 
@@ -311,6 +319,7 @@ func (c *Client) negotiateAndAuth(
 		}
 		c.conn = tlsConn
 		c.inbound = nil
+		c.inboundBuf = nil
 
 		if c.selectedProto&(ProtoHybrid|ProtoHybridEx) != 0 {
 			if opt.OnPhase != nil {
@@ -977,7 +986,7 @@ func (c *Client) handleVirtualChannel(channel uint16, data []byte) error {
 	}
 
 	if dyn != nil && channel == dyn.channel {
-		c.writeMu.Lock()
+		dyn.mu.Lock()
 		replies, err := dyn.receive(msg)
 		var layoutMsgs [][]byte
 		if err == nil {
@@ -985,7 +994,7 @@ func (c *Client) handleVirtualChannel(channel uint16, data []byte) error {
 		}
 		gfxReset, gfxMsgs := dyn.takeGraphics()
 		gfxID := dyn.graphicsID
-		c.writeMu.Unlock()
+		dyn.mu.Unlock()
 		if err != nil {
 			return err
 		}
@@ -1116,14 +1125,19 @@ func (c *Client) SetDesktopSize(w, h, scalePercent int) error {
 	}
 	c.writeMu.Lock()
 	dyn := c.dynvc
-	if dyn == nil || !dyn.displayControlOpen() {
-		c.writeMu.Unlock()
+	c.writeMu.Unlock()
+	if dyn == nil {
+		return ErrNoDynamicResize
+	}
+	dyn.mu.Lock()
+	if !dyn.displayControlOpen() {
+		dyn.mu.Unlock()
 		return ErrNoDynamicResize
 	}
 	dyn.wantLayout(w, h, scalePercent, DeviceScaleFactor(scalePercent))
 	msgs := dyn.takeLayoutMessages()
 	ch := dyn.channel
-	c.writeMu.Unlock()
+	dyn.mu.Unlock()
 	for _, m := range msgs {
 		if err := c.sendChannel(ch, m, false); err != nil {
 			return err
@@ -1224,11 +1238,14 @@ func (c *Client) readMore(bufSize int) error {
 	if conn == nil {
 		return ErrConnectionClosed
 	}
-	tmp := make([]byte, bufSize)
+	if len(c.readBuf) < bufSize {
+		c.readBuf = make([]byte, max(64*1024, bufSize))
+	}
+	tmp := c.readBuf[:bufSize]
 	n, err := conn.Read(tmp)
 	if n > 0 {
 		c.bytesRecv.Add(int64(n))
-		c.inbound = append(c.inbound, tmp[:n]...)
+		c.appendInbound(tmp[:n])
 		return nil
 	}
 	if err != nil {
@@ -1238,6 +1255,31 @@ func (c *Client) readMore(bufSize int) error {
 		return err
 	}
 	return ErrConnectionClosed
+}
+
+func (c *Client) appendInbound(p []byte) {
+	if len(c.inbound) == 0 {
+		if cap(c.inboundBuf) == 0 {
+			c.inboundBuf = make([]byte, max(128*1024, len(p)))
+		}
+		c.inbound = c.inboundBuf[:0]
+	} else if cap(c.inbound)-len(c.inbound) < len(p) {
+		if len(c.inbound)+len(p) <= cap(c.inboundBuf) {
+			dst := c.inboundBuf[:cap(c.inboundBuf)]
+			n := copy(dst, c.inbound)
+			c.inboundBuf = dst
+			c.inbound = dst[:n]
+		} else {
+			next := make([]byte, len(c.inbound), max(cap(c.inboundBuf)*2, len(c.inbound)+len(p)))
+			copy(next, c.inbound)
+			c.inboundBuf = next[:cap(next)]
+			c.inbound = next
+		}
+	}
+	c.inbound = append(c.inbound, p...)
+	if cap(c.inbound) > cap(c.inboundBuf) {
+		c.inboundBuf = c.inbound[:cap(c.inbound)]
+	}
 }
 
 func (c *Client) readFrame() (pduFrame, error) {
@@ -1299,7 +1341,7 @@ func (c *Client) readExactly(n int) ([]byte, error) {
 		}
 	}
 	out := bytes.Clone(c.inbound[:n])
-	c.inbound = c.inbound[n:]
+	consumeFrameBytes(&c.inbound, n)
 	return out, nil
 }
 

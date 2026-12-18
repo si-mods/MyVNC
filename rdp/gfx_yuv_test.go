@@ -3,9 +3,11 @@
 package rdp
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -837,6 +839,249 @@ func benchmarkFrame1080p(b *testing.B, frame [][]byte) {
 				if _, err := c.handleGFXMessage(m); err != nil {
 					b.Fatal(err)
 				}
+			}
+		})
+	}
+}
+
+func TestGFXLazyPixAllocation(t *testing.T) {
+	const w, h = 64, 64
+	d := &desktop{src: randomYUV444(w, h, 42)}
+	dec := &fakeH264{}
+	c, vh := newVideoClient(t, w, h, func() (H264Decoder, error) { return dec, nil })
+	defer vh.release()
+
+	s := c.gfx.surfaces[1]
+	if s.pix != nil {
+		t.Fatalf("newGFXSurface eagerly allocated pix (%d bytes)", len(s.pix))
+	}
+
+	// MapSurfaceToOutput followed by EndFrame before any H.264 picture arrives
+	// composes black without allocating s.pix.
+	mustGFX(t, c, gfxStartFrame(1), gfxEndFrame(1))
+	if s.pix != nil {
+		t.Fatalf("composeSurfaceRect allocated s.pix on blank surface")
+	}
+	if got := c.fb.RGBAAt(10, 10); got != (color.RGBA{0, 0, 0, 0xFF}) {
+		t.Fatalf("blank fb(10,10) = %v, want opaque black", got)
+	}
+
+	// Pure H.264 frames on the VideoFrameHandler fast path keep s.pix == nil.
+	full := []image.Rectangle{image.Rect(0, 0, w, h)}
+	dec.pics = append(dec.pics, packMain(d.src))
+	mustGFX(t, c, avc420Frame(2, full...)...)
+	d.change(full[0])
+	dec.pics = append(dec.pics, packMain(d.src), packAuxV2(d.src))
+	mustGFX(t, c, avcStep{lc: 0, luma: full, chroma: full}.frame(3, gfxCodecAVC444v2)...)
+	if vh.calls != 2 || s.pix != nil {
+		t.Fatalf("pure VideoFrame path: calls=%d s.pix!=nil=%v", vh.calls, s.pix != nil)
+	}
+
+	// Reading/malformed ClearCodec on a fresh unallocated surface keeps pix == nil.
+	mustGFX(t, c, gfxCreateSurface(2, 32, 32, gfxPixelFormatARGB-1))
+	s2 := c.gfx.surfaces[2]
+	mustGFX(t, c, gfxStartFrame(4),
+		gfxTestPDU(gfxCmdSurfaceToCache, func(wr *wireWriter) {
+			wr.u16le(2)
+			wr.u64le(1)
+			wr.u16le(9)
+			gfxRect(wr, 0, 0, 4, 4)
+		}),
+		gfxWireToSurface1(2, gfxCodecClearCodec, image.Rect(0, 0, 4, 4), []byte{0, 1, 2}),
+		gfxEndFrame(4))
+	if s2.pix != nil {
+		t.Fatalf("read-only / malformed ClearCodec allocated s2.pix")
+	}
+
+	// CPU fallback on surface 1 (partial SolidFill) lazily allocates s.pix and syncs video.
+	mustGFX(t, c, gfxStartFrame(5), gfxSolidFill(1, gfxRed, image.Rect(0, 0, 4, 4)), gfxEndFrame(5))
+	if s.pix == nil || len(s.pix) != w*h*4 {
+		t.Fatalf("CPU fallback s.pix len = %d, want %d", len(s.pix), w*h*4)
+	}
+	if got := c.fb.RGBAAt(1, 1); got != gfxRed {
+		t.Fatalf("fallback fill = %v, want red", got)
+	}
+	if got := pixelAt(c.fb, 20, 20); got != d.src.want444(20, 20) {
+		t.Fatalf("synced fallback pixel(20,20) = %v, want %v", got, d.src.want444(20, 20))
+	}
+
+	// Scaled surface with pix == nil composes opaque black without panicking.
+	mustGFX(t, c, gfxTestPDU(gfxCmdMapSurfaceToScaledOut, func(wr *wireWriter) {
+		wr.u16le(2)
+		wr.u16le(0)
+		wr.u32le(0)
+		wr.u32le(0)
+		wr.u32le(64)
+		wr.u32le(64)
+	}), gfxStartFrame(6), gfxEndFrame(6))
+	if s2.pix != nil {
+		t.Fatalf("scaled compose allocated s2.pix")
+	}
+}
+
+func refYUV420ToRGBA(dst *image.RGBA, pic *YUV420, r image.Rectangle) {
+	r = r.Intersect(dst.Rect).Intersect(image.Rect(0, 0, pic.Width, pic.Height))
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			yv := int(pic.Y[y*pic.YStride+x])
+			u := int(pic.Cb[(y/2)*pic.CStride+x/2])
+			v := int(pic.Cr[(y/2)*pic.CStride+x/2])
+			px := refRGB(yv, u, v)
+			copy(dst.Pix[dst.PixOffset(x, y):][:4], px[:])
+		}
+	}
+}
+
+func refYUV444ToRGBA(dst *image.RGBA, main, aux *YUV420, r image.Rectangle, v2 bool) {
+	r = r.Intersect(dst.Rect).
+		Intersect(image.Rect(0, 0, main.Width, main.Height)).
+		Intersect(image.Rect(0, 0, aux.Width, aux.Height))
+	if r.Empty() {
+		return
+	}
+	halfW, quarterW := aux.Width/2, aux.Width/4
+	for by := r.Min.Y / 2; by*2 < r.Max.Y; by++ {
+		for bx := r.Min.X / 2; bx*2 < r.Max.X; bx++ {
+			var u, v [4]int32
+			mu := int32(main.Cb[by*main.CStride+bx])
+			mv := int32(main.Cr[by*main.CStride+bx])
+			ok := true
+			if !v2 {
+				ok = bx < (aux.Width+1)/2 && by < (aux.Height+1)/2
+				ur := (by>>3)*16 + by&7
+				vr := ur + 8
+				if ok && vr < aux.Height && 2*bx+1 < aux.Width {
+					u[1] = int32(aux.Cb[by*aux.CStride+bx])
+					v[1] = int32(aux.Cr[by*aux.CStride+bx])
+					u[2] = int32(aux.Y[ur*aux.YStride+2*bx])
+					u[3] = int32(aux.Y[ur*aux.YStride+2*bx+1])
+					v[2] = int32(aux.Y[vr*aux.YStride+2*bx])
+					v[3] = int32(aux.Y[vr*aux.YStride+2*bx+1])
+				} else {
+					ok = false
+				}
+			} else {
+				ok = 2*by+1 < aux.Height && bx < quarterW*2
+				if ok {
+					y0 := aux.Y[2*by*aux.YStride:]
+					y1 := aux.Y[(2*by+1)*aux.YStride:]
+					u[1], v[1] = int32(y0[bx]), int32(y0[halfW+bx])
+					u[3], v[3] = int32(y1[bx]), int32(y1[halfW+bx])
+					plane := aux.Cb
+					if bx&1 == 1 {
+						plane = aux.Cr
+					}
+					c := plane[by*aux.CStride:]
+					u[2], v[2] = int32(c[bx/2]), int32(c[quarterW+bx/2])
+				}
+			}
+			if ok {
+				u[0] = unfilterChroma(mu, u[1], u[2], u[3])
+				v[0] = unfilterChroma(mv, v[1], v[2], v[3])
+			} else {
+				u = [4]int32{mu, mu, mu, mu}
+				v = [4]int32{mv, mv, mv, mv}
+			}
+			for i := range 4 {
+				x, y := 2*bx+(i&1), 2*by+(i>>1)
+				if !(image.Point{x, y}).In(r) {
+					continue
+				}
+				px := refRGB(int(main.Y[y*main.YStride+x]), int(u[i]), int(v[i]))
+				copy(dst.Pix[dst.PixOffset(x, y):][:4], px[:])
+			}
+		}
+	}
+}
+
+func makePaddedPic(w, h, yPad, cPad int, seed byte) *YUV420 {
+	cw, ch := (w+1)/2, (h+1)/2
+	yStride, cStride := w+yPad, cw+cPad
+	p := &YUV420{
+		Width: w, Height: h, YStride: yStride, CStride: cStride,
+		Y:  make([]byte, h*yStride),
+		Cb: make([]byte, ch*cStride),
+		Cr: make([]byte, ch*cStride),
+	}
+	for i := range p.Y {
+		p.Y[i] = byte(i*17 + int(seed))
+	}
+	for i := range p.Cb {
+		p.Cb[i] = byte(i*31 + int(seed)*3)
+	}
+	for i := range p.Cr {
+		p.Cr[i] = byte(i*47 + int(seed)*7)
+	}
+	return p
+}
+
+func TestYUVParallelBitIdentical(t *testing.T) {
+	const w, h = 645, 263
+	main := makePaddedPic(w, h, 19, 11, 5)
+	auxFull := makePaddedPic(w, h, 13, 9, 23)
+	auxOdd := makePaddedPic(w-3, h-5, 7, 5, 41)
+
+	rects := []struct {
+		name    string
+		dstRect image.Rectangle
+		r       image.Rectangle
+		aux     *YUV420
+	}{
+		{"full-parallel", image.Rect(0, 0, w, h), image.Rect(0, 0, w, h), auxFull},
+		{"odd-cropped-parallel", image.Rect(0, 0, w, h), image.Rect(3, 5, 641, 259), auxOdd},
+		{"clamped-oversize", image.Rect(7, 9, w-4, h-3), image.Rect(-10, -5, w+20, h+20), auxOdd},
+		{"single-odd-col", image.Rect(0, 0, w, h), image.Rect(5, 3, 6, 200), auxFull},
+		{"small-serial", image.Rect(0, 0, w, h), image.Rect(5, 7, 45, 31), auxOdd},
+	}
+
+	for _, tc := range rects {
+		t.Run("420/"+tc.name, func(t *testing.T) {
+			got := image.NewRGBA(tc.dstRect)
+			want := image.NewRGBA(tc.dstRect)
+			yuv420ToRGBA(got, main, tc.r)
+			refYUV420ToRGBA(want, main, tc.r)
+			if !bytes.Equal(got.Pix, want.Pix) {
+				t.Fatalf("yuv420ToRGBA mismatch at byte %d", firstDiff(got.Pix, want.Pix))
+			}
+		})
+		for _, v2 := range []bool{false, true} {
+			t.Run(fmt.Sprintf("444-v2=%v/%s", v2, tc.name), func(t *testing.T) {
+				got := image.NewRGBA(tc.dstRect)
+				want := image.NewRGBA(tc.dstRect)
+				yuv444ToRGBA(got, main, tc.aux, tc.r, v2)
+				refYUV444ToRGBA(want, main, tc.aux, tc.r, v2)
+				if !bytes.Equal(got.Pix, want.Pix) {
+					t.Fatalf("yuv444ToRGBA mismatch at byte %d", firstDiff(got.Pix, want.Pix))
+				}
+			})
+		}
+	}
+}
+
+func BenchmarkYUV420ToRGBA4K(b *testing.B) {
+	const w, h = 3840, 2160
+	pic := makePaddedPic(w, h, 0, 0, 9)
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	r := dst.Rect
+	b.SetBytes(w * h)
+	b.ReportAllocs()
+	for b.Loop() {
+		yuv420ToRGBA(dst, pic, r)
+	}
+}
+
+func BenchmarkYUV444ToRGBA4K(b *testing.B) {
+	const w, h = 3840, 2160
+	main := makePaddedPic(w, h, 0, 0, 9)
+	aux := makePaddedPic(w, h, 0, 0, 17)
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	r := dst.Rect
+	for _, v2 := range []bool{false, true} {
+		b.Run(fmt.Sprintf("v2=%v", v2), func(b *testing.B) {
+			b.SetBytes(w * h)
+			b.ReportAllocs()
+			for b.Loop() {
+				yuv444ToRGBA(dst, main, aux, r, v2)
 			}
 		})
 	}

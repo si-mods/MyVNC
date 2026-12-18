@@ -165,6 +165,9 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 				}
 			}
 		}
+		if s != nil {
+			s.SetFramePoster(a.framePost(), a.bump)
+		}
 		if err == nil && used != "" && cfg.Remember {
 			a.saveCredential(addr, credAccount, credential{User: usedUser, Pass: used})
 		}

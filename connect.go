@@ -472,6 +472,9 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 			pass, fromStore, useStore = "", false, false
 			s, err = viewer.Connect(ctx, addr, opt, cfg.DecoderMode(), a.post)
 		}
+		if s != nil {
+			s.SetFramePoster(a.framePost(), a.bump)
+		}
 		if err == nil && used != "" && cfg.Remember {
 			a.saveCredential(addr, kindOf(s.SecurityType()), credential{User: usedUser, Pass: used})
 		}

@@ -66,7 +66,7 @@ func (c *Client) gfxClearCodec(id uint16, s *gfxSurface, dest image.Rectangle, d
 	pix := d.scratch
 	// Layers only overwrite the pixels they code; the rest keeps the surface content.
 	clear(pix)
-	if target := dest.Intersect(s.bounds()); !target.Empty() {
+	if target := dest.Intersect(s.bounds()); !target.Empty() && s.pix != nil {
 		copyPixels(pix, w, target.Sub(dest.Min), s.pix, s.width, target.Min)
 	}
 	if err := d.decode(pix, data, w, h); err != nil {

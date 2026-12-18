@@ -3,21 +3,21 @@
 package rdp
 
 import (
-	"bytes"
 	"encoding/binary"
 	"math"
 	"sync/atomic"
 	"time"
 )
 
-// While Run reads, the graphics pipeline decodes on a goroutine of its own.
-// H.264 decoding takes up to tens of milliseconds a frame; on the reading
-// goroutine it would delay the auto-detect replies the server times, input
-// and the TCP window. Reading stays in order with decoding: the reading
-// goroutine unwraps each graphics message (the bulk decompressor keeps
-// history across messages) and queues its RDPGFX PDUs; the graphics
-// goroutine processes them in that order, presents each frame and then
-// acknowledges it, reporting what is still queued as queueDepth.
+// While Run reads, the graphics pipeline decompresses and decodes on a
+// goroutine of its own. Both ZGFX bulk decompression and H.264 decoding take
+// substantial CPU time per frame; on the reading goroutine they would delay
+// the auto-detect replies the server times, input and the TCP window. Reading
+// stays in order with decoding: the reading goroutine queues each raw
+// graphics message (the bulk decompressor keeps history across messages); the
+// graphics goroutine decompresses and processes them in that order, presents
+// each frame and then acknowledges it, reporting what is still queued as
+// queueDepth.
 //
 // The graphics goroutine owns the pipeline, and while it has work, the
 // framebuffer and the handler's display methods (Resize, Updated,
@@ -30,12 +30,13 @@ const gfxQueueLen = 64
 
 // gfxWork is one item for the graphics goroutine.
 type gfxWork struct {
-	stream []byte        // RDPGFX PDUs of one message
-	frames int64         // End Frame PDUs in stream
-	gfxID  uint32        // the graphics channel replies go to
-	dvc    uint16        // the drdynvc static channel
-	reset  bool          // the channel was opened or closed: a new pipeline
-	sync   chan struct{} // closed once the items before it are done
+	raw         []byte        // RDP_SEGMENTED_DATA message to decompress and process
+	queuedBytes int64         // byte estimate added to worker.bytes on enqueue
+	frames      int64         // End Frame PDUs counted on enqueue
+	gfxID       uint32        // the graphics channel replies go to
+	dvc         uint16        // the drdynvc static channel
+	reset       bool          // the channel was opened or closed: a new pipeline
+	sync        chan struct{} // closed once the items before it are done
 }
 
 type gfxWorker struct {
@@ -103,18 +104,33 @@ func (c *Client) runGFXWorker(w *gfxWorker) {
 // doGFXWork processes one item on the graphics goroutine.
 func (c *Client) doGFXWork(w *gfxWorker, it gfxWork) error {
 	if it.reset {
+		c.gfxDecomp = nil
 		c.resetGFXPipeline()
 		return nil
 	}
 	if c.gfx == nil {
 		c.resetGFXPipeline()
 	}
-	left, framesLeft := int64(len(it.stream)), it.frames
+	left, framesLeft := it.queuedBytes, it.frames
 	defer func() {
-		// A malformed stream ends early, and the session with it.
+		// A malformed stream or ZGFX error ends early, and the session with it.
 		w.bytes.Add(-left)
 		w.frames.Add(-framesLeft)
 	}()
+	stream, err := c.gfxDecompress(it.raw)
+	if err != nil {
+		return err
+	}
+	streamLen := int64(len(stream))
+	if diff := streamLen - left; diff != 0 {
+		w.bytes.Add(diff)
+		left = streamLen
+	}
+	actualFrames := gfxCountEndFrames(stream)
+	if diff := actualFrames - framesLeft; diff != 0 {
+		w.frames.Add(diff)
+		framesLeft = actualFrames
+	}
 	onPDU := func(cmd uint16, n int) {
 		left -= int64(n)
 		w.bytes.Add(-int64(n))
@@ -123,7 +139,7 @@ func (c *Client) doGFXWork(w *gfxWorker, it gfxWork) error {
 			w.frames.Add(-1)
 		}
 	}
-	return c.handleGFXStream(it.stream, onPDU, func(pdu []byte) error {
+	return c.handleGFXStream(stream, onPDU, func(pdu []byte) error {
 		for _, dvc := range dynVCDataPDUs(it.gfxID, pdu) {
 			if err := c.sendChannel(it.dvc, dvc, false); err != nil {
 				return err
@@ -146,28 +162,48 @@ func (w *gfxWorker) send(it gfxWork) error {
 	}
 }
 
-// queueGFX unwraps a graphics channel message and queues its PDUs for the
-// graphics goroutine; reading goroutine.
+// queueGFX queues a raw graphics channel message for the graphics goroutine
+// to decompress and process; reading goroutine.
 func (c *Client) queueGFX(msg []byte, gfxID uint32, dvc uint16) error {
-	stream, err := c.gfxDecompress(msg)
-	if err != nil {
-		return err
-	}
-	stream = bytes.Clone(stream) // the decompressor reuses its buffer
-	frames := gfxCountEndFrames(stream)
+	queuedBytes, frames := gfxQueuedEstimate(msg)
 	w := c.gfxW
 	w.busy.Add(1)
-	w.bytes.Add(int64(len(stream)))
+	w.bytes.Add(queuedBytes)
 	w.frames.Add(frames)
-	return w.send(gfxWork{stream: stream, frames: frames, gfxID: gfxID, dvc: dvc})
+	if err := w.send(gfxWork{raw: msg, queuedBytes: queuedBytes, frames: frames, gfxID: gfxID, dvc: dvc}); err != nil {
+		w.busy.Add(-1)
+		w.bytes.Add(-queuedBytes)
+		w.frames.Add(-frames)
+		return err
+	}
+	return nil
 }
 
 // queueGFXReset starts the graphics channel over after the messages
 // queued so far; reading goroutine.
 func (c *Client) queueGFXReset() error {
-	c.gfxDecomp = nil // a new one for the next message
-	c.gfxW.busy.Add(1)
-	return c.gfxW.send(gfxWork{reset: true})
+	w := c.gfxW
+	w.busy.Add(1)
+	if err := w.send(gfxWork{reset: true}); err != nil {
+		w.busy.Add(-1)
+		return err
+	}
+	return nil
+}
+
+// gfxQueuedEstimate returns the uncompressed byte count (or raw length when
+// compressed single-segment) and countable End Frame PDUs in msg.
+func gfxQueuedEstimate(msg []byte) (queuedBytes, frames int64) {
+	if len(msg) >= 2 && msg[0] == zgfxSegmentedSingle &&
+		msg[1]&zgfxCompressionTypeMask == zgfxCompressionTypeRDP8 &&
+		msg[1]&zgfxPacketCompressed == 0 {
+		stream := msg[2:]
+		return int64(len(stream)), gfxCountEndFrames(stream)
+	}
+	if len(msg) >= 7 && msg[0] == zgfxSegmentedMultipart {
+		return int64(binary.LittleEndian.Uint32(msg[3:7])), 0
+	}
+	return int64(len(msg)), 0
 }
 
 // gfxCountEndFrames counts the End Frame PDUs of an RDPGFX PDU stream, up

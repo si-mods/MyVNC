@@ -6,6 +6,8 @@ package mf
 
 import (
 	"bytes"
+	"errors"
+	"image"
 	"os"
 	"sync"
 	"testing"
@@ -176,6 +178,9 @@ func TestVTDecodeBuffer(t *testing.T) {
 		if b.Width < 128 || b.Height < 72 {
 			t.Fatalf("unit %d: a %dx%d buffer", i, b.Width, b.Height)
 		}
+		if wantFull := bd.Info().Output == "420f"; b.FullRange != wantFull {
+			t.Fatalf("unit %d: FullRange=%v, want %v (output %q)", i, b.FullRange, wantFull, bd.Info().Output)
+		}
 		RetainPixelBuffer(b.Ref)
 		err = ReadPixelBuffer(b, &got)
 		ReleasePixelBuffer(b.Ref)
@@ -189,5 +194,110 @@ func TestVTDecodeBuffer(t *testing.T) {
 	}
 	if out := bd.Info().Output; out != "420v" && out != "420f" {
 		t.Fatalf("output %q", out)
+	}
+}
+
+// TestVTDecodeNV12 checks DecodeNV12 on H.264 and HEVC 4:2:0 clips, ErrNotNV12
+// on 4:4:4 HEVC (for both DecodeNV12 and DecodeBuffer), HEVC 4:2:0 DecodeBuffer,
+// and avccBuf reuse.
+func TestVTDecodeNV12(t *testing.T) {
+	for _, clip := range []struct {
+		c    Codec
+		file string
+	}{
+		{H264, "testdata/red420.h264"},
+		{HEVC, "testdata/red420.h265"},
+	} {
+		data, err := os.ReadFile(clip.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dnv, err := NewDecoder(clip.c, Auto)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drgba, err := NewDecoder(clip.c, Auto)
+		if err != nil {
+			dnv.Close()
+			t.Fatal(err)
+		}
+		dbuf, err := NewDecoder(clip.c, Auto)
+		if err != nil {
+			dnv.Close()
+			drgba.Close()
+			t.Fatal(err)
+		}
+
+		var nv NV12
+		var keepY, keepUV *byte
+		for i, u := range split(clip.c, data) {
+			ok, err := dnv.DecodeNV12(u, &nv)
+			if err != nil || !ok {
+				t.Fatalf("%s unit %d DecodeNV12: ok=%v err=%v", clip.file, i, ok, err)
+			}
+			frames, err := drgba.Decode(u, 0)
+			if err != nil || len(frames) != 1 {
+				t.Fatalf("%s unit %d Decode: %d frames err=%v", clip.file, i, len(frames), err)
+			}
+			b, ok, err := dbuf.DecodeBuffer(u)
+			if err != nil || !ok {
+				t.Fatalf("%s unit %d DecodeBuffer: ok=%v err=%v", clip.file, i, ok, err)
+			}
+			ReleasePixelBuffer(b.Ref)
+
+			if nv.Width != 128 || nv.Height != 72 || nv.YStride != 128 || nv.UVStride != 128 {
+				t.Fatalf("%s unit %d geometry: %dx%d strides %d,%d", clip.file, i, nv.Width, nv.Height, nv.YStride, nv.UVStride)
+			}
+			if i == 0 {
+				keepY, keepUV = &nv.Y[0], &nv.UV[0]
+			} else if &nv.Y[0] != keepY || &nv.UV[0] != keepUV {
+				t.Fatalf("%s unit %d reallocated NV12 planes", clip.file, i)
+			}
+			got := image.NewRGBA(image.Rect(0, 0, nv.Width, nv.Height))
+			nv12PlanesToRGBA(got, nv.Y, nv.YStride, nv.UV, nv.UVStride, newYUV(nv.BT709, nv.FullRange))
+			if !bytes.Equal(got.Pix, frames[0].Pix) {
+				t.Fatalf("%s unit %d NV12->RGBA differs from Decode RGBA", clip.file, i)
+			}
+		}
+		dnv.Close()
+		drgba.Close()
+		dbuf.Close()
+	}
+
+	// 4:4:4 HEVC returns ErrNotNV12 on DecodeNV12 and DecodeBuffer, and Decode still works.
+	clip444, err := os.ReadFile("testdata/ard444.h265")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewDecoder(HEVC, Auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var nv NV12
+	nv.Fallback = image.NewRGBA(image.Rect(0, 0, 2, 2))
+	if ok, err := d.DecodeNV12(clip444, &nv); ok || !errors.Is(err, ErrNotNV12) {
+		t.Fatalf("4:4:4 DecodeNV12: ok=%v err=%v, want false, ErrNotNV12", ok, err)
+	}
+	if nv.Fallback != nil {
+		t.Fatalf("4:4:4 DecodeNV12 pre-consumption check left Fallback non-nil")
+	}
+	if b, ok, err := d.DecodeBuffer(clip444); ok || !errors.Is(err, ErrNotNV12) {
+		if ok {
+			ReleasePixelBuffer(b.Ref)
+		}
+		t.Fatalf("4:4:4 DecodeBuffer: ok=%v err=%v, want false, ErrNotNV12", ok, err)
+	}
+	var session uintptr
+	var ptsSeq int64
+	d.do(func() {
+		vt := d.b.(*vtDecoder)
+		session, ptsSeq = vt.session, vt.ptsSeq
+	})
+	if session != 0 || ptsSeq != 0 {
+		t.Fatalf("4:4:4 ErrNotNV12 touched VideoToolbox: session=%v ptsSeq=%d", session, ptsSeq)
+	}
+	if frames, err := d.Decode(clip444, 0); err != nil || len(frames) != 1 || frames[0].Rect.Dx() != 1920 {
+		t.Fatalf("4:4:4 Decode after ErrNotNV12: %d frames err=%v", len(frames), err)
 	}
 }

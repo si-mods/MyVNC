@@ -164,6 +164,23 @@ type pduFrame struct {
 	body   []byte
 }
 
+// consumeFrameBytes advances *buf by n bytes, resetting to the start of the
+// slice when empty or compacting when over half the capacity has been consumed.
+func consumeFrameBytes(buf *[]byte, n int) {
+	b := *buf
+	rem := b[n:]
+	if len(rem) == 0 {
+		*buf = b[:0]
+		return
+	}
+	if n > cap(b)/2 {
+		copy(b[:len(rem)], rem)
+		*buf = b[:len(rem)]
+		return
+	}
+	*buf = rem
+}
+
 // nextPDUFrame extracts one complete TPKT or Fast-Path PDU from *buf.
 // Returns (frame, true, nil) when a full frame was extracted, or (zero, false, nil)
 // when more bytes are needed.
@@ -185,7 +202,7 @@ func nextPDUFrame(buf *[]byte) (pduFrame, bool, error) {
 			return pduFrame{}, false, nil
 		}
 		payload := bytes.Clone(b[4:length])
-		*buf = b[length:]
+		consumeFrameBytes(buf, length)
 		return pduFrame{kind: frameTPKT, body: payload}, true, nil
 	}
 	if first&0x03 != 0 {
@@ -208,7 +225,7 @@ func nextPDUFrame(buf *[]byte) (pduFrame, bool, error) {
 		return pduFrame{}, false, nil
 	}
 	body := bytes.Clone(b[hdrLen:length])
-	*buf = b[length:]
+	consumeFrameBytes(buf, length)
 	return pduFrame{kind: frameFastPath, header: first, body: body}, true, nil
 }
 
@@ -225,6 +242,6 @@ func nextDERFrame(buf *[]byte) ([]byte, bool, error) {
 		return nil, false, nil
 	}
 	msg := bytes.Clone(b[:total])
-	*buf = b[total:]
+	consumeFrameBytes(buf, total)
 	return msg, true, nil
 }

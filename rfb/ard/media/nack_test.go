@@ -84,34 +84,38 @@ func TestNACKRetryCapAndSuppress(t *testing.T) {
 	now := time.Now()
 	n.add(now, []uint16{100})
 
-	due := n.send(now.Add(250 * time.Millisecond))
+	// First NACK is due immediately without waiting nackMinGap (200 ms).
+	due := n.send(now)
 	if len(due) != 1 || due[0] != 100 {
 		t.Fatalf("first ask %v, want [100]", due)
 	}
 	// Within nackMinGap: nothing due.
-	if due := n.send(now.Add(300 * time.Millisecond)); due != nil {
+	if due := n.send(now.Add(100 * time.Millisecond)); due != nil {
 		t.Fatalf("asked again too soon: %v", due)
 	}
-	if due := n.send(now.Add(450 * time.Millisecond)); len(due) != 1 {
+	if due := n.send(now.Add(nackMinGap)); len(due) != 1 || due[0] != 100 {
 		t.Fatalf("second ask missing: %v", due)
 	}
-	if due := n.send(now.Add(650 * time.Millisecond)); len(due) != 1 {
+	if due := n.send(now.Add(nackMinGap + 100*time.Millisecond)); due != nil {
+		t.Fatalf("third ask too soon: %v", due)
+	}
+	if due := n.send(now.Add(2 * nackMinGap)); len(due) != 1 || due[0] != 100 {
 		t.Fatalf("third ask missing: %v", due)
 	}
-	// Retries exhausted.
-	if due := n.send(now.Add(850 * time.Millisecond)); due != nil {
+	// Retries exhausted (nackRetries == 3).
+	if due := n.send(now.Add(3 * nackMinGap)); due != nil {
 		t.Fatalf("asked past retry cap: %v", due)
 	}
-	// But the packet arriving late stops the asks outright.
-	n.add(now.Add(860*time.Millisecond), []uint16{100})
-	n.arrived(100)
-	if due := n.send(now.Add(900 * time.Millisecond)); due != nil {
+	// Arrival before send suppresses the ask outright.
+	n.add(now.Add(610*time.Millisecond), []uint16{101})
+	n.arrived(101)
+	if due := n.send(now.Add(610 * time.Millisecond)); due != nil {
 		t.Fatalf("asked after arrival: %v", due)
 	}
 	// Old sequences are given up on without asking.
 	var n2 nackState
-	n2.add(time.Now().Add(-3*time.Second), []uint16{50})
-	if due := n2.send(time.Now()); due != nil {
+	n2.add(now.Add(-3*time.Second), []uint16{50})
+	if due := n2.send(now); due != nil {
 		t.Fatalf("asked for stale sequence: %v", due)
 	}
 }

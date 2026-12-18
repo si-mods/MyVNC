@@ -96,6 +96,27 @@ func (r *bits) ue() uint32 {
 }
 
 func hevcProfile(nal []byte) string {
+	p, _ := hevcSPS(nal)
+	return p
+}
+
+// isHEVC444 reports whether au contains an HEVC SPS with chroma_format_idc == 3.
+func isHEVC444(au []byte) bool {
+	for i := 0; i+3 < len(au); i++ {
+		if au[i] != 0 || au[i+1] != 0 || au[i+2] != 1 {
+			continue
+		}
+		nal := au[i+3:]
+		if (nal[0]>>1)&0x3f == 33 {
+			if _, chroma := hevcSPS(nal); chroma == 3 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hevcSPS(nal []byte) (profile string, chroma uint32) {
 	r := newBits(nal)
 	r.u(16 + 4) // NAL header, sps_video_parameter_set_id
 	subLayers := int(r.u(3))
@@ -119,7 +140,7 @@ func hevcProfile(nal []byte) string {
 		}
 	}
 	r.ue() // sps_seq_parameter_set_id
-	chroma := r.ue()
+	chroma = r.ue()
 	if chroma == 3 {
 		r.u(1)
 	}
@@ -133,19 +154,19 @@ func hevcProfile(nal []byte) string {
 	}
 	depth := 8 + r.ue()
 	if profileIDC == 9 || profileIDC == 10 {
-		return ProfileHEVCSCC
+		return ProfileHEVCSCC, chroma
 	}
 	switch {
 	case chroma == 1 && depth == 8:
-		return ProfileHEVCMain
+		return ProfileHEVCMain, chroma
 	case chroma == 1 && depth == 10:
-		return ProfileHEVCMain10
+		return ProfileHEVCMain10, chroma
 	case chroma == 3 && depth == 8:
-		return ProfileHEVCMain444
+		return ProfileHEVCMain444, chroma
 	case chroma == 3 && depth == 10:
-		return ProfileHEVCMain10444
+		return ProfileHEVCMain10444, chroma
 	}
-	return "HEVC"
+	return "HEVC", chroma
 }
 
 func (r *bits) se() int32 {

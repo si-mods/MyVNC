@@ -5,6 +5,7 @@ package rdp
 import (
 	"bytes"
 	"math"
+	"sync"
 )
 
 const displayControlChannelName = "Microsoft::Windows::RDS::DisplayControl"
@@ -23,6 +24,7 @@ type dynVCFragment struct {
 
 // dynamicChannels implements [MS-RDPEDYC] on drdynvc and [MS-RDPEDISP] display control.
 type dynamicChannels struct {
+	mu                  sync.Mutex
 	channel             uint16
 	displayControlID    uint32
 	hasDisplayControl   bool
@@ -146,7 +148,10 @@ func (d *dynamicChannels) receive(msg []byte) ([][]byte, error) {
 			}
 			total = int(v)
 		}
-		d.fragments[id] = &dynVCFragment{total: total, data: bytes.Clone(r.rest())}
+		rest := r.rest()
+		data := make([]byte, len(rest), max(len(rest), min(max(total, 0), 1<<20)))
+		copy(data, rest)
+		d.fragments[id] = &dynVCFragment{total: total, data: data}
 		return d.complete(id)
 
 	case 0x03: // data

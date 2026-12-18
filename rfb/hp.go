@@ -204,10 +204,16 @@ func (c *Client) hpInit() [][]byte {
 	}
 	c.hp = &hpState{cfg: cfg, secrets: s, tiles: cfg.Offer.Tiles}
 	if cfg.Mirror {
+		if cfg.Offer.Tiles == 0 && c.width > 0 && c.height > 0 {
+			c.hp.tiles = negotiatedTiles(c.width * c.height)
+		}
 		c.log.Info("rfb: High Performance on the Mac's main display")
 		return nil
 	}
 	if !c.takesDisplayConfiguration() {
+		if cfg.Offer.Tiles == 0 && c.width > 0 && c.height > 0 {
+			c.hp.tiles = negotiatedTiles(c.width * c.height)
+		}
 		c.log.Info("rfb: the Mac does not list SetDisplayConfiguration; High Performance on its main display")
 		return nil
 	}

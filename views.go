@@ -28,7 +28,37 @@ func (a *app) bump() {
 	if a.settingsOpen {
 		a.syncSettings()
 	}
-	a.rev.Set(a.rev.Peek() + 1)
+	if a.rev != nil {
+		a.rev.Set(a.rev.Peek() + 1)
+	}
+}
+
+// bumpFrame tells the session canvas that a remote frame arrived without
+// invalidating unrelated UI bindings that follow rev.
+func (a *app) bumpFrame() {
+	if a.frameRev != nil {
+		a.frameRev.Set(a.frameRev.Peek() + 1)
+	}
+}
+
+// framePost returns the UI poster for steady-state remote frames, falling
+// back safely in tests that only inject post or leave both nil.
+func (a *app) framePost() func(func()) {
+	if a.postFrame != nil {
+		return a.postFrame
+	}
+	if a.post != nil {
+		return func(f func()) {
+			a.post(func() {
+				f()
+				a.bumpFrame()
+			})
+		}
+	}
+	return func(f func()) {
+		f()
+		a.bumpFrame()
+	}
 }
 
 // refresh is bump for what runs outside the window's handlers, as the

@@ -145,5 +145,24 @@ type YUV420 struct {
 	YStride, CStride int
 }
 
+// NV12 is a decoded 4:2:0 picture in two planes, as the decoder gave
+// its samples: Y has Width x Height bytes (rows YStride apart), and UV
+// has ((Width+1)&^1) x ((Height+1)/2) interleaved CbCr bytes (rows
+// UVStride apart).
+//
+// Fallback is populated when DecodeNV12 decoded a non-NV12 picture and
+// returned ErrNotNV12, so the caller can display Fallback without
+// re-feeding the access unit into Decode.
+type NV12 struct {
+	Width, Height     int
+	YStride, UVStride int
+	Y, UV             []byte
+	BT709, FullRange  bool
+	Fallback          *image.RGBA
+}
+
 // ErrNoYUV means the decoder hands its pictures over only as RGBA.
 var ErrNoYUV = errors.New("mf: this decoder gives no YUV pictures")
+
+// ErrNotNV12 means the picture is not 4:2:0 NV12, such as a 4:4:4 frame.
+var ErrNotNV12 = errors.New("mf: picture is not NV12")

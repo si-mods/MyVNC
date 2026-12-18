@@ -1300,6 +1300,7 @@ func (a *app) screenView(t *tab) {
 		})
 		// What the session posts changes the picture.
 		ui.Watch(a.rev.Get, func(int, int) { box.Repaint() })
+		ui.Watch(a.frameRev.Get, func(int, int) { box.Repaint() })
 		box.Draw(func(p *ui.Painter, r ui.Rect) {
 			a.screenRect = box.Bounds()
 			if p.Scale() != a.pxScale {

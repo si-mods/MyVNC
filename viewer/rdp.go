@@ -12,13 +12,16 @@ import (
 // and returns a Session backed by it. post runs UI-thread callbacks.
 func ConnectRDP(ctx context.Context, addr string, opt rdp.Options, post func(func())) (*Session, error) {
 	s := &Session{
-		post:     post,
-		free:     make(chan struct{}, 1),
-		wake:     make(chan struct{}, 1),
-		done:     make(chan struct{}),
-		rdpScale: opt.DesktopScaleFactor,
+		post:      post,
+		free:      make(chan struct{}, 1),
+		videoFree: make(chan struct{}, 2),
+		wake:      make(chan struct{}, 1),
+		done:      make(chan struct{}),
+		rdpScale:  opt.DesktopScaleFactor,
 	}
 	s.free <- struct{}{}
+	s.videoFree <- struct{}{}
+	s.videoFree <- struct{}{}
 	s.n.encoding.Store(-1)
 
 	c, err := rdp.Dial(ctx, addr, opt, s)

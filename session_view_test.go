@@ -11,8 +11,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,6 +23,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/internal/win32"
 	"github.com/si-mods/MyVNC/locales"
 	"github.com/si-mods/MyVNC/rdp"
@@ -708,5 +712,173 @@ func TestSessionScreenTakesTextWithoutHook(t *testing.T) {
 		case <-deadline:
 			t.Fatalf("no key event for the typed h; the client sent % x", stream)
 		}
+	}
+}
+
+func solidRGBA(w, h int, c color.RGBA) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	return img
+}
+
+func TestSessionFramePosterRepaintsCanvasWithoutRevBump(t *testing.T) {
+	sendGreen := make(chan struct{})
+	server, _ := fakeServerWith(t, 1, 64, 32, func(r io.Reader) {
+		closed := make(chan struct{})
+		go func() {
+			io.Copy(io.Discard, r)
+			close(closed)
+		}()
+		select {
+		case <-sendGreen:
+		case <-closed:
+			return
+		}
+		var b bytes.Buffer
+		b.Write([]byte{0, 0, 0, 1}) // FramebufferUpdate, 1 rect
+		binary.Write(&b, binary.BigEndian, []uint16{0, 0, 64, 32})
+		binary.Write(&b, binary.BigEndian, int32(0)) // Raw
+		for range 64 * 32 {
+			b.Write([]byte{0, 255, 0, 0}) // green
+		}
+		_, _ = r.(io.Writer).Write(b.Bytes())
+		<-closed
+	})
+
+	a := newTestApp(t)
+	a.cfg.DynamicResolution = false
+	a.add(server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+	a.flush()
+	a.tt.Tester.Frame()
+
+	centerPixel := func() color.RGBA {
+		img := a.tt.Image()
+		b := img.Bounds()
+		return color.RGBAModel.Convert(img.At(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2)).(color.RGBA)
+	}
+	if c := centerPixel(); c.R < 200 || c.G > 50 || c.B > 50 {
+		t.Fatalf("initial frame middle pixel = %v, want red", c)
+	}
+
+	// Drain posted closures using Tester.Frame directly (without testTester.Frame's
+	// forced a.bump) so rev only increments when code calls a.bump or a.post.
+	waitPosted := func(what string, cond func() bool) {
+		t.Helper()
+		deadline := time.After(10 * time.Second)
+		for !cond() {
+			select {
+			case f := <-a.posted:
+				f()
+				a.tt.Tester.Frame()
+			case <-deadline:
+				t.Fatalf("timed out waiting for %s", what)
+			}
+		}
+	}
+
+	sess := a.tab().sess
+	rev0 := a.rev.Peek()
+	frameRev0 := a.frameRev.Peek()
+	presented0 := sess.Presented
+	stats0 := a.tt.Stats()
+
+	// Steady-state RFB frame at the same size must repaint the canvas via
+	// frameRev without incrementing rev or re-measuring/shaping UI chrome.
+	close(sendGreen)
+	waitPosted("steady-state green frame", func() bool { return sess.Presented > presented0 })
+	if got := a.rev.Peek(); got != rev0 {
+		t.Errorf("steady-state RFB frame incremented rev: got %d, want %d", got, rev0)
+	}
+	if got := a.frameRev.Peek(); got <= frameRev0 {
+		t.Errorf("steady-state RFB frame did not increment frameRev: got %d, want > %d", got, frameRev0)
+	}
+	if c := centerPixel(); c.G < 200 || c.R > 50 || c.B > 50 {
+		t.Errorf("steady-state green frame not painted: middle pixel = %v", c)
+	}
+	stats1 := a.tt.Stats()
+	if stats1.Measured != stats0.Measured || stats1.Shaped != stats0.Shaped {
+		t.Errorf("steady-state frame triggered layout/text work: measured %d->%d shaped %d->%d",
+			stats0.Measured, stats1.Measured, stats0.Shaped, stats1.Shaped)
+	}
+	if b := stats1.Bindings - stats0.Bindings; b > 1 {
+		t.Errorf("steady-state frame re-evaluated %d bindings, want <= 1", b)
+	}
+
+	// Changing frame size and Media mode must invoke state callback (a.bump) and increment rev.
+	revBefore := a.rev.Peek()
+	frameRevBefore := a.frameRev.Peek()
+	presBefore := sess.Presented
+	sess.ShowMedia(solidRGBA(128, 64, color.RGBA{B: 255, A: 255}), "HEVC 4:4:4 128×64", mf.Info{Output: "BGRA"})
+	waitPosted("resized media frame", func() bool { return sess.Presented > presBefore })
+	if got := a.rev.Peek(); got != revBefore+1 {
+		t.Errorf("resized media frame rev = %d, want %d", got, revBefore+1)
+	}
+	if got := a.frameRev.Peek(); got <= frameRevBefore {
+		t.Errorf("resized media frame did not increment frameRev: got %d, want > %d", got, frameRevBefore)
+	}
+	if w, h := sess.Size(); w != 128 || h != 64 || sess.Media != "HEVC 4:4:4 128×64" {
+		t.Errorf("session size/media after resize = %dx%d %q", w, h, sess.Media)
+	}
+	if c := centerPixel(); c.B < 200 || c.R > 50 || c.G > 50 {
+		t.Errorf("resized blue frame not painted: middle pixel = %v", c)
+	}
+
+	// Steady-state ShowMedia at same size/mode/decoder must again leave rev untouched.
+	revBefore = a.rev.Peek()
+	frameRevBefore = a.frameRev.Peek()
+	presBefore = sess.Presented
+	sess.ShowMedia(solidRGBA(128, 64, color.RGBA{R: 255, B: 255, A: 255}), "HEVC 4:4:4 128×64", mf.Info{Output: "BGRA"})
+	waitPosted("steady-state media frame", func() bool { return sess.Presented > presBefore })
+	if got := a.rev.Peek(); got != revBefore {
+		t.Errorf("steady-state media frame incremented rev: got %d, want %d", got, revBefore)
+	}
+	if got := a.frameRev.Peek(); got <= frameRevBefore {
+		t.Errorf("steady-state media frame did not increment frameRev: got %d, want > %d", got, frameRevBefore)
+	}
+	if c := centerPixel(); c.R < 200 || c.B < 200 || c.G > 50 {
+		t.Errorf("steady-state magenta frame not painted: middle pixel = %v", c)
+	}
+
+	// Changing Media mode alone at same 128x64 size must invoke a.bump and increment rev.
+	revBefore = a.rev.Peek()
+	presBefore = sess.Presented
+	sess.ShowMedia(solidRGBA(128, 64, color.RGBA{R: 255, G: 255, A: 255}), "HEVC 4:2:0 128×64", mf.Info{Output: "NV12"})
+	waitPosted("media mode change frame", func() bool { return sess.Presented > presBefore })
+	if got := a.rev.Peek(); got != revBefore+1 {
+		t.Errorf("media mode change rev = %d, want %d", got, revBefore+1)
+	}
+	if sess.Media != "HEVC 4:2:0 128×64" {
+		t.Errorf("sess.Media = %q, want HEVC 4:2:0 128×64", sess.Media)
+	}
+
+	a.disconnect()
+}
+
+func TestAppFramePostFallbacks(t *testing.T) {
+	// Zero-value app without postFrame or post runs callback safely without panicking.
+	bare := &app{}
+	called := false
+	bare.framePost()(func() { called = true })
+	if !called {
+		t.Fatal("bare app framePost did not run callback")
+	}
+
+	// App with custom post and nil postFrame routes through post and increments frameRev.
+	var customPosts int
+	withPost := &app{
+		rev:      ui.NewSignal(0),
+		frameRev: ui.NewSignal(0),
+		post:     func(f func()) { customPosts++; f() },
+	}
+	ran := false
+	withPost.framePost()(func() { ran = true })
+	if !ran || customPosts != 1 || withPost.frameRev.Peek() != 1 {
+		t.Fatalf("custom post fallback: ran=%v posts=%d frameRev=%d, want true/1/1",
+			ran, customPosts, withPost.frameRev.Peek())
 	}
 }

@@ -1,8 +1,10 @@
 package media
 
 import (
+	"encoding/binary"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -340,4 +342,282 @@ pliSeen:
 	if st := s.Stats(); st.Units != 3 || st.Keys != 2 {
 		t.Errorf("stats = %+v, want Units=3 Keys=2", st)
 	}
+}
+
+// TestStreamMultiSSRCInterleaving checks 4-band SSRC interleaving on Stream:
+// per-SSRC reorder queues survive interleaving, NACKs fire promptly without a
+// 200 ms delay targeting the missing packet's SSRC, RCTL preserves packet counts,
+// and RR reports the remote media SSRC rather than our own VideoSSRC.
+func TestStreamMultiSSRCInterleaving(t *testing.T) {
+	sec := testSecrets()
+	units := make(chan *Unit, 8)
+	d := &pipeDialer{t: t, far: map[int]net.Conn{}, reads: make(chan pipeDatagram, 64)}
+	s, err := Listen(StreamConfig{
+		Local: net.IPv4(127, 0, 0, 1), Peer: net.IPv4(127, 0, 0, 2),
+		AudioPort: 5004, VideoPort: 5006, Secrets: sec, Dialer: d, DONL: true,
+		OnUnit: func(u *Unit) { units <- u },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.SetBandCount(4)
+
+	keys := newSessionKeys(&sec.Video.Down, 0)
+	video := d.far[5006]
+	ssrcs := [4]uint32{0x101, 0x102, 0x103, 0x104}
+	sendPkt := func(ssrc uint32, marker bool, seq uint16, ts uint32, payload []byte) {
+		pt := byte(100)
+		if marker {
+			pt |= 0x80
+		}
+		b := []byte{0x80, pt, byte(seq >> 8), byte(seq),
+			byte(ts >> 24), byte(ts >> 16), byte(ts >> 8), byte(ts),
+			byte(ssrc >> 24), byte(ssrc >> 16), byte(ssrc >> 8), byte(ssrc)}
+		if _, err := video.Write(protectRTP(keys, 0, append(b, payload...))); err != nil {
+			t.Error(err)
+		}
+	}
+
+	// Frame 1 (ts=1000): IDR across all 4 bands, interleaved.
+	sendPkt(ssrcs[0], true, 1, 1000, apDON(5, hevcNAL(32, 1), hevcNAL(19, 1)))
+	sendPkt(ssrcs[1], true, 1, 1000, donPayload(hevcNAL(19, 2), 5))
+	sendPkt(ssrcs[2], true, 1, 1000, donPayload(hevcNAL(19, 3), 5))
+	sendPkt(ssrcs[3], true, 1, 1000, donPayload(hevcNAL(19, 4), 5))
+	select {
+	case u := <-units:
+		if !u.Key || len(u.BandSizes) != 4 {
+			t.Fatalf("frame 1: %+v", u)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for frame 1; stats %+v", s.Stats())
+	}
+
+	// Frame 2 (ts=4000): band 0x102 skips seq 2 (sends seq 3 ahead of seq 2)
+	// while other bands interleave packets for frame 2.
+	sendPkt(ssrcs[0], true, 2, 4000, donPayload(hevcNAL(1, 1), 6))
+	sendPkt(ssrcs[1], true, 3, 4000, donPayload(hevcNAL(1, 20), 6)) // seq 2 missing!
+	sendPkt(ssrcs[2], true, 2, 4000, donPayload(hevcNAL(1, 3), 6))
+	sendPkt(ssrcs[3], true, 2, 4000, donPayload(hevcNAL(1, 4), 6))
+
+	auth := NewSRTCPReceiver(&sec.Video.Up)
+	srtcpKeys := newSessionKeys(&sec.Video.Up, 3)
+	decryptSRTCP := func(p []byte) []byte {
+		if auth.Authenticate(p) != nil {
+			return nil
+		}
+		plain := append([]byte(nil), p[:len(p)-4-TagLen]...)
+		idx := uint64(binary.BigEndian.Uint32(p[len(p)-4-TagLen:]) & 0x7fffffff)
+		srtcpKeys.xor(binary.BigEndian.Uint32(plain[4:8]), idx, plain[8:])
+		return plain
+	}
+
+	deadline := time.After(4 * time.Second)
+	var sawNACK, sawRCTL, sawRR bool
+	checkRR := func(plain []byte) bool {
+		if len(plain) >= 12 && plain[1] == 201 && plain[0]&0x1f == 1 {
+			reported := binary.BigEndian.Uint32(plain[8:12])
+			if reported == sec.VideoSSRC {
+				t.Fatalf("RR report block carried local VideoSSRC %#x", reported)
+			}
+			if reported != ssrcs[0] && reported != ssrcs[1] && reported != ssrcs[2] && reported != ssrcs[3] {
+				t.Fatalf("RR report block carried unexpected SSRC %#x", reported)
+			}
+			return true
+		}
+		return false
+	}
+	for !(sawNACK && sawRCTL) {
+		select {
+		case dg := <-d.reads:
+			plain := decryptSRTCP(dg.data)
+			if len(plain) < 8 {
+				continue
+			}
+			switch {
+			case checkRR(plain):
+				sawRR = true
+			case plain[1] == 205 && plain[0]&0x1f == 1:
+				media := binary.BigEndian.Uint32(plain[8:12])
+				pid := binary.BigEndian.Uint16(plain[12:14])
+				if media != ssrcs[1] || pid != 2 {
+					t.Fatalf("unexpected NACK: mediaSSRC=%#x pid=%d, want %#x pid=2", media, pid, ssrcs[1])
+				}
+				sawNACK = true
+			case plain[1] == 204 && len(plain) == 32 && string(plain[8:12]) == "RCTL":
+				pkts := binary.BigEndian.Uint16(plain[28:30])
+				if pkts >= 8 {
+					sawRCTL = true
+				}
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for NACK/RCTL (nack=%v rctl=%v); stats %+v", sawNACK, sawRCTL, s.Stats())
+		}
+	}
+
+	// Deliver retransmitted seq 2 on 0x102; reorder completes frame 2 with Late=1.
+	sendPkt(ssrcs[1], false, 2, 4000, donPayload(hevcNAL(1, 2), 6))
+	select {
+	case u := <-units:
+		if u.Timestamp != 4000 || len(u.BandSizes) != 4 {
+			t.Fatalf("recovered frame 2: %+v", u)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for recovered frame 2; stats %+v", s.Stats())
+	}
+	if st := s.Stats(); st.Late != 1 || st.Missing != 0 {
+		t.Errorf("stats Late=%d Missing=%d, want Late=1 Missing=0", st.Late, st.Missing)
+	}
+
+	// Receiver report must carry a remote band SSRC, never sec.VideoSSRC.
+	if sawRR {
+		return
+	}
+	rrDeadline := time.After(5 * time.Second)
+	for {
+		select {
+		case dg := <-d.reads:
+			plain := decryptSRTCP(dg.data)
+			if checkRR(plain) {
+				return
+			}
+		case <-rrDeadline:
+			t.Fatalf("timed out waiting for RR with report block; stats %+v", s.Stats())
+		}
+	}
+}
+
+func TestFIRTriggersAfterTwoSeconds(t *testing.T) {
+	var f firState
+	t0 := time.Unix(1000, 0)
+
+	// Unanswered PLIs spaced 500 ms apart must trigger FIR once elapsed >= 2 s.
+	for i := range 4 {
+		send, _ := f.notePLI(t0.Add(time.Duration(i) * 500 * time.Millisecond))
+		if send {
+			t.Fatalf("FIR triggered early at step %d (%v)", i, time.Duration(i)*500*time.Millisecond)
+		}
+	}
+	send, seq := f.notePLI(t0.Add(2 * time.Second))
+	if !send || seq != 0 {
+		t.Fatalf("FIR at 2s: send=%v seq=%d, want true seq=0", send, seq)
+	}
+
+	// Next episode triggers again after 2s with incremented seq.
+	for i := range 4 {
+		if send, _ := f.notePLI(t0.Add(2500*time.Millisecond + time.Duration(i)*500*time.Millisecond)); send {
+			t.Fatalf("second episode triggered early at step %d", i)
+		}
+	}
+	send, seq = f.notePLI(t0.Add(4500 * time.Millisecond))
+	if !send || seq != 1 {
+		t.Fatalf("second FIR: send=%v seq=%d, want true seq=1", send, seq)
+	}
+
+	// Reset on unit arrival clears PLI count and timer, but preserves FIR seq.
+	f.notePLI(t0.Add(5 * time.Second))
+	f.reset()
+	if send, _ := f.notePLI(t0.Add(8 * time.Second)); send {
+		t.Fatal("FIR triggered on single PLI right after reset")
+	}
+	if send, seq := f.notePLI(t0.Add(10 * time.Second)); !send || seq != 2 {
+		t.Fatalf("FIR after reset: send=%v seq=%d, want true seq=2", send, seq)
+	}
+}
+
+func TestStreamEvictIdleSSRCPreservesMonotonicLoss(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sec := testSecrets()
+		d := &pipeDialer{t: t, far: map[int]net.Conn{}, reads: make(chan pipeDatagram, 256)}
+		// Drain pipeDialer reads continuously so feedback never fills reads.
+		done := make(chan struct{})
+		go func() {
+			for {
+				select {
+				case <-d.reads:
+				case <-done:
+					return
+				}
+			}
+		}()
+		defer close(done)
+
+		s, err := Listen(StreamConfig{
+			Local: net.IPv4(127, 0, 0, 1), Peer: net.IPv4(127, 0, 0, 2),
+			AudioPort: 5004, VideoPort: 5006, Secrets: sec, Dialer: d,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		s.SetBandCount(4)
+
+		keys := newSessionKeys(&sec.Video.Down, 0)
+		video := d.far[5006]
+		sendPkt := func(ssrc uint32, seq uint16, ts uint32) {
+			b := []byte{0x80, 100 | 0x80, byte(seq >> 8), byte(seq),
+				byte(ts >> 24), byte(ts >> 16), byte(ts >> 8), byte(ts),
+				byte(ssrc >> 24), byte(ssrc >> 16), byte(ssrc >> 8), byte(ssrc)}
+			if _, err := video.Write(protectRTP(keys, 0, append(b, hevcNAL(1, 1)...))); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// SSRC 0x100 records Late=1 (seq 3 then seq 2) and Missing=1 (seq 5 skips seq 4).
+		const idleSSRC = uint32(0x100)
+		sendPkt(idleSSRC, 1, 1000)
+		sendPkt(idleSSRC, 3, 2000)
+		sendPkt(idleSSRC, 2, 2000) // fills gap before 3 -> Late=1
+		sendPkt(idleSSRC, 5, 3000) // skips seq 4
+		synctest.Wait()
+
+		// Advance past 2 rateInterval ticks so Expire() marks seq 4 Missing=1.
+		time.Sleep(150 * time.Millisecond)
+		synctest.Wait()
+
+		// Bring up 4 other SSRCs so len(sources)==5 > max(bandN,4) and mediaSSRC != idleSSRC.
+		for i, ssrc := range []uint32{0x201, 0x202, 0x203, 0x204} {
+			sendPkt(ssrc, 1, uint32(4000+i*1000))
+		}
+		synctest.Wait()
+
+		stBefore := s.Stats()
+		if stBefore.Late != 1 || stBefore.Missing != 1 {
+			t.Fatalf("before eviction: Late=%d Missing=%d, want 1, 1", stBefore.Late, stBefore.Missing)
+		}
+
+		// Step past rateEvery (1s) so rateCtl records Missing=1 and cuts once to 6000 kbps,
+		// then past nackGiveUp (2s) and idle eviction (5s) so 0x100 is evicted from sources.
+		time.Sleep(1100 * time.Millisecond)
+		synctest.Wait()
+		cutTarget := s.Stats().TargetKbps
+		if cutTarget != int(float64(rateStart)*rateCut) {
+			t.Fatalf("initial loss cut TargetKbps = %d, want %d", cutTarget, int(float64(rateStart)*rateCut))
+		}
+
+		time.Sleep(6 * time.Second)
+		synctest.Wait()
+
+		stAfterEvict := s.Stats()
+		if stAfterEvict.Late < stBefore.Late || stAfterEvict.Missing < stBefore.Missing {
+			t.Fatalf("after idle SSRC eviction: Late=%d Missing=%d dropped below %d, %d",
+				stAfterEvict.Late, stAfterEvict.Missing, stBefore.Late, stBefore.Missing)
+		}
+		if stAfterEvict.TargetKbps < cutTarget {
+			t.Fatalf("TargetKbps dropped after eviction from %d to %d (rateControl underflow)", cutTarget, stAfterEvict.TargetKbps)
+		}
+
+		// Receive another video packet on 0x204 to exercise the videoIn stats update path.
+		prevOK := stAfterEvict.Video.SRTPOK
+		sendPkt(0x204, 2, 8000)
+		synctest.Wait()
+		stAfterPkt := s.Stats()
+		if stAfterPkt.Video.SRTPOK <= prevOK {
+			t.Fatalf("video packet was not processed: SRTPOK=%d <= %d", stAfterPkt.Video.SRTPOK, prevOK)
+		}
+		if stAfterPkt.Late < stAfterEvict.Late || stAfterPkt.Missing < stAfterEvict.Missing {
+			t.Fatalf("after videoIn packet: Late=%d Missing=%d dropped below %d, %d",
+				stAfterPkt.Late, stAfterPkt.Missing, stAfterEvict.Late, stAfterEvict.Missing)
+		}
+	})
 }

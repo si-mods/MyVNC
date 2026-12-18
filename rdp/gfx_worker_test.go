@@ -303,6 +303,229 @@ func TestGFXCountEndFrames(t *testing.T) {
 	}
 }
 
+func joinPDUs(pdus ...[]byte) []byte {
+	var out []byte
+	for _, p := range pdus {
+		out = append(out, p...)
+	}
+	return out
+}
+
+// TestGFXWorkerZGFXCompressedAndReset verifies that compressed single-segment,
+// multipart, and history-referencing ZGFX frames decompress on the graphics
+// goroutine and that DVC channel close/reopen resets c.gfxDecomp cleanly.
+func TestGFXWorkerZGFXCompressedAndReset(t *testing.T) {
+	withVideoDecoder(t)
+	clientPipe, serverPipe := net.Pipe()
+	defer serverPipe.Close()
+	c := newGFXWireClient(clientPipe, newTestHandler())
+	out, runErr := startGFXSession(t, c, serverPipe)
+
+	enc := newZGFXTestEncoder()
+	red := color.RGBA{0xFF, 0, 0, 0xFF}
+	green := color.RGBA{0, 0xFF, 0, 0xFF}
+	blue := color.RGBA{0, 0, 0xFF, 0xFF}
+
+	f1 := joinPDUs(
+		gfxCapsConfirm(gfxCapVersion107, 0),
+		gfxResetGraphics(32, 16),
+		gfxCreateSurface(1, 32, 16, 0x20),
+		gfxMapToOutput(1, 0, 0),
+		gfxStartFrame(1),
+		gfxSolidFill(1, red, image.Rect(0, 0, 32, 16)),
+		gfxEndFrame(1),
+	)
+	f2 := joinPDUs(gfxStartFrame(2), gfxSolidFill(1, green, image.Rect(0, 0, 32, 16)), gfxEndFrame(2))
+	f3 := joinPDUs(gfxStartFrame(3), gfxSolidFill(1, blue, image.Rect(0, 0, 32, 16)), gfxEndFrame(3))
+
+	// Frame 1: compressed single-segment; Frame 2: compressed single-segment
+	// referencing Frame 1's ZGFX history; Frame 3: multipart (raw + compressed).
+	send(t, serverPipe, 1005, staticVC(append([]byte{0x30, 0x07}, zgfxSingle(enc.compressed(f1))...)))
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 1")); ack.frameID != 1 || ack.queueDepth != 0 {
+		t.Fatalf("ack 1 = %+v", ack)
+	}
+	send(t, serverPipe, 1005, staticVC(append([]byte{0x30, 0x07}, zgfxSingle(enc.compressed(f2))...)))
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 2")); ack.frameID != 2 || ack.queueDepth != 0 {
+		t.Fatalf("ack 2 = %+v", ack)
+	}
+	split := len(f3) / 2
+	mp := zgfxMultipart(len(f3), enc.raw(f3[:split]), enc.compressed(f3[split:]))
+	send(t, serverPipe, 1005, staticVC(append([]byte{0x30, 0x07}, mp...)))
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 3")); ack.frameID != 3 || ack.queueDepth != 0 {
+		t.Fatalf("ack 3 = %+v", ack)
+	}
+
+	// Close and reopen the graphics channel: c.gfxDecomp must reset on gfxWorker
+	// so a brand new ZGFX encoder starts cleanly from empty history.
+	send(t, serverPipe, 1005, staticVC([]byte{0x40, 0x07}))
+	nextSent(t, out, "DVC close ack")
+	send(t, serverPipe, 1005, staticVC(gfxCreatePDU()))
+	nextSent(t, out, "DVC recreate response")
+	nextSent(t, out, "caps readvertise")
+
+	enc2 := newZGFXTestEncoder()
+	f4 := joinPDUs(
+		gfxCapsConfirm(gfxCapVersion107, 0),
+		gfxResetGraphics(32, 16),
+		gfxCreateSurface(1, 32, 16, 0x20),
+		gfxMapToOutput(1, 0, 0),
+		gfxStartFrame(1),
+		gfxSolidFill(1, red, image.Rect(0, 0, 32, 16)),
+		gfxEndFrame(1),
+	)
+	send(t, serverPipe, 1005, staticVC(append([]byte{0x30, 0x07}, zgfxSingle(enc2.compressed(f4))...)))
+	if ack := gfxAckOf(t, nextSent(t, out, "ack after reset")); ack.frameID != 1 || ack.total != 1 {
+		t.Fatalf("ack after reset = %+v", ack)
+	}
+
+	w := c.gfxW
+	_ = c.Close()
+	if err := <-runErr; err != nil {
+		t.Fatalf("Run after Close: %v", err)
+	}
+	if px := c.Framebuffer().RGBAAt(5, 5); px != red {
+		t.Fatalf("fb(5,5) after reset = %v, want %v", px, red)
+	}
+	if w.busy.Load() != 0 || w.bytes.Load() != 0 || w.frames.Load() != 0 {
+		t.Fatalf("worker counters busy=%d bytes=%d frames=%d", w.busy.Load(), w.bytes.Load(), w.frames.Load())
+	}
+}
+
+func TestGFXWorkerZGFXMalformedError(t *testing.T) {
+	cases := []struct {
+		name    string
+		payload []byte
+		wantErr error
+	}{
+		{"reserved token", []byte{0x30, 0x07, 0xE0, 0x24, 0xBE, 0x00}, ErrMalformed},
+		{"multipart truncated", []byte{0x30, 0x07, 0xE1, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00}, ErrTruncated},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			withVideoDecoder(t)
+			clientPipe, serverPipe := net.Pipe()
+			defer serverPipe.Close()
+			c := newGFXWireClient(clientPipe, newTestHandler())
+			_, runErr := startGFXSession(t, c, serverPipe)
+			w := c.gfxW
+
+			send(t, serverPipe, 1005, staticVC(tc.payload))
+			select {
+			case err := <-runErr:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("Run = %v, want %v", err, tc.wantErr)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("Run did not end on malformed ZGFX")
+			}
+			if !errors.Is(w.err, tc.wantErr) {
+				t.Fatalf("w.err = %v, want %v", w.err, tc.wantErr)
+			}
+			if w.busy.Load() != 0 || w.bytes.Load() != 0 || w.frames.Load() != 0 {
+				t.Fatalf("worker counters after error: busy=%d bytes=%d frames=%d",
+					w.busy.Load(), w.bytes.Load(), w.frames.Load())
+			}
+		})
+	}
+}
+
+func TestGFXWorkerZGFXFramesCountDuringCompressedProcessing(t *testing.T) {
+	withVideoDecoder(t)
+	clientPipe, serverPipe := net.Pipe()
+	defer serverPipe.Close()
+	h := newGateHandler()
+	c := newGFXWireClient(clientPipe, h)
+	h.c = c
+	out := collectClientOutput(serverPipe)
+	w := c.startGFXWorker()
+
+	setup := [][]byte{gfxCapsConfirm(gfxCapVersion107, 0), gfxResetGraphics(32, 16), gfxCreateSurface(1, 32, 16, 0x20), gfxMapToOutput(1, 0, 0)}
+	red := color.RGBA{0xFF, 0, 0, 0xFF}
+	green := color.RGBA{0, 0xFF, 0, 0xFF}
+	blue := color.RGBA{0, 0, 0xFF, 0xFF}
+	white := color.RGBA{0xFF, 0xFF, 0xFF, 0xFF}
+
+	// Single-segment compressed ZGFX message carrying 2 EndFrames, followed by
+	// a multipart ZGFX message carrying 2 EndFrames.
+	msg1 := joinPDUs(append(setup, append(gfxFill(1, red), gfxFill(2, green)...)...)...)
+	msg2 := joinPDUs(append(gfxFill(3, blue), gfxFill(4, white)...)...)
+
+	enc := newZGFXTestEncoder()
+	sendMsg1 := append([]byte{0x30, 0x07}, zgfxSingle(enc.compressed(msg1))...)
+	split := len(msg2) / 2
+	sendMsg2 := append([]byte{0x30, 0x07}, zgfxMultipart(len(msg2), enc.raw(msg2[:split]), enc.compressed(msg2[split:]))...)
+
+	for _, dvc := range [][]byte{gfxCreatePDU(), sendMsg1} {
+		if err := c.handleVirtualChannel(1005, staticVC(dvc)); err != nil {
+			t.Fatalf("handleVirtualChannel: %v", err)
+		}
+	}
+	nextSent(t, out, "DVC create response")
+	nextSent(t, out, "caps advertise")
+
+	// Frame 1 is paused in UpdateDone: onPDU already consumed frame 1, so w.frames
+	// must reflect the remaining queued frame (1) inside compressed msg1.
+	if px := <-h.seen; px != red {
+		t.Fatalf("frame 1 = %v, want %v", px, red)
+	}
+	if got := w.frames.Load(); got != 1 {
+		t.Fatalf("w.frames during compressed frame 1 = %d, want 1", got)
+	}
+
+	// Queue multipart msg2 while frame 1 is paused, then step through frames 1..4.
+	if err := c.handleVirtualChannel(1005, staticVC(sendMsg2)); err != nil {
+		t.Fatalf("handleVirtualChannel msg2: %v", err)
+	}
+	h.gate <- struct{}{}
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 1")); ack.frameID != 1 {
+		t.Fatalf("ack 1 = %+v", ack)
+	}
+
+	if px := <-h.seen; px != green {
+		t.Fatalf("frame 2 = %v, want %v", px, green)
+	}
+	if got := w.frames.Load(); got < 0 {
+		t.Fatalf("w.frames went negative during frame 2: %d", got)
+	}
+	h.gate <- struct{}{}
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 2")); ack.frameID != 2 {
+		t.Fatalf("ack 2 = %+v", ack)
+	}
+
+	// Frame 3 is the first frame in multipart msg2: w.frames was reconciled to 2
+	// after decompression and decremented to 1 for frame 3, leaving 1 queued.
+	if px := <-h.seen; px != blue {
+		t.Fatalf("frame 3 = %v, want %v", px, blue)
+	}
+	if got := w.frames.Load(); got != 1 {
+		t.Fatalf("w.frames during multipart frame 3 = %d, want 1", got)
+	}
+	h.gate <- struct{}{}
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 3")); ack.frameID != 3 {
+		t.Fatalf("ack 3 = %+v", ack)
+	}
+
+	if px := <-h.seen; px != white {
+		t.Fatalf("frame 4 = %v, want %v", px, white)
+	}
+	if got := w.frames.Load(); got != 0 {
+		t.Fatalf("w.frames during multipart frame 4 = %d, want 0", got)
+	}
+	h.gate <- struct{}{}
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 4")); ack.frameID != 4 || ack.queueDepth != 0 {
+		t.Fatalf("ack 4 = %+v", ack)
+	}
+
+	c.stopGFXWorker(w)
+	st := c.GFXStats()
+	if st.Acks != 4 || st.QueuedFramesMax != 1 || st.QueuedFramesSum != 2 {
+		t.Fatalf("stats = %+v, want Acks=4 QueuedFramesMax=1 QueuedFramesSum=2", st)
+	}
+	if w.busy.Load() != 0 || w.bytes.Load() != 0 || w.frames.Load() != 0 {
+		t.Fatalf("worker counters busy=%d bytes=%d frames=%d", w.busy.Load(), w.bytes.Load(), w.frames.Load())
+	}
+}
+
 type sentData struct {
 	channel uint16
 	payload []byte

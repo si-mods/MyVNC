@@ -10,8 +10,9 @@ import "errors"
 // and Height are the buffer's (CVPixelBufferGetWidth and Height). Its
 // holder releases it with ReleasePixelBuffer.
 type PixelBuffer struct {
-	Ref           uintptr
-	Width, Height int
+	Ref              uintptr
+	Width, Height    int
+	BT709, FullRange bool
 }
 
 // ErrNoPixelBuffer means the decoder hands its pictures over only in

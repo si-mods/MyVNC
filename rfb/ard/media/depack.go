@@ -412,7 +412,8 @@ func (r *reorder) push(h RTPHeader, payload []byte) []orderedPacket {
 	if r.wait == nil {
 		r.wait = map[uint16]orderedPacket{}
 	}
-	r.wait[h.Sequence] = orderedPacket{h, payload}
+	// Clone payload because the caller may reuse its backing buffer once push returns.
+	r.wait[h.Sequence] = orderedPacket{h, bytes.Clone(payload)}
 	if len(r.wait) > reorderWait {
 		return r.skip()
 	}
