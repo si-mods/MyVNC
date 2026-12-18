@@ -663,3 +663,18 @@ func TestModalHookKeyAndTabActivateCleanup(t *testing.T) {
 		t.Errorf("ErrHintSecurity = %q", got)
 	}
 }
+
+// Without the Win32 keyboard hook (macOS), the screen box takes typed text
+// itself; else printable keys never arrive as InputText.
+func TestSessionScreenTakesTextWithoutHook(t *testing.T) {
+	server, _ := fakeServer(t, 1, 64, 32)
+	a := newTestApp(t)
+	a.winHooked = false
+	a.add(server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+	a.tt.Press(400, 300)
+	a.tt.Release(400, 300)
+	if active, noIME := a.tt.TextInputActive(); !active || !noIME {
+		t.Errorf("text input active %v, without input method %v; want both true", active, noIME)
+	}
+}

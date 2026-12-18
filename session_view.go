@@ -1107,7 +1107,10 @@ func (a *app) screenView(c *ui.Context, t *tab) {
 		box.Cursor(ui.CursorNone)
 	}
 	if !a.winHooked {
-		box.Focusable()
+		// Without the keyboard hook (macOS) the toolkit delivers typed
+		// characters as InputText only to an element that takes text. The
+		// remote desktop's own IME composes, so the local one stays off.
+		box.Focusable().TextCaret(ui.Rect{}).InputMethod(false)
 	}
 	box.HandleInput(func(ev ui.InputEvent) bool { return a.pointer(t, c, ev) })
 	box.Draw(func(p *ui.Painter, r ui.Rect) {
