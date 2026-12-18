@@ -245,8 +245,6 @@ loop:
 		}
 		res["queue_depth"] = q
 	}
-	ad := c.AutoDetectStats()
-	res["autodetect"] = ad
 	if *pngPath != "" {
 		if err := capture(c, runErr, ended, *settle, *pngPath); err != nil {
 			fatal("png: %v", err)
@@ -277,9 +275,6 @@ loop:
 		fmt.Printf("queue depth       %d acks; max %d B, %d frames; avg %.0f B, %.2f frames\n", gs.Acks,
 			gs.QueueDepthMax, gs.QueuedFramesMax, float64(gs.QueueDepthSum)/float64(gs.Acks), float64(gs.QueuedFramesSum)/float64(gs.Acks))
 	}
-	fmt.Printf("auto-detect       %d RTT, %d bandwidth (last %d B in %d ms), %d results (avg RTT %d ms, %d kbit/s), %d heartbeats\n",
-		ad.RTTResponses, ad.BandwidthResults, ad.LastByteCount, ad.LastTimeDeltaMs,
-		ad.NetCharResults, ad.AverageRTTMs, ad.BandwidthKbps, ad.Heartbeats)
 	if *pngPath != "" {
 		fmt.Printf("framebuffer       %s\n", *pngPath)
 	}

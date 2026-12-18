@@ -270,68 +270,6 @@ func send(t *testing.T, conn net.Conn, ch uint16, payload []byte) {
 	}
 }
 
-// TestGFXSlowDecodeKeepsReading: while the graphics goroutine decodes
-// H.264, Run goes on reading and answers an RTT Measure Request at once.
-func TestGFXSlowDecodeKeepsReading(t *testing.T) {
-	dec := &gateDecoder{fakeVideoDecoder: fakeVideoDecoder{pic: packMain(randomYUV444(32, 16, 1))}, started: make(chan struct{}, 4), gate: make(chan struct{}, 4)}
-	saved := newGFXVideoDecoder
-	newGFXVideoDecoder = func() gfxVideoDecoder { return dec }
-	t.Cleanup(func() { newGFXVideoDecoder = saved })
-
-	clientPipe, serverPipe := net.Pipe()
-	defer serverPipe.Close()
-	h := newTestHandler()
-	c := newGFXWireClient(clientPipe, h)
-	c.msgChannel = testMsgChannel
-	out, runErr := startGFXSession(t, c, serverPipe)
-
-	data := avc420Meta([]image.Rectangle{image.Rect(0, 0, 32, 16)}, []byte{22}, []byte{0, 0, 0, 1})
-	send(t, serverPipe, 1005, staticVC(gfxDataPDU(gfxCapsConfirm(gfxCapVersion107, 0), gfxResetGraphics(32, 16),
-		gfxCreateSurface(1, 32, 16, 0x20), gfxMapToOutput(1, 0, 0),
-		gfxStartFrame(1), gfxWireToSurface1(1, gfxCodecAVC420, image.Rect(0, 0, 32, 16), data), gfxEndFrame(1))))
-	<-dec.started
-	f2 := [][]byte{gfxStartFrame(2), gfxWireToSurface1(1, gfxCodecAVC420, image.Rect(0, 0, 32, 16), data), gfxEndFrame(2)}
-	send(t, serverPipe, 1005, staticVC(gfxDataPDU(f2...)))
-	send(t, serverPipe, testMsgChannel, adRequest(6, 9, adRTTContinuous))
-	if d := nextSent(t, out, "RTT response"); d.channel != testMsgChannel {
-		t.Fatalf("while decoding, client sent %x on channel %d before the RTT response", d.payload, d.channel)
-	}
-	dec.gate <- struct{}{}
-	if ack := gfxAckOf(t, nextSent(t, out, "ack 1")); ack != (frameAck{streamLen(f2), 1, 1}) {
-		t.Fatalf("ack 1 = %+v", ack)
-	}
-	<-dec.started
-	dec.gate <- struct{}{}
-	if ack := gfxAckOf(t, nextSent(t, out, "ack 2")); ack != (frameAck{0, 2, 2}) {
-		t.Fatalf("ack 2 = %+v", ack)
-	}
-	if h.updateCount() != 2 {
-		t.Fatalf("updates = %d", h.updateCount())
-	}
-
-	// Close while a frame decodes: Run ends once the decode is done.
-	send(t, serverPipe, 1005, staticVC(gfxDataPDU(f2...)))
-	<-dec.started
-	_ = c.Close()
-	select {
-	case err := <-runErr:
-		t.Fatalf("Run returned while a frame was decoding: %v", err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	dec.gate <- struct{}{}
-	select {
-	case err := <-runErr:
-		if err != nil {
-			t.Fatalf("Run after Close: %v", err)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatalf("Run did not return after Close")
-	}
-	if c.gfxW != nil {
-		t.Fatalf("graphics goroutine still set after Run")
-	}
-}
-
 // TestGFXWorkerErrorEndsSession: a graphics error on the graphics
 // goroutine ends Run with that error, though the server sends nothing more.
 func TestGFXWorkerErrorEndsSession(t *testing.T) {
@@ -363,4 +301,46 @@ func TestGFXCountEndFrames(t *testing.T) {
 	if n := gfxCountEndFrames([]byte{0x0C, 0, 0, 0, 4, 0, 0, 0}); n != 0 {
 		t.Fatalf("count with pduLength 4 = %d", n)
 	}
+}
+
+type sentData struct {
+	channel uint16
+	payload []byte
+}
+
+// parseSendDataRequest reads an MCS Send Data Request from the body of a
+// TPKT (X.224 Data TPDU first).
+func parseSendDataRequest(body []byte) (sentData, error) {
+	x, err := parseX224Data(body)
+	if err != nil {
+		return sentData{}, err
+	}
+	r := newWireReader(x)
+	if typ, err := r.u8("SDrq type"); err != nil || typ != 0x64 {
+		return sentData{}, errMalformed("not a Send Data Request")
+	}
+	if _, err := r.u16be("SDrq initiator"); err != nil {
+		return sentData{}, err
+	}
+	ch, err := r.u16be("SDrq channel")
+	if err != nil {
+		return sentData{}, err
+	}
+	if _, err := r.u8("SDrq priority"); err != nil {
+		return sentData{}, err
+	}
+	n, err := r.u8("SDrq length")
+	if err != nil {
+		return sentData{}, err
+	}
+	length := int(n)
+	if n&0x80 != 0 {
+		lo, err := r.u8("SDrq length")
+		if err != nil {
+			return sentData{}, err
+		}
+		length = int(n&0x7F)<<8 | int(lo)
+	}
+	p, err := r.bytes(length, "SDrq payload")
+	return sentData{channel: ch, payload: p}, err
 }

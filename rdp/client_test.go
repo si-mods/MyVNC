@@ -121,8 +121,8 @@ func readFullConn(conn net.Conn, buf []byte) (int, error) {
 	return off, nil
 }
 
-func buildMockMCSConnectResponse(ioChannel uint16, channelIDs []uint16, extraBlocks ...[]byte) []byte {
-	// Server data blocks: SC_CORE, SC_SECURITY (0), SC_NET, then extraBlocks.
+func buildMockMCSConnectResponse(ioChannel uint16, channelIDs []uint16) []byte {
+	// Server data blocks: SC_CORE, SC_SECURITY (0), SC_NET.
 	w := newWireWriter(64)
 	// SC_CORE
 	w.u16le(0x0C01)
@@ -141,9 +141,6 @@ func buildMockMCSConnectResponse(ioChannel uint16, channelIDs []uint16, extraBlo
 	w.u16le(uint16(len(channelIDs)))
 	for _, id := range channelIDs {
 		w.u16le(id)
-	}
-	for _, b := range extraBlocks {
-		w.bytes(b)
 	}
 	blocks := w.data
 
