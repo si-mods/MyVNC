@@ -13,6 +13,10 @@ import (
 var (
 	MinDesktop = image.Pt(320, 200)
 	MaxDesktop = image.Pt(16384, 16384)
+	// MinARDDisplay and MaxARDDisplay bound the virtual display opened
+	// for ARD dynamic resolution.
+	MinARDDisplay = image.Pt(640, 480)
+	MaxARDDisplay = image.Pt(3840, 2160)
 )
 
 // DesktopSize is the remote desktop for a box of w×h DIPs at scale device
@@ -27,6 +31,24 @@ func DesktopSize(w, h, scale float32) image.Point {
 		return min(max(n, lo), hi)
 	}
 	return image.Pt(px(w, MinDesktop.X, MaxDesktop.X), px(h, MinDesktop.Y, MaxDesktop.Y))
+}
+
+// TargetSize converts w×h DIPs at scale device pixels per DIP to an even pixel
+// size clamped to [MinARDDisplay, MaxARDDisplay] for an opening ARD virtual display.
+func TargetSize(w, h, scale float32) image.Point {
+	return ClampARDSize(DesktopSize(w, h, scale), Density(scale))
+}
+
+// ClampARDSize aligns pixel size p to density (1 or 2) even pixels and clamps
+// it to [MinARDDisplay, MaxARDDisplay].
+func ClampARDSize(p image.Point, density int) image.Point {
+	density = min(max(density, 1), 2)
+	align := max(2, density)
+	px := func(v, lo, hi int) int {
+		n := (v / align) * align
+		return min(max(n, lo), hi)
+	}
+	return image.Pt(px(p.X, MinARDDisplay.X, MaxARDDisplay.X), px(p.Y, MinARDDisplay.Y, MaxARDDisplay.Y))
 }
 
 // Density is the pixels a point of a Mac's virtual display has for a
@@ -73,6 +95,14 @@ func (r *Resizer) Due(t time.Time) (p image.Point, ok bool, wait time.Duration) 
 	}
 	r.sent = r.want
 	return r.sent, true, 0
+}
+
+// Seed marks p as the opening display size already requested at connect time
+// so initial followWindow checks do not send a redundant resize.
+func (r *Resizer) Seed(p image.Point) {
+	if p != (image.Point{}) {
+		r.want, r.sent = p, p
+	}
 }
 
 // Forget makes the next size wanted go out even if it was sent before.

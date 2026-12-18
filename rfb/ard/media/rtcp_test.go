@@ -171,3 +171,28 @@ func TestReorderDepthMetric(t *testing.T) {
 		t.Fatal("reset")
 	}
 }
+
+func TestRCTLLossNibbleEncoding(t *testing.T) {
+	epoch := time.Unix(0, 0)
+	f := NewRateFeedback(epoch)
+	for range 0x105 { // wraps mod 4096 nicely and exercises bottom 12 bits alongside top 4 bits
+		f.Received(5, 1, epoch)
+	}
+	for _, tc := range []struct {
+		in   uint8
+		want uint8
+	}{
+		{0, 0},
+		{1, 1},
+		{7, 7},
+		{15, 15},
+		{99, 15}, // clamped to 4 bits
+	} {
+		f.SetLoss(tc.in)
+		r := f.Report(9, epoch)
+		word := binary.BigEndian.Uint16(r[28:30])
+		if gotLoss, gotPkts := uint8(word>>12), word&0xfff; gotLoss != tc.want || gotPkts != 0x105 {
+			t.Fatalf("SetLoss(%d): word=%#04x (loss=%d pkts=%#x), want loss=%d pkts=0x105", tc.in, word, gotLoss, gotPkts, tc.want)
+		}
+	}
+}

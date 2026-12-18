@@ -2,9 +2,12 @@ package viewer
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/si-mods/MyVNC/rfb/ard/media"
 )
 
 func TestMaxServersCap50AndEvictionCleanup(t *testing.T) {
@@ -184,5 +187,37 @@ func TestRestoreServerEntryNilComputersMapAndCap(t *testing.T) {
 	}
 	if _, ok := c.Computers[tail]; ok {
 		t.Errorf("tail %q metadata was not evicted", tail)
+	}
+}
+
+func TestConfigARDCodec(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		norm string
+		want []media.Codec
+	}{
+		{"", "", nil},
+		{"hevc", "hevc", []media.Codec{media.HEVC}},
+		{"HEVC", "hevc", []media.Codec{media.HEVC}},
+		{"h264", "h264", []media.Codec{media.H264}},
+		{" H264 ", "h264", []media.Codec{media.H264}},
+		{"vp9", "", nil},
+	} {
+		path := filepath.Join(t.TempDir(), "config.json")
+		c := DefaultConfig()
+		c.ARDCodec = tc.in
+		if err := c.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		got, err := LoadConfig(path)
+		if err != nil {
+			t.Fatalf("LoadConfig(%q): %v", tc.in, err)
+		}
+		if got.ARDCodec != tc.norm {
+			t.Errorf("ARDCodec(%q) normalized to %q, want %q", tc.in, got.ARDCodec, tc.norm)
+		}
+		if codecs := got.OfferCodecs(); !slices.Equal(codecs, tc.want) {
+			t.Errorf("OfferCodecs(%q) = %v, want %v", tc.in, codecs, tc.want)
+		}
 	}
 }

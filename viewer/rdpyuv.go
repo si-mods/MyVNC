@@ -14,11 +14,12 @@ import (
 // VideoFrame is rdp.VideoFrameHandler, on the client's graphics goroutine,
 // never at the same time as Resize, Updated or UpdateDone. It retains the
 // frame's pictures as the decoder left them, on macOS VideoToolbox's pixel
-// buffers, and has the UI draw them with Bitmap.UpdateVideo (or UpdateYUV
-// for unpadded full-frame AVC420 off macOS): the GPU converts them, and
-// keeps the desktop they add up to, without the CPU touching a pixel. The
-// videoFree tokens pipeline up to two frames in flight without stalling
-// FrameAcknowledge on every UI tick (falling back to free when nil).
+// buffers, and has the UI draw them with Bitmap.UpdateVideo (on macOS Metal
+// and Windows D3D11 GPU shaders) or UpdateYUV for unpadded full-frame AVC420
+// on Linux: the GPU converts them, and keeps the desktop they add up to,
+// without the CPU touching a pixel. The videoFree tokens pipeline up to two
+// frames in flight without stalling FrameAcknowledge on every UI tick (falling
+// back to free when nil).
 func (s *Session) VideoFrame(updates []rdp.VideoUpdate, img *rdp.VideoImage) bool {
 	if s.OnFrame != nil {
 		return false // headless: OnFrame reads the framebuffer
@@ -109,7 +110,7 @@ func (s *Session) presentVideo(ups []rdp.VideoUpdate, img *rdp.VideoImage) {
 	}
 	yuvShown := false
 	updated := false
-	if runtime.GOOS != "darwin" && len(ups) == 1 && ups[0].Mode == rdp.VideoAVC420 && len(ups[0].Chroma) == 0 && len(ups[0].Luma) == 1 && ups[0].Luma[0] == (image.Rectangle{Max: size}) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" && len(ups) == 1 && ups[0].Mode == rdp.VideoAVC420 && len(ups[0].Chroma) == 0 && len(ups[0].Luma) == 1 && ups[0].Luma[0] == (image.Rectangle{Max: size}) {
 		if y, err := ups[0].Main.ReadPlanes(); err == nil && y.Width == size.X && y.Height == size.Y {
 			s.Screen.UpdateYUV(&ui.YUVImage{
 				Format:    ui.I420,
@@ -137,8 +138,10 @@ func (s *Session) presentVideo(ups []rdp.VideoUpdate, img *rdp.VideoImage) {
 	}
 	s.keepVideo(img)
 	s.keepMediaBuf(mf.PixelBuffer{})
-	s.lastSrc, s.videoOn = nil, !yuvShown
+	s.lastSrc, s.videoOn, s.fbShown = nil, !yuvShown, false
 	s.lastMediaNV12 = nil
+	s.lastMediaAYUV = nil
+	s.lastMediaShared = mf.SharedFrame{}
 	s.Shown, s.w, s.h = nil, size.X, size.Y
 	s.Presented++
 }
@@ -206,6 +209,7 @@ func (s *Session) ReleaseVideo() {
 	s.videoGone = true
 	s.keepVideo(nil)
 	s.keepMediaBuf(mf.PixelBuffer{})
+	s.lastMediaShared = mf.SharedFrame{}
 }
 
 // Snapshot returns the picture Screen shows as RGBA: Shown, or the
@@ -222,6 +226,9 @@ func (s *Session) Snapshot() *image.RGBA {
 		}
 		if s.lastMediaNV12 != nil {
 			return s.lastMediaNV12.ToRGBA(nil)
+		}
+		if s.lastMediaAYUV != nil {
+			return s.lastMediaAYUV.ToRGBA(nil)
 		}
 		if s.lastMediaBuf.Ref != 0 {
 			return pixelBufferToRGBA(s.lastMediaBuf)

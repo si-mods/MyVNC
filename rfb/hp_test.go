@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"sync"
 	"testing"
 
 	"image"
@@ -545,4 +546,155 @@ func TestHighPerformanceAVCMessage1(t *testing.T) {
 	s.send(append([]any{[]byte{msgFramebufferUpdate, 0}, uint16(1)}, mediaRect(other)...)...)
 	s.expect(ardAutoFBUpdate(true, 1, 1))
 	s.expect(framebufferUpdateRequest(true, 1, 1))
+}
+
+func TestHPInitHonorsOpeningSize(t *testing.T) {
+	ardWith1D := [16]byte{0x1d >> 3: 0x80 >> (0x1d & 7)}
+	c := &Client{
+		opt: Options{HighPerformance: &HighPerformance{
+			Size:    image.Pt(2561, 1441), // aligns to even pixels at density 2
+			Density: 2,
+		}},
+		appleARD:    true,
+		ardCommands: ardWith1D,
+		width:       5120,
+		height:      2880, // > level 5.1; would pick 4 tiles if Size were ignored
+		log:         slog.New(slog.DiscardHandler),
+	}
+	msgs := c.hpInit()
+	if len(msgs) != 1 {
+		t.Fatalf("hpInit returned %d messages, want 1", len(msgs))
+	}
+	if c.disp.mode != [3]int{2560, 1440, 2} {
+		t.Fatalf("disp.mode = %v, want [2560 1440 2]", c.disp.mode)
+	}
+	if c.hp == nil || c.hp.tiles != 1 {
+		t.Fatalf("hp.tiles = %v, want 1 (computed from cfg.Size, not ServerInit)", c.hp)
+	}
+	msg := msgs[0]
+	if msg[0] != 0x1d || len(msg) < 4+8+0xb8 {
+		t.Fatalf("unexpected 0x1d message len=%d type=%#x", len(msg), msg[0])
+	}
+	body := msg[4:]
+	pw := binary.BigEndian.Uint32(body[8+0x9c:])
+	ph := binary.BigEndian.Uint32(body[8+0xa0:])
+	tw := binary.BigEndian.Uint32(body[8+0xa4:])
+	th := binary.BigEndian.Uint32(body[8+0xa8:])
+	if pw != 2560 || ph != 1440 || tw != 1280 || th != 720 {
+		t.Fatalf("mode px=%dx%d pt=%dx%d, want 2560x1440 / 1280x720", pw, ph, tw, th)
+	}
+}
+
+func TestPreferH264(t *testing.T) {
+	noHP := &Client{log: slog.New(slog.DiscardHandler)}
+	if err := noHP.PreferH264(); !errors.Is(err, ErrNoHighPerformance) {
+		t.Fatalf("noHP.PreferH264() = %v, want ErrNoHighPerformance", err)
+	}
+
+	c, s := hpSession(t, &HighPerformance{})
+	ports := portsBody(t)
+	s.send(append([]any{[]byte{msgFramebufferUpdate, 0}, uint16(1)}, mediaRect(ports)...)...)
+	s.expect(ardAutoFBUpdate(true, 1, 1))
+	s.expect(framebufferUpdateRequest(true, 1, 1))
+	if got := s.recvOffer(); !bytes.Equal(got, c.hp.secrets.Offer(media.Params{Width: 64, Height: 32})) {
+		t.Fatal("initial offer was not default codecs")
+	}
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- c.PreferH264() }()
+
+	if encs := s.recvEncodings(); encs[0] == EncodingARDProMode {
+		t.Fatalf("teardown SetEncodings unexpectedly had 1010 first: %v", encs)
+	}
+	if encs := s.recvEncodings(); encs[0] != EncodingARDProMode {
+		t.Fatalf("renegotiate SetEncodings did not put 1010 first: %v", encs)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("PreferH264() error: %v", err)
+	}
+	if c.MediaStream() != nil {
+		t.Fatal("expected old MediaStream closed during renegotiation")
+	}
+
+	ports2 := portsBody(t)
+	s.send(append([]any{[]byte{msgFramebufferUpdate, 0}, uint16(1)}, mediaRect(ports2)...)...)
+	s.expect(ardAutoFBUpdate(true, 1, 1))
+	s.expect(framebufferUpdateRequest(true, 1, 1))
+	wantH264 := c.hp.secrets.Offer(media.Params{Width: 64, Height: 32, Codecs: []media.Codec{media.H264}})
+	if got := s.recvOffer(); !bytes.Equal(got, wantH264) {
+		t.Fatal("renegotiated offer is not H.264-only")
+	}
+
+	// Second call is a no-op once already H.264-only.
+	if err := c.PreferH264(); err != nil {
+		t.Fatalf("second PreferH264() = %v", err)
+	}
+	call(t, s, func() error { return c.KeyEvent(0x61, true) }, []byte{msgKeyEvent, 1, 0, 0, 0, 0, 0, 0x61})
+}
+
+func TestHPConcurrentPreferH264ListenHolding(t *testing.T) {
+	c, s := hpSession(t, &HighPerformance{})
+	ports := portsBody(t)
+	s.send(append([]any{[]byte{msgFramebufferUpdate, 0}, uint16(1)}, mediaRect(ports)...)...)
+	s.expect(ardAutoFBUpdate(true, 1, 1))
+	s.expect(framebufferUpdateRequest(true, 1, 1))
+	s.recvOffer()
+
+	// Drain client writes emitted by PreferH264 so it never blocks on TCP.
+	stop := make(chan struct{})
+	stopDrain := make(chan struct{})
+	go func() {
+		defer close(stopDrain)
+		buf := make([]byte, 4096)
+		for {
+			s.conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+			_, err := s.conn.Read(buf)
+			if err != nil {
+				if ne, ok := err.(net.Error); ok && ne.Timeout() {
+					select {
+					case <-stop:
+						return
+					default:
+						continue
+					}
+				}
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stop)
+		c.Close()
+		<-stopDrain
+	})
+
+	c.mu.Lock()
+	ap, vp := c.hp.ports[0], c.hp.ports[1]
+	c.mu.Unlock()
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for range 200 {
+			_ = c.hpHolding()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			_ = c.hpListen(ap, vp)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			_ = c.PreferH264()
+			// Reset codec list under lock to repeatedly exercise the mutation path.
+			c.mu.Lock()
+			c.hp.offer.Codecs = nil
+			c.mu.Unlock()
+		}
+	}()
+	wg.Wait()
 }

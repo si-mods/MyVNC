@@ -481,6 +481,7 @@ func (a *app) settingsPages() []settingsPage {
 		})
 		legacyJPEG := a.is(func() bool { return a.videoMode == 2 })
 		directH264 := a.is(func() bool { return a.videoMode == 1 })
+		notHP := a.is(func() bool { return a.videoMode != 0 })
 		card(ui.Column().Style(s.Gap(6), s.Padding(11, 14)), k).Children(func() {
 			ui.Collapsible(locales.Advanced(), bind(a, &a.videoAdvanced), func() {
 				ui.Column().Style(s.Gap(10), s.Padding(6, 0, 2, 0)).Children(func() {
@@ -508,6 +509,9 @@ func (a *app) settingsPages() []settingsPage {
 						})
 					settingRowState(k, locales.VideoDecoding(), locales.AppliesNextConnection(), legacyJPEG, func() {
 						selectOf(a, &a.cfg.VideoDecoding, viewer.VideoDecodings, videoDecodingName, nil)
+					})
+					settingRowState(k, locales.ArdCodec(), locales.AppliesNextConnection(), notHP, func() {
+						selectOf(a, &a.cfg.ARDCodec, viewer.ARDCodecs, ardCodecName, nil)
 					})
 				})
 			})
@@ -652,6 +656,17 @@ func videoDecodingName(s string) string {
 		return locales.VideoDecodingSoftware()
 	}
 	return s
+}
+
+func ardCodecName(s string) string {
+	switch s {
+	case "hevc":
+		return locales.ArdCodecHEVC()
+	case "h264":
+		return locales.ArdCodecH264()
+	default:
+		return locales.ArdCodecAuto()
+	}
 }
 
 func scalingName(s string) string {

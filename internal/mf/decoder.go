@@ -33,6 +33,17 @@ type nv12Backend interface {
 	decodeNV12(au []byte, dst *NV12) (bool, error)
 }
 
+// ayuvBackend is a backend that hands packed 4:4:4 pictures over directly as AYUV.
+type ayuvBackend interface {
+	decodeAYUV(au []byte, dst *AYUV) (bool, error)
+}
+
+// sharedBackend is a backend that exports GPU-decoded pictures as DXGI NT shared handles.
+type sharedBackend interface {
+	decodeShared(au []byte, dst *SharedFrame) (bool, error)
+	commitShared()
+}
+
 // The platform's MFTs and GPUs; tests replace them.
 var (
 	openBackend = openMFT // a nil GPU is software
@@ -350,6 +361,107 @@ func (d *Decoder) DecodeNV12(au []byte, dst *NV12) (bool, error) {
 		return false, errClosed
 	}
 	return ok, err
+}
+
+// DecodeAYUV feeds one whole access unit (Annex B) and copies its picture
+// into dst as packed 4:4:4 AYUV (V, U, Y, A byte order), reusing dst.Pix,
+// without converting to RGBA. It reports false when no picture came out,
+// ErrNotAYUV when the picture is not AYUV (for instance 4:2:0 NV12), and
+// ErrNoYUV where the backend cannot output AYUV. On a GPU stall producing no
+// pictures, it falls back to software just like DecodeNV12.
+func (d *Decoder) DecodeAYUV(au []byte, dst *AYUV) (bool, error) {
+	var ok bool
+	var err error
+	if !d.do(func() {
+		if dst == nil {
+			err = errors.New("mf: nil AYUV destination")
+			return
+		}
+		dst.Fallback = nil
+		p, picture := scan(d.codec, au)
+		if err = d.checkAutoGPU(p); err != nil {
+			return
+		}
+		ab, can := d.b.(ayuvBackend)
+		if !can {
+			err = ErrNoYUV
+			return
+		}
+		ok, err = ab.decodeAYUV(au, dst)
+		if d.gpu != nil && err == nil && picture {
+			if ok {
+				d.empty = 0
+			} else {
+				d.empty++
+				if d.empty >= stallUnits {
+					d.empty = 0
+					if e := d.moveTo(nil, "GPU produced no pictures"); e != nil {
+						err = errors.Join(errStalled, e)
+						return
+					}
+					ab, can = d.b.(ayuvBackend)
+					if !can {
+						err = ErrNoYUV
+						return
+					}
+					ok, err = ab.decodeAYUV(au, dst)
+				}
+			}
+		}
+	}) {
+		return false, errClosed
+	}
+	return ok, err
+}
+
+// DecodeShared feeds one whole access unit (Annex B) and exports its
+// GPU-decoded picture via a Windows DXGI NT shared handle with a keyed mutex.
+// It reports false when no picture came out, and ErrNoSharedTexture when
+// shared texture export is unavailable on this platform, decoder, or GPU.
+func (d *Decoder) DecodeShared(au []byte) (SharedFrame, bool, error) {
+	var sf SharedFrame
+	var ok bool
+	var err error
+	if !d.do(func() {
+		p, picture := scan(d.codec, au)
+		if err = d.checkAutoGPU(p); err != nil {
+			return
+		}
+		sb, can := d.b.(sharedBackend)
+		if !can {
+			err = ErrNoSharedTexture
+			return
+		}
+		ok, err = sb.decodeShared(au, &sf)
+		if d.gpu != nil && err == nil && picture {
+			if ok {
+				d.empty = 0
+			} else {
+				d.empty++
+				if d.empty >= stallUnits {
+					d.empty = 0
+					if e := d.moveTo(nil, "GPU produced no pictures"); e != nil {
+						err = errors.Join(errStalled, e)
+						return
+					}
+					err = ErrNoSharedTexture
+				}
+			}
+		}
+	}) {
+		return SharedFrame{}, false, errClosed
+	}
+	return sf, ok, err
+}
+
+// CommitShared advances the shared texture ring after the caller accepts
+// the SharedFrame returned by the most recent DecodeShared call.
+func (d *Decoder) CommitShared() {
+	d.do(func() {
+		if sb, can := d.b.(sharedBackend); can {
+			sb.commitShared()
+		}
+	})
 }
 
 // Flush drains the frames the MFT still holds.

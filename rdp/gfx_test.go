@@ -631,7 +631,7 @@ func TestDynVCGraphicsChannel(t *testing.T) {
 
 func TestClientDataAdvertisesGFX(t *testing.T) {
 	earlyFlags := func() uint16 {
-		blocks := clientDataBlocks(clientConfig{desktopWidth: 800, desktopHeight: 600, clientName: "t"}, ProtoSSL, nil)
+		blocks := clientDataBlocks(clientConfig{desktopWidth: 800, desktopHeight: 600, clientName: "t"}, ProtoSSL, nil, false)
 		const earlyCapsOffset = 144 // CS_CORE earlyCapabilityFlags
 		return binary.LittleEndian.Uint16(blocks[earlyCapsOffset:])
 	}

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/locales"
@@ -452,4 +453,78 @@ func TestSyncSettingsBackgroundTabsAndOrient0(t *testing.T) {
 		return w == 32 && h == 64
 	})
 	a.closeTab(bg)
+}
+
+func TestSettingsARDCodec(t *testing.T) {
+	a := newTestApp(t)
+	a.tt.Resize(900, 1600)
+	a.tt.Frame()
+	path := filepath.Join(a.dir, "config.json")
+
+	for _, step := range []string{"Settings", "Video", "Advanced"} {
+		if err := a.tt.Click(step); err != nil {
+			t.Fatal(err)
+		}
+		a.tt.Frame()
+	}
+	a.tt.Advance(500 * time.Millisecond)
+	a.tt.Frame()
+	texts := strings.Join(a.tt.Texts(), "|")
+	if !strings.Contains(texts, "High Performance codec") || !strings.Contains(texts, "Auto (HEVC)") {
+		t.Fatalf("missing ARD codec row in Advanced Video: %q", a.tt.Texts())
+	}
+
+	// Select H.264 4:2:0 -> saved immediately to config.json.
+	if err := a.tt.Click("Auto (HEVC)"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("H.264 4:2:0"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.ARDCodec != "h264" || saved.ARDCodec != "h264" {
+		t.Fatalf("H.264 select: memory %q disk %q (%v)", a.cfg.ARDCodec, saved.ARDCodec, err)
+	}
+
+	// Select HEVC 4:4:4 -> saved immediately to config.json.
+	if err := a.tt.Click("H.264 4:2:0"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("HEVC 4:4:4"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.ARDCodec != "hevc" || saved.ARDCodec != "hevc" {
+		t.Fatalf("HEVC select: memory %q disk %q (%v)", a.cfg.ARDCodec, saved.ARDCodec, err)
+	}
+
+	// Switching away from ARD High Performance disables the ARD codec selector.
+	if err := a.tt.Click("H.264 over RFB"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	_ = a.tt.Click("HEVC 4:4:4")
+	a.tt.Frame()
+	if a.cfg.ARDCodec != "hevc" || len(a.tt.Menu()) != 0 {
+		t.Fatalf("disabled ARD codec select opened menu %v / changed value to %q", a.tt.Menu(), a.cfg.ARDCodec)
+	}
+
+	// Switching back to ARD High Performance re-enables the selector; restore Auto (HEVC).
+	if err := a.tt.Click("ARD High Performance"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("HEVC 4:4:4"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("Auto (HEVC)"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.ARDCodec != "" || saved.ARDCodec != "" {
+		t.Fatalf("Auto restore: memory %q disk %q (%v)", a.cfg.ARDCodec, saved.ARDCodec, err)
+	}
 }

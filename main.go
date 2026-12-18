@@ -57,6 +57,7 @@ type settingsSnapshot struct {
 	GOP                 int
 	Orientation         int
 	VideoDecoding       string
+	ARDCodec            string
 	ClipboardKiB        int
 	AcceptClipboard     bool
 	SendClipboard       bool
@@ -91,6 +92,7 @@ func cfgSnapshot(c viewer.Config) settingsSnapshot {
 		GOP:                 c.GOP,
 		Orientation:         c.Orientation,
 		VideoDecoding:       c.VideoDecoding,
+		ARDCodec:            c.ARDCodec,
 		ClipboardKiB:        c.ClipboardKiB,
 		AcceptClipboard:     c.AcceptClipboard,
 		SendClipboard:       c.SendClipboard,
@@ -182,15 +184,17 @@ type app struct {
 	closeOK  bool // the user said yes: the window closes
 
 	// The session view.
-	pill     pillDrag
-	sysLines int              // the system's lines per notch, as notches report
-	wheelNow func() time.Time // injectable, for the tests
-	svc      services         // the window's clipboard
-	focused  bool
-	pxScale  float32
-	version  string       // the app's version for the home view
-	upds     *updateHooks // the updater plugin, nil without one
-	winScale float32      // the window's pixels per DIP, for the RDP control
+	pill      pillDrag
+	sysLines  int              // the system's lines per notch, as notches report
+	wheelNow  func() time.Time // injectable, for the tests
+	svc       services         // the window's clipboard
+	focused   bool
+	pxScale   float32
+	rootScale float32      // display scale painted on root, fallback before screenView paints
+	winSize   ui.Size      // the window's content size in DIPs, updated reactively
+	version   string       // the app's version for the home view
+	upds      *updateHooks // the updater plugin, nil without one
+	winScale  float32      // the window's pixels per DIP, for the RDP control
 
 	// Credentials: the system's store, one record per server, and the
 	// records the credentials page shows.

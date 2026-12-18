@@ -39,6 +39,9 @@ type HighPerformance struct {
 	Mirror bool
 	// Size is the virtual display in pixels; zero is the ServerInit size.
 	Size image.Point
+	// Density is the virtual display pixels per point (1 or 2); zero
+	// defaults to 1. Used when Size opens a single virtual display.
+	Density int
 	// Offer sets the offer's flags, codecs and tiles; its size is the
 	// framebuffer's when the offer goes out.
 	Offer media.Params
@@ -141,6 +144,7 @@ func negotiatedTiles(totalLumaSamples int) int {
 type hpState struct {
 	cfg      *HighPerformance
 	secrets  *media.Secrets
+	offer    media.Params
 	tiles    int  // the offer's tiles-per-frame
 	asked    bool // the SetEncodings with 1010 first went out
 	invited  bool // ports named, no offer made on them yet
@@ -202,7 +206,9 @@ func (c *Client) hpInit() [][]byte {
 		c.log.Warn("rfb: High Performance disabled", "err", err)
 		return nil
 	}
-	c.hp = &hpState{cfg: cfg, secrets: s, tiles: cfg.Offer.Tiles}
+	offer := cfg.Offer
+	offer.Codecs = slices.Clone(offer.Codecs)
+	c.hp = &hpState{cfg: cfg, secrets: s, offer: offer, tiles: cfg.Offer.Tiles}
 	if cfg.Mirror {
 		if cfg.Offer.Tiles == 0 && c.width > 0 && c.height > 0 {
 			c.hp.tiles = negotiatedTiles(c.width * c.height)
@@ -244,20 +250,35 @@ func (c *Client) hpInit() [][]byte {
 		c.disp.mode = [3]int{w, size.Y, 1}
 		return [][]byte{BuildDisplayConfiguration(dsp)}
 	}
-	size.X, size.Y = min(max(size.X, 1), dynamicMaxWidth), min(max(size.Y, 1), dynamicMaxHeight)
+	density := cfg.Density
+	if density == 0 {
+		density = 1
+	}
+	density = min(max(density, 1), 2)
+	size.X = min(max(size.X, density), dynamicMaxWidth) / density * density
+	size.Y = min(max(size.Y, density), dynamicMaxHeight) / density * density
 	// One virtual display: the area picks the tiles unless the user set
 	// Tiles (see the Displays branch above).
 	if cfg.Offer.Tiles == 0 {
 		c.hp.tiles = negotiatedTiles(size.X * size.Y)
 	}
-	c.log.Info("rfb: asking for a virtual display", "width", size.X, "height", size.Y)
-	c.disp.mode = [3]int{size.X, size.Y, 1}
-	return [][]byte{ardSetDisplayConfiguration(size.X, size.Y, 1)}
+	c.log.Info("rfb: asking for a virtual display", "width", size.X, "height", size.Y, "density", density)
+	c.disp.mode = [3]int{size.X, size.Y, density}
+	return [][]byte{ardSetDisplayConfiguration(size.X, size.Y, density)}
 }
 
 // hpHolding: from the SetEncodings with 1010 first on, the picture is the
-// media stream's.
-func (c *Client) hpHolding() bool { return c.hp != nil && c.hp.asked && !c.hp.failed }
+// media stream's. Safe for concurrent use.
+func (c *Client) hpHolding() bool {
+	if c.hp == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hpHoldingLocked()
+}
+
+func (c *Client) hpHoldingLocked() bool { return c.hp != nil && c.hp.asked && !c.hp.failed }
 
 // hpOff says High Performance is not or no longer negotiated; any goroutine.
 func (c *Client) hpOff() bool {
@@ -278,12 +299,16 @@ func (c *Client) HighPerformance() bool { return c.hp != nil }
 // which the Mac names its ports and one offer goes out. It does nothing
 // while High Performance is on.
 func (c *Client) RetryHighPerformance() error {
-	hp := c.hp
-	if hp == nil {
+	if c.hp == nil {
 		return ErrNoHighPerformance
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.retryHighPerformanceLocked()
+}
+
+func (c *Client) retryHighPerformanceLocked() error {
+	hp := c.hp
 	if !hp.failed {
 		return nil
 	}
@@ -294,6 +319,45 @@ func (c *Client) RetryHighPerformance() error {
 	}
 	c.log.Info("rfb: High Performance: asking for the media stream again")
 	return c.writeLocked(setEncodings(c.hpEncodings()))
+}
+
+// PreferH264 switches High Performance offers to H.264 4:2:0 only and
+// renegotiates the stream if not already H.264-only. Returns
+// ErrNoHighPerformance when the session has no High Performance.
+func (c *Client) PreferH264() error {
+	hp := c.hp
+	if hp == nil {
+		return ErrNoHighPerformance
+	}
+	c.mu.Lock()
+	if len(hp.offer.Codecs) == 1 && hp.offer.Codecs[0] == media.H264 {
+		c.mu.Unlock()
+		return nil
+	}
+	hp.offer.Codecs = []media.Codec{media.H264}
+	if !hp.asked {
+		c.mu.Unlock()
+		return nil
+	}
+	var oldStream *media.Stream
+	if !hp.failed {
+		hp.failed, hp.live, hp.pending, hp.invited = true, false, false, false
+		oldStream, hp.stream = hp.stream, nil
+		hp.ports = [2]uint16{}
+		if err := c.writeLocked(setEncodings(c.encodingList())); err != nil {
+			c.mu.Unlock()
+			if oldStream != nil {
+				oldStream.Close()
+			}
+			return err
+		}
+	}
+	err := c.retryHighPerformanceLocked()
+	c.mu.Unlock()
+	if oldStream != nil {
+		oldStream.Close()
+	}
+	return err
 }
 
 // StopHighPerformance gives High Performance up for err, as when nothing
@@ -355,7 +419,7 @@ func (c *Client) hpOffer() error {
 		c.mu.Unlock()
 		return nil
 	}
-	p := hp.cfg.Offer
+	p := hp.offer
 	p.Tiles = hp.tiles
 	p.Flags = offerFlags(p, hp.limit30.Load())
 	p.Width, p.Height = c.width, c.height
@@ -438,7 +502,10 @@ func (c *Client) hpReply(payload []byte) error {
 // since the Mac sends as soon as it has answered.
 func (c *Client) hpListen(audio, video uint16) error {
 	hp := c.hp
-	if c.MediaStream() != nil && hp.ports == [2]uint16{audio, video} {
+	c.mu.Lock()
+	same := hp.stream != nil && hp.ports == [2]uint16{audio, video}
+	c.mu.Unlock()
+	if same {
 		return nil // the Mac names the same ports every time
 	}
 	c.hpStop()
@@ -460,6 +527,11 @@ func (c *Client) hpListen(audio, video uint16) error {
 		return err
 	}
 	c.mu.Lock()
+	if hp.failed || c.closed.Load() {
+		c.mu.Unlock()
+		s.Close()
+		return nil
+	}
 	hp.stream, hp.ports = s, [2]uint16{audio, video}
 	c.mu.Unlock()
 	return nil

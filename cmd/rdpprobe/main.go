@@ -6,7 +6,7 @@
 // interval.
 //
 //	rdpprobe -addr host[:port] [-user NAME] [-size WxH] [-seconds N] [-refresh 500ms] [-json]
-//	         [-gfx null|mf] [-png FILE] [-settle 1s]
+//	         [-gfx null|mf] [-png FILE] [-settle 1s] [-autodetect-conn]
 //
 // The password comes from RDPPROBE_PASSWORD, else from the credential store
 // the app uses (key "password host:port"). It is never printed.
@@ -113,6 +113,7 @@ func main() {
 	gfx := flag.String("gfx", "", `offer the graphics pipeline: "null" with a null H.264 decoder (measures the server's H.264 stream, not decoding), "mf" with the platform's decoder (Media Foundation, VideoToolbox); "" off`)
 	pngPath := flag.String("png", "", "write the final framebuffer to this PNG file")
 	settle := flag.Duration("settle", time.Second, "with -png: after the measurement, send no input for this long before the capture, so the screen is stable")
+	autoDetectConn := flag.Bool("autodetect-conn", false, "advertise CONNECTION_TYPE_AUTODETECT (0x07) instead of LAN (0x06) for live auto-detect probing")
 	flag.Parse()
 	if *addr == "" {
 		flag.Usage()
@@ -158,7 +159,14 @@ func main() {
 	}
 	p := &probe{w: w, h: h}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	c, err := rdp.Dial(ctx, a, rdp.Options{Username: *user, Password: pass, DesktopWidth: w, DesktopHeight: h, Logger: debugLogger()}, p)
+	c, err := rdp.Dial(ctx, a, rdp.Options{
+		Username:           *user,
+		Password:           pass,
+		DesktopWidth:       w,
+		DesktopHeight:      h,
+		AutoDetectConnType: *autoDetectConn,
+		Logger:             debugLogger(),
+	}, p)
 	cancel()
 	if err != nil {
 		fatal("connect: %v", err)
@@ -245,6 +253,8 @@ loop:
 		}
 		res["queue_depth"] = q
 	}
+	ad := c.AutoDetectStats()
+	res["autodetect"] = ad
 	if *pngPath != "" {
 		if err := capture(c, runErr, ended, *settle, *pngPath); err != nil {
 			fatal("png: %v", err)
@@ -275,6 +285,9 @@ loop:
 		fmt.Printf("queue depth       %d acks; max %d B, %d frames; avg %.0f B, %.2f frames\n", gs.Acks,
 			gs.QueueDepthMax, gs.QueuedFramesMax, float64(gs.QueueDepthSum)/float64(gs.Acks), float64(gs.QueuedFramesSum)/float64(gs.Acks))
 	}
+	fmt.Printf("auto-detect       %d RTT, %d bandwidth (last %d B in %d ms), %d results (avg RTT %d ms, %d kbit/s), %d heartbeats\n",
+		ad.RTTResponses, ad.BandwidthResults, ad.LastByteCount, ad.LastTimeDeltaMs,
+		ad.NetCharResults, ad.AverageRTTMs, ad.BandwidthKbps, ad.Heartbeats)
 	if *pngPath != "" {
 		fmt.Printf("framebuffer       %s\n", *pngPath)
 	}

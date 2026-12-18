@@ -180,12 +180,13 @@ func TestRateControlQueueDelayVeto(t *testing.T) {
 	}
 	// Even after rateQuiet, owrd still over rateHold blocks the increase.
 	// The delay stops rising here (still 0.060), so it holds without cutting.
-	at := t0.Add(4 * time.Second)
+	at := t0.Add(5 * time.Second)
 	bytes := uint64(1<<20) + 1<<20
 	if got := rc.step(at, bytes, 0, 0.060); got != rc.target {
 		t.Fatalf("vetoed %d, want hold %d", got, rc.target)
 	}
-	// Once the queue drains below rateHold, recovery resumes.
+	// Once the queue drains below rateHold and the startup window (1s..6s) has
+	// elapsed, slow recovery resumes.
 	bytes += 1 << 20
 	prev := rc.target
 	want := int(float64(prev)*rateGain) + rateStep
@@ -238,5 +239,54 @@ func TestRateControlSetInitial(t *testing.T) {
 	}
 	if rc := newRateControl(5000); func() bool { rc.SetInitial(9000); return rc.target != 5000 }() {
 		t.Errorf("initial above cap exceeded the cap")
+	}
+}
+
+// A long idle desktop (~50 kbps) must not burn the 5-second startup fast-ramp
+// window before real video traffic starts.
+func TestRateControlDeferredStartupRamp(t *testing.T) {
+	rc := newRateControl(0)
+	t0 := time.Unix(5000, 0)
+	rc.step(t0, 0, 0, 0)
+
+	// 10 seconds of idle desktop at ~50 kbps (6250 B/s).
+	var bytes uint64
+	at := t0
+	for range 10 {
+		at = at.Add(time.Second)
+		bytes += 6250
+		if got := rc.step(at, bytes, 0, 0); got != rateStart {
+			t.Fatalf("idle step at %v changed target to %d, want %d", at.Sub(t0), got, rateStart)
+		}
+	}
+	if !rc.startupStart.IsZero() {
+		t.Fatalf("startupStart anchored during idle period: %v", rc.startupStart)
+	}
+
+	// Real video traffic begins (> 70% of rateStart = 5600 kbps): fast ramp applies.
+	at = at.Add(time.Second)
+	bytes += 700000
+	wantFast := int(float64(rateStart)*1.25) + 2*rateStep
+	if got := rc.step(at, bytes, 0, 0); got != wantFast {
+		t.Fatalf("first active step = %d, want fast ramp %d", got, wantFast)
+	}
+	if rc.startupStart != at {
+		t.Fatalf("startupStart = %v, want %v", rc.startupStart, at)
+	}
+
+	// 4 seconds into active traffic (< rateStartupUntil): fast ramp still applies.
+	at = at.Add(4 * time.Second)
+	bytes += 4 * 1000000 // ~8 Mbit/s average over 4s, >= 70% of wantFast
+	wantFast2 := int(float64(wantFast)*1.25) + 2*rateStep
+	if got := rc.step(at, bytes, 0, 0); got != wantFast2 {
+		t.Fatalf("step at +4s active = %d, want fast ramp %d", got, wantFast2)
+	}
+
+	// At +5s active: startup window expires and slow ramp takes over.
+	at = at.Add(time.Second)
+	bytes += 2000000 // ~16 Mbit/s, >= 70% of wantFast2
+	wantSlow := int(float64(wantFast2)*rateGain) + rateStep
+	if got := rc.step(at, bytes, 0, 0); got != wantSlow {
+		t.Fatalf("step at +5s active = %d, want slow ramp %d", got, wantSlow)
 	}
 }

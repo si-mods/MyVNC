@@ -51,6 +51,7 @@ type Options struct {
 	DesktopScaleFactor int
 	KeyboardLayout     uint32
 	Clipboard          bool
+	AutoDetectConnType bool
 	Logger             *slog.Logger
 	VerifyCertificate  func(certs []*x509.Certificate, err error) error
 	OnPhase            func(phase string)
@@ -68,6 +69,7 @@ type clientConfig struct {
 	deviceScaleFactor  int
 	keyboardLayout     uint32
 	clipboard          bool
+	autoDetectConnType bool
 }
 
 type sessionState uint8
@@ -91,9 +93,11 @@ type Client struct {
 	inbound    []byte
 
 	selectedProto SecurityProtocol
+	negFlags      byte // flags of the server's RDP_NEG_RSP
 	serverName    string
 	srvData       serverData
 	userChannel   uint16
+	msgChannel    uint16 // the joined MCS message channel; 0 when none
 	channelIDs    map[string]uint16
 	shareID       uint32
 	srvCaps       serverCapabilities
@@ -110,6 +114,8 @@ type Client struct {
 	pendingSince  time.Time // first unflushed update outside a frame; zero when none
 	lastErrorInfo uint32
 	channelChunks map[uint16][]byte
+	lastRead      time.Time // when the last read from the connection returned
+	autoDetect    autoDetect
 
 	writeMu   sync.Mutex
 	kbd       rdpKeyboard
@@ -173,6 +179,7 @@ func Dial(ctx context.Context, addr string, opt Options, h Handler) (*Client, er
 			deviceScaleFactor:  DeviceScaleFactor(scale),
 			keyboardLayout:     layout,
 			clipboard:          opt.Clipboard,
+			autoDetectConnType: opt.AutoDetectConnType,
 		},
 		log:           opt.Logger,
 		handler:       h,
@@ -294,6 +301,7 @@ func (c *Client) negotiateAndAuth(
 			return &NegotiationError{Reason: NegSSLNotAllowed}
 		}
 		c.selectedProto = confirm.selected
+		c.negFlags = confirm.flags
 
 		if opt.OnPhase != nil {
 			opt.OnPhase("securing")
@@ -512,7 +520,9 @@ func (c *Client) connectMCS(onPhase func(string)) error {
 	}
 	channels = append(channels, channelDrdynvc)
 
-	blocks := clientDataBlocks(c.cfg, c.selectedProto, channels)
+	// The message channel carries the auto-detect and heartbeat PDUs.
+	wantMsgChannel := c.negFlags&negExtendedClientData != 0
+	blocks := clientDataBlocks(c.cfg, c.selectedProto, channels, wantMsgChannel)
 	gcc := mcsConferenceCreateRequest(blocks)
 	if err := c.sendX224(mcsConnectInitial(gcc)); err != nil {
 		return err
@@ -533,6 +543,9 @@ func (c *Client) connectMCS(onPhase func(string)) error {
 		return errUnsupported("Standard RDP Security encryption")
 	}
 	c.srvData = sd
+	if wantMsgChannel && sd.hasMessageChannel {
+		c.msgChannel = sd.messageChannel // zero: not to be joined ([MS-RDPBCGR] 2.2.1.4.5)
+	}
 	for i, ch := range channels {
 		if i < len(sd.channelIDs) && sd.channelIDs[i] != 0 {
 			c.channelIDs[ch.name] = sd.channelIDs[i]
@@ -559,8 +572,12 @@ func (c *Client) connectMCS(onPhase func(string)) error {
 	c.userChannel = attachPDU.user
 
 	if !sd.skipsChannelJoin() {
-		joins := make([]uint16, 0, 2+len(sd.channelIDs))
+		// User, I/O, message, then static channels ([MS-RDPBCGR] 3.2.5.3.8).
+		joins := make([]uint16, 0, 3+len(sd.channelIDs))
 		joins = append(joins, c.userChannel, sd.ioChannel)
+		if c.msgChannel != 0 {
+			joins = append(joins, c.msgChannel)
+		}
 		for _, id := range sd.channelIDs {
 			if id != 0 {
 				joins = append(joins, id)
@@ -624,6 +641,7 @@ func (c *Client) readAndDispatchOne() error {
 	if err != nil {
 		return err
 	}
+	c.autoDetect.observe(frame.size)
 	switch frame.kind {
 	case frameFastPath:
 		if frame.header&0x80 != 0 {
@@ -648,16 +666,20 @@ func (c *Client) readAndDispatchOne() error {
 		if err != nil {
 			return err
 		}
-		return c.handleDomainPDU(pdu)
+		return c.handleDomainPDU(pdu, frame.at)
 	}
 	return nil
 }
 
-func (c *Client) handleDomainPDU(pdu mcsDomainPDU) error {
+// handleDomainPDU dispatches pdu, which the read at at completed.
+func (c *Client) handleDomainPDU(pdu mcsDomainPDU, at time.Time) error {
 	switch pdu.kind {
 	case mcsSendDataIndication:
 		if pdu.channel == c.srvData.ioChannel {
 			return c.handleIO(pdu.data)
+		}
+		if c.msgChannel != 0 && pdu.channel == c.msgChannel {
+			return c.handleMessageChannel(pdu.data, at)
 		}
 		return c.handleVirtualChannel(pdu.channel, pdu.data)
 	case mcsDisconnectUltimatum:
@@ -1244,6 +1266,7 @@ func (c *Client) readMore(bufSize int) error {
 	tmp := c.readBuf[:bufSize]
 	n, err := conn.Read(tmp)
 	if n > 0 {
+		c.lastRead = time.Now()
 		c.bytesRecv.Add(int64(n))
 		c.appendInbound(tmp[:n])
 		return nil
@@ -1289,6 +1312,9 @@ func (c *Client) readFrame() (pduFrame, error) {
 			return pduFrame{}, err
 		}
 		if ok {
+			// Every whole frame in the buffer is taken before the next
+			// read, so the last read is the one that completed f.
+			f.at = c.lastRead
 			return f, nil
 		}
 		if err := c.gfxFailure(); err != nil {

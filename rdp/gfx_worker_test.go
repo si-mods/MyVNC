@@ -270,6 +270,150 @@ func send(t *testing.T, conn net.Conn, ch uint16, payload []byte) {
 	}
 }
 
+// TestGFXSlowDecodeKeepsReading: while the graphics goroutine decodes
+// H.264, Run goes on reading and answers an RTT Measure Request at once.
+func TestGFXSlowDecodeKeepsReading(t *testing.T) {
+	dec := &gateDecoder{fakeVideoDecoder: fakeVideoDecoder{pic: packMain(randomYUV444(32, 16, 1))}, started: make(chan struct{}, 4), gate: make(chan struct{}, 4)}
+	saved := newGFXVideoDecoder
+	newGFXVideoDecoder = func() gfxVideoDecoder { return dec }
+	t.Cleanup(func() { newGFXVideoDecoder = saved })
+
+	clientPipe, serverPipe := net.Pipe()
+	defer serverPipe.Close()
+	h := newTestHandler()
+	c := newGFXWireClient(clientPipe, h)
+	c.msgChannel = testMsgChannel
+	out, runErr := startGFXSession(t, c, serverPipe)
+
+	data := avc420Meta([]image.Rectangle{image.Rect(0, 0, 32, 16)}, []byte{22}, []byte{0, 0, 0, 1})
+	send(t, serverPipe, 1005, staticVC(gfxDataPDU(gfxCapsConfirm(gfxCapVersion107, 0), gfxResetGraphics(32, 16),
+		gfxCreateSurface(1, 32, 16, 0x20), gfxMapToOutput(1, 0, 0),
+		gfxStartFrame(1), gfxWireToSurface1(1, gfxCodecAVC420, image.Rect(0, 0, 32, 16), data), gfxEndFrame(1))))
+	<-dec.started
+	f2 := [][]byte{gfxStartFrame(2), gfxWireToSurface1(1, gfxCodecAVC420, image.Rect(0, 0, 32, 16), data), gfxEndFrame(2)}
+	send(t, serverPipe, 1005, staticVC(gfxDataPDU(f2...)))
+	send(t, serverPipe, testMsgChannel, adRequest(6, 9, adRTTContinuous))
+	if d := nextSent(t, out, "RTT response"); d.channel != testMsgChannel {
+		t.Fatalf("while decoding, client sent %x on channel %d before the RTT response", d.payload, d.channel)
+	}
+	dec.gate <- struct{}{}
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 1")); ack != (frameAck{streamLen(f2), 1, 1}) {
+		t.Fatalf("ack 1 = %+v", ack)
+	}
+	<-dec.started
+	dec.gate <- struct{}{}
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 2")); ack != (frameAck{0, 2, 2}) {
+		t.Fatalf("ack 2 = %+v", ack)
+	}
+	if h.updateCount() != 2 {
+		t.Fatalf("updates = %d", h.updateCount())
+	}
+
+	// Close while a frame decodes: Run ends once the decode is done.
+	send(t, serverPipe, 1005, staticVC(gfxDataPDU(f2...)))
+	<-dec.started
+	_ = c.Close()
+	select {
+	case err := <-runErr:
+		t.Fatalf("Run returned while a frame was decoding: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	dec.gate <- struct{}{}
+	select {
+	case err := <-runErr:
+		if err != nil {
+			t.Fatalf("Run after Close: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatalf("Run did not return after Close")
+	}
+	if c.gfxW != nil {
+		t.Fatalf("graphics goroutine still set after Run")
+	}
+}
+
+// TestGFXSlowPresentHandlesAutoDetect verifies that while gfxWorker is blocked
+// presenting a slow frame (UpdateDone), the read loop answers continuous RTT,
+// Bandwidth Measure Start/Stop (including queued GFX PDU bytes), Heartbeat,
+// and Network Characteristics Result PDUs before the presentation finishes.
+func TestGFXSlowPresentHandlesAutoDetect(t *testing.T) {
+	withVideoDecoder(t)
+	clientPipe, serverPipe := net.Pipe()
+	defer serverPipe.Close()
+	h := newGateHandler()
+	c := newGFXWireClient(clientPipe, h)
+	h.c = c
+	c.msgChannel = testMsgChannel
+	out, runErr := startGFXSession(t, c, serverPipe)
+
+	red := color.RGBA{0xFF, 0, 0, 0xFF}
+	green := color.RGBA{0, 0xFF, 0, 0xFF}
+	setup := [][]byte{gfxCapsConfirm(gfxCapVersion107, 0), gfxResetGraphics(32, 16), gfxCreateSurface(1, 32, 16, 0x20), gfxMapToOutput(1, 0, 0)}
+	f1 := append(setup, gfxFill(1, red)...)
+	f2 := gfxFill(2, green)
+
+	send(t, serverPipe, 1005, staticVC(gfxDataPDU(f1...)))
+	if px := <-h.seen; px != red {
+		t.Fatalf("frame 1 = %v, want %v", px, red)
+	}
+
+	// gfxWorker is blocked in UpdateDone on frame 1; run continuous auto-detect
+	// alongside a queued GFX frame 2.
+	send(t, serverPipe, testMsgChannel, adRequest(6, 10, adRTTContinuous))
+	if d := nextSent(t, out, "continuous RTT while presenting"); d.channel != testMsgChannel {
+		t.Fatalf("sent %x on channel %d before RTT response", d.payload, d.channel)
+	}
+
+	gfxMsg2 := staticVC(gfxDataPDU(f2...))
+	hb := heartbeatPDU(6)
+	stop := adRequest(6, 12, adBWStopContinuous)
+	frameLen := func(ch uint16, payload []byte) int {
+		return len(x224Data(mcsSendDataIndicationPDU(ch, payload)))
+	}
+	send(t, serverPipe, testMsgChannel, adRequest(6, 11, adBWStartContinuous))
+	send(t, serverPipe, 1005, gfxMsg2)
+	send(t, serverPipe, testMsgChannel, hb)
+	send(t, serverPipe, testMsgChannel, stop)
+
+	bw := nextSent(t, out, "continuous BW results while presenting")
+	wantBytes := uint32(frameLen(1005, gfxMsg2) + frameLen(testMsgChannel, hb) + frameLen(testMsgChannel, stop))
+	if bw.channel != testMsgChannel || len(bw.payload) != 18 ||
+		binary.LittleEndian.Uint32(bw.payload[14:]) != wantBytes {
+		t.Fatalf("continuous BW reply = %x on ch %d, want byteCount %d", bw.payload, bw.channel, wantBytes)
+	}
+
+	send(t, serverPipe, testMsgChannel, adNetChar(13, adNetCharAll, 2, 125000, 3))
+	deadline := time.Now().Add(3 * time.Second)
+	for c.AutoDetectStats().NetCharResults < 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	st := c.AutoDetectStats()
+	if st.RTTResponses != 1 || st.BandwidthResults != 1 || st.LastByteCount != wantBytes ||
+		st.NetCharResults != 1 || !st.HasBaseRTT || st.BaseRTTMs != 2 ||
+		!st.HasBandwidth || st.BandwidthKbps != 125000 || st.AverageRTTMs != 3 ||
+		st.Heartbeats != 1 || st.HeartbeatPeriodS != 6 {
+		t.Fatalf("stats while blocked presenting = %+v", st)
+	}
+
+	// Unblock frame 1 and frame 2; both acks must arrive in order.
+	h.gate <- struct{}{}
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 1")); ack != (frameAck{streamLen(f2), 1, 1}) {
+		t.Fatalf("ack 1 = %+v", ack)
+	}
+	if px := <-h.seen; px != green {
+		t.Fatalf("frame 2 = %v, want %v", px, green)
+	}
+	h.gate <- struct{}{}
+	if ack := gfxAckOf(t, nextSent(t, out, "ack 2")); ack != (frameAck{0, 2, 2}) {
+		t.Fatalf("ack 2 = %+v", ack)
+	}
+
+	_ = c.Close()
+	if err := <-runErr; err != nil {
+		t.Fatalf("Run after Close: %v", err)
+	}
+}
+
 // TestGFXWorkerErrorEndsSession: a graphics error on the graphics
 // goroutine ends Run with that error, though the server sends nothing more.
 func TestGFXWorkerErrorEndsSession(t *testing.T) {

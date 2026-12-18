@@ -31,4 +31,4 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 )
 
-replace github.com/egoist/mygo => github.com/si-mods/mygo v0.10.2-0.20261217173341-6c7722b226a1
+replace github.com/egoist/mygo => github.com/si-mods/mygo v0.10.2-0.20261218171614-1187ebe10e55

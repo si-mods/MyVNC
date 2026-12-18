@@ -202,7 +202,14 @@ func (a *app) view() {
 	setAppThemes(c)
 	c.SetMenuPresentation(ui.PopoverMenus)
 	k := colorsOf()
-	c.Root().Style(s.Background(k.bgBottom))
+	size := c.Size()
+	a.winSize = size.Peek()
+	ui.Watch(size.Get, func(sz, _ ui.Size) { a.winSize = sz })
+	c.Root().Style(s.Background(k.bgBottom)).Draw(func(p *ui.Painter, _ ui.Rect) {
+		if sc := p.Scale(); sc > 0 {
+			a.rootScale = sc
+		}
+	})
 	ui.Watch(a.rev.Get, func(int, int) {
 		a.flushPendingToasts(c)
 		a.updateGrab()

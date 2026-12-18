@@ -258,7 +258,7 @@ func (c *Client) SetDisplayConfiguration(w, h, density int) error {
 	if !d.out.IsZero() {
 		return nil
 	}
-	if c.hpHolding() {
+	if c.hpHoldingLocked() {
 		if d.inUpdate || c.hp.pending {
 			return nil // the update's end sends it
 		}
@@ -346,7 +346,7 @@ func (c *Client) displayNextLocked(boundary bool) error {
 		if c.hp != nil && (!c.ardLayout || c.hp.pending) {
 			return c.displayResumeLocked()
 		}
-		if c.hpHolding() || boundary {
+		if c.hpHoldingLocked() || boundary {
 			return c.sendDisplayLocked()
 		}
 		// The requests went on past the hold: hold them again and prompt
@@ -355,7 +355,7 @@ func (c *Client) displayNextLocked(boundary bool) error {
 		return c.writeLocked(framebufferUpdateRequest(false, 1, 1))
 	case d.rearm:
 		d.rearm = false
-		if c.hpHolding() {
+		if c.hpHoldingLocked() {
 			return nil // the picture is the stream's
 		}
 		if err := c.writeLocked(ardAutoFBUpdate(true, c.width, c.height)); err != nil {
@@ -376,7 +376,7 @@ func (c *Client) displayResumeLocked() error {
 	}
 	d.resumed = true
 	c.log.Info("rfb: the Mac has not answered a display change yet; the screen goes on", "after", displayHold)
-	if c.hpHolding() {
+	if c.hpHoldingLocked() {
 		return nil // the picture is the stream's; hpOffer goes on
 	}
 	w, h := c.requestSizeLocked()

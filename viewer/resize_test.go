@@ -35,6 +35,35 @@ func TestDesktopSize(t *testing.T) {
 	}
 }
 
+func TestTargetSizeAndResizerSeed(t *testing.T) {
+	for _, tc := range []struct {
+		w, h, scale float32
+		want        image.Point
+	}{
+		{320, 200, 1, MinARDDisplay},
+		{1280, 720, 1, image.Pt(1280, 720)},
+		{1280, 720, 2, image.Pt(2560, 1440)},
+		{1920, 1080, 2, MaxARDDisplay},
+		{2560, 1440, 2, MaxARDDisplay},
+	} {
+		if got := TargetSize(tc.w, tc.h, tc.scale); got != tc.want {
+			t.Errorf("TargetSize(%v, %v, %v) = %v, want %v", tc.w, tc.h, tc.scale, got, tc.want)
+		}
+	}
+
+	var r Resizer
+	t0 := time.Unix(1000, 0)
+	r.Seed(image.Pt(2560, 1440))
+	r.Want(image.Pt(2560, 1440), t0, false)
+	if p, ok, wait := r.Due(t0.Add(time.Second)); ok || wait != 0 {
+		t.Fatalf("seeded Resizer triggered redundant resize: p=%v ok=%v wait=%v", p, ok, wait)
+	}
+	r.Want(image.Pt(1920, 1080), t0.Add(time.Second), false)
+	if p, ok, _ := r.Due(t0.Add(time.Second + ResizeDebounce)); !ok || p != image.Pt(1920, 1080) {
+		t.Fatalf("subsequent resize after Seed: p=%v ok=%v", p, ok)
+	}
+}
+
 func TestResizer(t *testing.T) {
 	t0 := time.Unix(1000, 0)
 	at := func(ms int) time.Time { return t0.Add(time.Duration(ms) * time.Millisecond) }

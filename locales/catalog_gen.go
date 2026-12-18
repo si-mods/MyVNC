@@ -2511,6 +2511,60 @@ func (msgs Messages) VideoDecodingSoftware() string {
 	return Catalog.Format(msgs.locale, "videoDecodingSoftware", nil)
 }
 
+// ArdCodec says "High Performance codec"
+// in the language the app shows.
+//
+// Settings: video codec preference for ARD High Performance; applies on
+// (re)connect.
+func ArdCodec() string {
+	return i18n.Say(func(l string) string { return In(l).ArdCodec() })
+}
+
+// ArdCodec says "High Performance codec"
+// in the language of msgs.
+//
+// Settings: video codec preference for ARD High Performance; applies on
+// (re)connect.
+func (msgs Messages) ArdCodec() string {
+	return Catalog.Format(msgs.locale, "ardCodec", nil)
+}
+
+// ArdCodecAuto says "Auto (HEVC)"
+// in the language the app shows.
+func ArdCodecAuto() string {
+	return i18n.Say(func(l string) string { return In(l).ArdCodecAuto() })
+}
+
+// ArdCodecAuto says "Auto (HEVC)"
+// in the language of msgs.
+func (msgs Messages) ArdCodecAuto() string {
+	return Catalog.Format(msgs.locale, "ardCodecAuto", nil)
+}
+
+// ArdCodecHEVC says "HEVC 4:4:4"
+// in the language the app shows.
+func ArdCodecHEVC() string {
+	return i18n.Say(func(l string) string { return In(l).ArdCodecHEVC() })
+}
+
+// ArdCodecHEVC says "HEVC 4:4:4"
+// in the language of msgs.
+func (msgs Messages) ArdCodecHEVC() string {
+	return Catalog.Format(msgs.locale, "ardCodecHEVC", nil)
+}
+
+// ArdCodecH264 says "H.264 4:2:0"
+// in the language the app shows.
+func ArdCodecH264() string {
+	return i18n.Say(func(l string) string { return In(l).ArdCodecH264() })
+}
+
+// ArdCodecH264 says "H.264 4:2:0"
+// in the language of msgs.
+func (msgs Messages) ArdCodecH264() string {
+	return Catalog.Format(msgs.locale, "ardCodecH264", nil)
+}
+
 // StatsDecoder says "Decoder {decoder}"
 // in the language the app shows.
 //

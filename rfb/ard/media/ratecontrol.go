@@ -33,15 +33,15 @@ const (
 // the estimate. Congestion is the one-way delay the sender itself
 // reports through RCTL, plus packet loss.
 type rateControl struct {
-	target      int // kbit/s
-	max         int // kbit/s, the user's cap or rateMax
-	lastAt      time.Time
-	lastBytes   uint64
-	lastMissing uint64
-	lastOwrd    float64   // previous step's one-way delay
-	lastCut     time.Time // last multiplicative decrease
-	start       time.Time // first step, anchors the startup window
-	decodeCap   int       // kbit/s, the viewer's decoder limit; 0 for none
+	target       int // kbit/s
+	max          int // kbit/s, the user's cap or rateMax
+	lastAt       time.Time
+	lastBytes    uint64
+	lastMissing  uint64
+	lastOwrd     float64   // previous step's one-way delay
+	lastCut      time.Time // last multiplicative decrease
+	startupStart time.Time // first step with meaningful video traffic, anchors the startup window
+	decodeCap    int       // kbit/s, the viewer's decoder limit; 0 for none
 }
 
 // setDecodeCap limits the estimate to what the decoder can take, kbit/s;
@@ -83,7 +83,6 @@ func newRateControl(maxKbps int) *rateControl {
 func (r *rateControl) step(now time.Time, bytes, missing uint64, owrd float64) int {
 	if r.lastAt.IsZero() {
 		r.lastAt, r.lastBytes, r.lastMissing, r.lastOwrd = now, bytes, missing, owrd
-		r.start = now
 		return r.effective()
 	}
 	dt := now.Sub(r.lastAt)
@@ -94,6 +93,10 @@ func (r *rateControl) step(now time.Time, bytes, missing uint64, owrd float64) i
 	loss := missing - r.lastMissing
 	owrdRise := owrd - r.lastOwrd
 	r.lastAt, r.lastBytes, r.lastMissing, r.lastOwrd = now, bytes, missing, owrd
+
+	if r.startupStart.IsZero() && (delivered >= 500 || delivered >= r.target/4) {
+		r.startupStart = now
+	}
 
 	switch {
 	case loss > 0 || owrdRise > rateVeto:
@@ -106,7 +109,7 @@ func (r *rateControl) step(now time.Time, bytes, missing uint64, owrd float64) i
 	case now.Sub(r.lastCut) < rateQuiet:
 		// Recent cut: wait for rateQuiet of clean delivery.
 	case delivered*10 >= r.target*7: // the sender used 70% of the budget
-		if now.Sub(r.start) < rateStartupUntil {
+		if !r.startupStart.IsZero() && now.Sub(r.startupStart) < rateStartupUntil {
 			r.target = min(int(float64(r.target)*1.25)+2*rateStep, r.max)
 		} else {
 			r.target = min(int(float64(r.target)*rateGain)+rateStep, r.max)

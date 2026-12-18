@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"os"
 	"runtime"
 	"slices"
 	"sync"
@@ -158,28 +159,34 @@ func hrError(what string, hr uintptr) error {
 // mft is one MFT decoding one stream on a Decoder's thread, with DXVA on
 // dev's GPU when dev is set.
 type mft struct {
-	codec      Codec
-	dev        *device
-	mft        uintptr
-	info       Info
-	provides   bool
-	outSize    uint32
-	sub        guid
-	frameW     int
-	frameH     int
-	visible    image.Rectangle
-	stride     int
-	fullRange  bool
-	bt709      bool
-	haveOutput bool
-	hidden     bool    // no conversion
-	yuvDst     *YUV420 // DecodeYUV's destination; nil for RGBA
-	nv12Dst    *NV12   // decodeNV12's destination; nil for RGBA
-	auBuf      []byte  // reusable AU+AUD input buffer
-	out        uintptr // the output buffer, see outputSample
-	outFor     uint32  // the output size out was made for
-	staging    uintptr // the ID3D11Texture2D pictures are read back through
-	stagingFor [3]uint32
+	codec        Codec
+	dev          *device
+	mft          uintptr
+	info         Info
+	provides     bool
+	outSize      uint32
+	sub          guid
+	frameW       int
+	frameH       int
+	visible      image.Rectangle
+	stride       int
+	fullRange    bool
+	bt709        bool
+	haveOutput   bool
+	hidden       bool         // no conversion
+	yuvDst       *YUV420      // DecodeYUV's destination; nil for RGBA
+	nv12Dst      *NV12        // decodeNV12's destination; nil for RGBA
+	ayuvDst      *AYUV        // decodeAYUV's destination; nil for RGBA
+	sharedDst    *SharedFrame // decodeShared's destination; nil otherwise
+	auBuf        []byte       // reusable AU+AUD input buffer
+	out          uintptr      // the output buffer, see outputSample
+	outFor       uint32       // the output size out was made for
+	staging      uintptr      // the ID3D11Texture2D pictures are read back through
+	stagingFor   [3]uint32
+	sharedRing   [3]sharedSlot
+	sharedIdx    int
+	noSharedNV12 bool
+	noSharedAYUV bool
 }
 
 // initThread joins the MTA and starts Media Foundation once.
@@ -208,9 +215,11 @@ func initThreadCOM() (bool, error) {
 }
 
 func listGPUs() []*GPU {
-	var out []*GPU
-	for _, d := range gpus() {
-		out = append(out, &d.GPU)
+	devs := slices.Clone(gpus())
+	sortDevices(devs, os.Getenv("MYVNC_GPU"), getSharedAdapterLUID())
+	out := make([]*GPU, len(devs))
+	for i, d := range devs {
+		out[i] = &d.GPU
 	}
 	return out
 }
@@ -236,10 +245,13 @@ func openMFT(c Codec, g *GPU) (backend, error) {
 }
 
 func (d *mft) close() {
+	for i := range d.sharedRing {
+		freeSharedSlot(&d.sharedRing[i])
+	}
 	release(d.staging)
 	release(d.out)
 	release(d.mft)
-	d.mft, d.out = 0, 0
+	d.mft, d.out, d.staging = 0, 0, 0
 }
 
 func (d *mft) Info() Info {
@@ -527,6 +539,51 @@ func (d *mft) decodeNV12(au []byte, dst *NV12) (bool, error) {
 	return len(frames) > 0, err
 }
 
+// decodeAYUV feeds au as Decode does and copies its picture into dst as
+// packed 4:4:4 AYUV, cropped to the visible area.
+func (d *mft) decodeAYUV(au []byte, dst *AYUV) (bool, error) {
+	dst.Fallback = nil
+	if d.sub != (guid{}) && d.sub != subtypeAYUV && !(d.codec == HEVC && isHEVC444(au)) {
+		return false, ErrNotAYUV
+	}
+	d.ayuvDst = dst
+	defer func() { d.ayuvDst = nil }()
+	frames, err := d.Decode(au, 0, false)
+	return len(frames) > 0, err
+}
+
+// decodeShared feeds au as Decode does and exports its DXVA texture via a
+// DXGI NT shared handle with a keyed mutex.
+func (d *mft) decodeShared(au []byte, dst *SharedFrame) (bool, error) {
+	*dst = SharedFrame{}
+	if d.dev == nil || !d.dev.matchesSharedAdapter(getSharedAdapterLUID()) {
+		return false, ErrNoSharedTexture
+	}
+	if d.codec == HEVC && isHEVC444(au) {
+		if d.noSharedAYUV {
+			return false, ErrNoSharedTexture
+		}
+	} else {
+		switch d.sub {
+		case subtypeAYUV:
+			if d.noSharedAYUV {
+				return false, ErrNoSharedTexture
+			}
+		case subtypeNV12:
+			if d.noSharedNV12 {
+				return false, ErrNoSharedTexture
+			}
+		case (guid{}):
+		default:
+			return false, ErrNoSharedTexture
+		}
+	}
+	d.sharedDst = dst
+	defer func() { d.sharedDst = nil }()
+	frames, err := d.Decode(au, 0, false)
+	return len(frames) > 0, err
+}
+
 // outputSample is a new sample for the MFT to decode into, on a buffer
 // made once per output size and reused: a new 8 MB buffer per picture
 // costs the HEVC decoder some 2 ms of page faults. Each picture is copied
@@ -598,6 +655,24 @@ func (d *mft) drain(frames []Frame) ([]Frame, error) {
 				dst.Fallback = f.RGBA
 				err = ErrNotNV12
 			}
+		} else if d.ayuvDst != nil && d.sub != subtypeAYUV {
+			dst := d.ayuvDst
+			d.ayuvDst = nil
+			f, err = d.frame(ob.sample)
+			d.ayuvDst = dst
+			if err == nil {
+				dst.Fallback = f.RGBA
+				err = ErrNotAYUV
+			}
+		} else if d.sharedDst != nil && d.sub != subtypeNV12 && d.sub != subtypeAYUV {
+			dst := d.sharedDst
+			d.sharedDst = nil
+			f, err = d.frame(ob.sample)
+			d.sharedDst = dst
+			if err == nil {
+				dst.Fallback = f.RGBA
+				err = ErrNoSharedTexture
+			}
 		} else {
 			f, err = d.frame(ob.sample)
 		}
@@ -629,6 +704,38 @@ func (d *mft) frame(sample uintptr) (Frame, error) {
 			return f, errNotOnGPU
 		}
 		defer release(db)
+		if d.sharedDst != nil {
+			sf, permanent, serr := d.exportShared(db)
+			if serr == nil {
+				*d.sharedDst = sf
+				return f, nil
+			}
+			if permanent {
+				switch d.sub {
+				case subtypeNV12:
+					d.noSharedNV12 = true
+				case subtypeAYUV:
+					d.noSharedAYUV = true
+				}
+			}
+			if errors.Is(serr, ErrNoSharedTexture) || errors.Is(serr, ErrSharedBusy) {
+				base, pitch, length, merr := d.mapTexture(db)
+				if merr != nil {
+					return f, merr
+				}
+				defer comCall(d.dev.ctx, ctxUnmap, d.staging, 0)
+				saved := d.sharedDst
+				d.sharedDst = nil
+				rf, cerr := d.convert(f, base, pitch, length)
+				d.sharedDst = saved
+				if cerr == nil {
+					saved.Fallback = rf.RGBA
+					return f, serr
+				}
+				return f, cerr
+			}
+			return f, serr
+		}
 		base, pitch, length, err := d.mapTexture(db)
 		if err != nil {
 			return f, err
@@ -697,6 +804,16 @@ func (d *mft) convert(f Frame, base uintptr, pitch, length int) (Frame, error) {
 			copyNV12AreaDirect(d.nv12Dst, yp, uv, pitch, vis, d.bt709, d.fullRange)
 		}
 		return f, err
+	}
+	if d.ayuvDst != nil {
+		if d.sub != subtypeAYUV {
+			return f, ErrNotAYUV
+		}
+		if pitch*vis.Max.Y > length {
+			return f, errors.New("mf: AYUV buffer is too small")
+		}
+		copyAYUVAreaDirect(d.ayuvDst, data, pitch, vis, d.bt709, d.fullRange)
+		return f, nil
 	}
 	f.RGBA = image.NewRGBA(image.Rect(0, 0, vis.Dx(), vis.Dy()))
 	m := newYUV(d.bt709, d.fullRange)
