@@ -481,28 +481,28 @@ func (s *Stream) loop(audioIn, videoIn <-chan *[]byte) {
 	sec := s.cfg.Secrets
 	epoch := time.Now()
 	var (
-		audioSRTP    = NewSRTPReceiver(&sec.Audio.Down)
-		audioRTCP    = NewSRTCPReceiver(&sec.Audio.Down)
-		audioOut     = NewSRTCPSender(&sec.Audio.Up)
-		videoSRTP    = NewSRTPReceiver(&sec.Video.Down)
-		videoRTCP    = NewSRTCPReceiver(&sec.Video.Down)
-		videoOut     = NewSRTCPSender(&sec.Video.Up)
-		audioDep     AudioDepacketizer
-		audioSSRC    uint32
+		audioSRTP      = NewSRTPReceiver(&sec.Audio.Down)
+		audioRTCP      = NewSRTCPReceiver(&sec.Audio.Down)
+		audioOut       = NewSRTCPSender(&sec.Audio.Up)
+		videoSRTP      = NewSRTPReceiver(&sec.Video.Down)
+		videoRTCP      = NewSRTCPReceiver(&sec.Video.Down)
+		videoOut       = NewSRTCPSender(&sec.Video.Up)
+		audioDep       AudioDepacketizer
+		audioSSRC      uint32
 		sources        = map[uint32]*videoSource{}
 		ssrcs          []uint32
 		retiredLate    uint64
 		retiredMissing uint64
 		rctlFeedback   = NewRateFeedback(epoch)
-		rateCtl      = newRateControl(s.cfg.MaxKbps)
-		mediaSSRC    uint32
-		owed         ask
-		asked        time.Time
-		unacked      *uint32
-		report       = time.NewTicker(reportInterval)
-		rate         = time.NewTicker(rateInterval)
-		firstVideo   = true
-		firstAudio   = true
+		rateCtl        = newRateControl(s.cfg.MaxKbps)
+		mediaSSRC      uint32
+		owed           ask
+		asked          time.Time
+		unacked        *uint32
+		report         = time.NewTicker(reportInterval)
+		rate           = time.NewTicker(rateInterval)
+		firstVideo     = true
+		firstAudio     = true
 	)
 	defer report.Stop()
 	defer rate.Stop()

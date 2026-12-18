@@ -329,16 +329,16 @@ func repeat(err error, n int) []error {
 }
 
 type fakeNV12Decoder struct {
-	mu           sync.Mutex
-	notNV12      bool
-	fallbackImg  *image.RGBA
-	gpu          string
-	nv12Calls    int
-	decodeCalls  int
-	hiddenCalls  int
-	seq          byte
-	closed       bool
-	output       string
+	mu          sync.Mutex
+	notNV12     bool
+	fallbackImg *image.RGBA
+	gpu         string
+	nv12Calls   int
+	decodeCalls int
+	hiddenCalls int
+	seq         byte
+	closed      bool
+	output      string
 }
 
 func (d *fakeNV12Decoder) DecodeNV12(_ []byte, dst *mf.NV12) (bool, error) {
