@@ -42,6 +42,13 @@ import (
 // update of a w×h red screen. got receives the client's VNC auth response.
 func fakeServer(t *testing.T, secType byte, w, h int) (server string, got chan []byte) {
 	t.Helper()
+	return fakeServerWith(t, secType, w, h, func(r io.Reader) { io.Copy(io.Discard, r) })
+}
+
+// fakeServerWith is fakeServer whose rest reads what the client sends
+// after the update.
+func fakeServerWith(t *testing.T, secType byte, w, h int, rest func(io.Reader)) (server string, got chan []byte) {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +100,7 @@ func fakeServer(t *testing.T, secType byte, w, h int) (server string, got chan [
 			b.Write([]byte{255, 0, 0, 0}) // pixel.RGBA: R first
 		}
 		conn.Write(b.Bytes())
-		io.Copy(io.Discard, conn)
+		rest(conn)
 	}()
 	_, port, _ := net.SplitHostPort(l.Addr().String())
 	return "127.0.0.1::" + port, got

@@ -9,9 +9,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -661,5 +663,50 @@ func TestModalHookKeyAndTabActivateCleanup(t *testing.T) {
 
 	if got := locales.ErrHintSecurity(); got == "" || got != "This server does not support the security level required by your settings. Review the server's encryption settings or adjust Connection in Settings." {
 		t.Errorf("ErrHintSecurity = %q", got)
+	}
+}
+
+// Without the Win32 keyboard hook (macOS), the screen box takes typed text
+// itself; else printable keys never arrive as InputText.
+func TestSessionScreenTakesTextWithoutHook(t *testing.T) {
+	sent := make(chan []byte, 1024)
+	server, _ := fakeServerWith(t, 1, 64, 32, func(r io.Reader) {
+		for {
+			b := make([]byte, 256)
+			n, err := r.Read(b)
+			if n > 0 {
+				sent <- b[:n]
+			}
+			if err != nil {
+				return
+			}
+		}
+	})
+	a := newTestApp(t)
+	a.winHooked = false
+	a.add(server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+	a.tt.Press(ui.Point{X: 400, Y: 300}, 0)
+	a.tt.Release(ui.Point{X: 400, Y: 300})
+	// The window types into the session screen only as a text input,
+	// with input methods off.
+	if active, noIME := a.tt.TextInputActive(); !active || !noIME {
+		t.Errorf("text input active %v, without input method %v; want both true", active, noIME)
+	}
+	// What is typed reaches the session as key events.
+	a.tt.Type("h")
+	want := []byte{4, 1, 0, 0, 0, 0, 0, 'h'} // KeyEvent: down, keysym h
+	var stream []byte
+	deadline := time.After(10 * time.Second)
+	for !bytes.Contains(stream, want) {
+		select {
+		case b := <-sent:
+			stream = append(stream, b...)
+		case f := <-a.posted:
+			f()
+			a.tt.Frame()
+		case <-deadline:
+			t.Fatalf("no key event for the typed h; the client sent % x", stream)
+		}
 	}
 }

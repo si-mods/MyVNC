@@ -1177,6 +1177,27 @@ func bytesText(n int64) string {
 	}
 }
 
+// screenText is the session screen as a text input client, for the
+// window to type into without the keyboard hook. It keeps no text: what is
+// typed reaches the session through the screen's ObserveInput, and input
+// methods stay off (NoInputMethod), so keys type their characters.
+type screenText struct{}
+
+func (screenText) TextForRange(ui.TextInputRange) (string, ui.TextInputRange) {
+	return "", ui.TextInputRange{}
+}
+func (screenText) Selection() ui.TextInputSelection                            { return ui.TextInputSelection{} }
+func (screenText) MarkedRange() (ui.TextInputRange, bool)                      { return ui.TextInputRange{}, false }
+func (screenText) ReplaceText(*ui.TextInputRange, string)                      {}
+func (screenText) SetMarkedText(*ui.TextInputRange, string, ui.TextInputRange) {}
+func (screenText) UnmarkText()                                                 {}
+func (screenText) BoundsForRange(ui.TextInputRange) (ui.Rect, ui.TextInputRange, bool) {
+	return ui.Rect{}, ui.TextInputRange{}, false
+}
+func (screenText) IndexForPoint(ui.Point) (int, bool) { return 0, false }
+func (screenText) NoInputMethod() bool                { return true }
+func (screenText) ReadOnly() bool                     { return false }
+
 // screenView is the remote screen: its image, the remote cursor over it,
 // and the pointer and keys it takes.
 func (a *app) screenView(t *tab) {
@@ -1229,7 +1250,12 @@ func (a *app) screenView(t *tab) {
 			return 0
 		}))
 		if !key.hooked {
-			box.Focusable()
+			// Without the keyboard hook (macOS) the window types characters
+			// only into an element that takes text: the session screen is a
+			// text input client, whose text the InputText observer below
+			// sends. The remote desktop's own IME composes, so the local one
+			// stays off.
+			box.TextInputClient(screenText{})
 		}
 		box.OnPointer(func(pe ui.PointerEvent) {
 			ev := ptrEvent{X: pe.X, Y: pe.Y, Button: pe.Button}
