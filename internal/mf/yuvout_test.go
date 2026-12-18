@@ -4,7 +4,9 @@ package mf
 
 import (
 	"bytes"
+	"errors"
 	"image"
+	"os"
 	"testing"
 )
 
@@ -245,5 +247,356 @@ func TestDecodeYUV(t *testing.T) {
 	d.Close()
 	if _, err := d.DecodeYUV(nil, &pic); err != errClosed {
 		t.Fatalf("after Close: %v", err)
+	}
+}
+
+func scalarNV12ToRGBA(dst *image.RGBA, yp, uv []byte, pitch int, off image.Point, m yuv) {
+	w, h := dst.Rect.Dx(), dst.Rect.Dy()
+	for y := range h {
+		sy := y + off.Y
+		row := yp[sy*pitch:]
+		crow := uv[sy/2*pitch:]
+		out := dst.Pix[y*dst.Stride:]
+		for x := range w {
+			sx := x + off.X
+			c := sx &^ 1
+			r, g, b := m.rgb(row[sx], crow[c], crow[c+1])
+			o := out[4*x : 4*x+4 : 4*x+4]
+			o[0], o[1], o[2], o[3] = r, g, b, 0xff
+		}
+	}
+}
+
+func fillNV12Pattern(yp, uv []byte, pitch, totalH int) {
+	edges := []byte{0, 1, 15, 16, 17, 127, 128, 129, 234, 235, 236, 254, 255}
+	var s uint32 = 0x12345678
+	next := func(i int) byte {
+		s = s*1664525 + 1013904223
+		if i%17 == 0 {
+			return edges[(int(s>>16)+i)%len(edges)]
+		}
+		return byte(s >> 24)
+	}
+	for i := range yp {
+		yp[i] = next(i)
+	}
+	for i := range uv {
+		uv[i] = next(i + len(yp))
+	}
+	_ = pitch
+	_ = totalH
+}
+
+func TestNV12ToRGBAMatchesScalar(t *testing.T) {
+	sizes := []image.Point{
+		{1, 1}, {2, 2}, {3, 3}, {5, 7}, {16, 12}, {17, 13}, {128, 72}, {129, 73}, {321, 181},
+	}
+	offs := []image.Point{
+		{0, 0}, {1, 0}, {0, 1}, {1, 1}, {2, 2}, {3, 5},
+	}
+	combos := []struct{ bt709, full bool }{
+		{false, false}, {false, true}, {true, false}, {true, true},
+	}
+	for _, sz := range sizes {
+		for _, off := range offs {
+			pitch := ((off.X + sz.X + 15) &^ 15) + 2
+			totalH := off.Y + sz.Y + 4
+			yp := make([]byte, pitch*totalH)
+			uv := make([]byte, pitch*((totalH+1)/2))
+			fillNV12Pattern(yp, uv, pitch, totalH)
+
+			got := &image.RGBA{
+				Pix:    make([]byte, (sz.Y+1)*(sz.X*4+16)),
+				Stride: sz.X*4 + 16,
+				Rect:   image.Rect(0, 0, sz.X, sz.Y),
+			}
+			want := &image.RGBA{
+				Pix:    make([]byte, len(got.Pix)),
+				Stride: got.Stride,
+				Rect:   got.Rect,
+			}
+			for _, c := range combos {
+				m := newYUV(c.bt709, c.full)
+				clear(got.Pix)
+				clear(want.Pix)
+				nv12ToRGBA(got, yp, uv, pitch, off, m)
+				scalarNV12ToRGBA(want, yp, uv, pitch, off, m)
+				if !bytes.Equal(got.Pix, want.Pix) {
+					t.Fatalf("size=%v off=%v bt709=%v full=%v: output differs from scalar reference", sz, off, c.bt709, c.full)
+				}
+			}
+		}
+	}
+}
+
+func BenchmarkNV12ToRGBA4K(b *testing.B) {
+	const w, h = 3840, 2160
+	const pitch = w
+	yp := make([]byte, pitch*h)
+	uv := make([]byte, pitch*(h/2))
+	fillNV12Pattern(yp, uv, pitch, h)
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	m := newYUV(true, false)
+	b.SetBytes(w * h * 4)
+	b.ResetTimer()
+	for b.Loop() {
+		nv12ToRGBA(dst, yp, uv, pitch, image.Point{}, m)
+	}
+}
+
+func TestCopyNV12Direct(t *testing.T) {
+	// Padded odd-sized picture: 5x3, yPitch=8, uvPitch=8.
+	const w, h, yPitch, uvPitch = 5, 3, 8, 8
+	yp := make([]byte, yPitch*h)
+	uv := make([]byte, uvPitch*2)
+	for y := range h {
+		for x := range w {
+			yp[y*yPitch+x] = byte(10*y + x)
+		}
+	}
+	for y := range 2 {
+		for x := range 3 {
+			uv[y*uvPitch+2*x] = byte(100 + 10*y + x)
+			uv[y*uvPitch+2*x+1] = byte(200 + 10*y + x)
+		}
+	}
+	dst := &NV12{Y: make([]byte, 0, 64), UV: make([]byte, 0, 64)}
+	keepY := &dst.Y[:1][0]
+	keepUV := &dst.UV[:1][0]
+	copyNV12Direct(dst, yp, yPitch, uv, uvPitch, w, h, true, true)
+	if dst.Width != w || dst.Height != h || dst.YStride != w || dst.UVStride != 6 || !dst.BT709 || !dst.FullRange {
+		t.Fatalf("metadata/geometry %+v", dst)
+	}
+	if &dst.Y[0] != keepY || &dst.UV[0] != keepUV {
+		t.Fatalf("planes reallocated although large enough")
+	}
+	if wantY := []byte{0, 1, 2, 3, 4, 10, 11, 12, 13, 14, 20, 21, 22, 23, 24}; !bytes.Equal(dst.Y, wantY) {
+		t.Fatalf("Y = %v, want %v", dst.Y, wantY)
+	}
+	if wantUV := []byte{100, 200, 101, 201, 102, 202, 110, 210, 111, 211, 112, 212}; !bytes.Equal(dst.UV, wantUV) {
+		t.Fatalf("UV = %v, want %v", dst.UV, wantUV)
+	}
+
+	// Fast path when yPitch == w and uvPitch == (w+1)&^1.
+	const fw, fh = 6, 4
+	fyp := make([]byte, fw*fh)
+	fuv := make([]byte, fw*(fh/2))
+	for i := range fyp {
+		fyp[i] = byte(i + 1)
+	}
+	for i := range fuv {
+		fuv[i] = byte(200 - i)
+	}
+	copyNV12Direct(dst, fyp, fw, fuv, fw, fw, fh, false, false)
+	if dst.Width != fw || dst.Height != fh || dst.YStride != fw || dst.UVStride != fw || dst.BT709 || dst.FullRange {
+		t.Fatalf("fast path metadata %+v", dst)
+	}
+	if !bytes.Equal(dst.Y, fyp) || !bytes.Equal(dst.UV, fuv) {
+		t.Fatalf("fast path data mismatch")
+	}
+
+	// Cropped area copy.
+	const pitch, alignedH = 13, 12
+	area := make([]byte, pitch*alignedH+pitch*alignedH/2)
+	for y := range alignedH {
+		for x := range 12 {
+			area[y*pitch+x] = byte(16*y + x)
+		}
+	}
+	uvAt := pitch * alignedH
+	for y := range alignedH / 2 {
+		for x := range 6 {
+			area[uvAt+y*pitch+2*x] = byte(100 + 10*y + x)
+			area[uvAt+y*pitch+2*x+1] = byte(200 + 10*y + x)
+		}
+	}
+	vis := image.Rect(2, 2, 11, 9) // 9x7
+	ayp, auv, err := nv12Planes(area, pitch, 10, vis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyNV12AreaDirect(dst, ayp, auv, pitch, vis, true, false)
+	if dst.Width != 9 || dst.Height != 7 || dst.YStride != 9 || dst.UVStride != 10 || !dst.BT709 || dst.FullRange {
+		t.Fatalf("area metadata %+v", dst)
+	}
+	for y := range 7 {
+		for x := range 9 {
+			if got, want := dst.Y[y*9+x], byte(16*(y+2)+x+2); got != want {
+				t.Fatalf("area Y(%d,%d)=%d, want %d", x, y, got, want)
+			}
+		}
+	}
+	for y := range 4 {
+		for x := range 5 {
+			if cb, cr := dst.UV[y*10+2*x], dst.UV[y*10+2*x+1]; cb != byte(100+10*(y+1)+x+1) || cr != byte(200+10*(y+1)+x+1) {
+				t.Fatalf("area UV(%d,%d)=(%d,%d)", x, y, cb, cr)
+			}
+		}
+	}
+	copyNV12AreaDirect(dst, ayp, auv, pitch, image.Rectangle{}, false, true)
+	if dst.Width != 0 || dst.Height != 0 || len(dst.Y) != 0 || len(dst.UV) != 0 {
+		t.Fatalf("empty area: %+v", dst)
+	}
+}
+
+type nv12Fake struct {
+	fake
+	notNV12 bool
+}
+
+func (f *nv12Fake) decodeNV12(au []byte, dst *NV12) (bool, error) {
+	*f.log = append(*f.log, "decodeNV12 on "+f.where())
+	if f.notNV12 {
+		return false, ErrNotNV12
+	}
+	dst.Width, dst.Height, dst.YStride, dst.UVStride = 4, 2, 4, 4
+	dst.BT709, dst.FullRange = true, true
+	return len(au) > 0, nil
+}
+
+func TestDecodeNV12(t *testing.T) {
+	withFakes(t, nil, "", "")
+	d, err := NewDecoder(H264, Software)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DecodeNV12([]byte{0, 0, 1, 0x65}, &NV12{}); !errors.Is(err, ErrNoYUV) {
+		t.Fatalf("DecodeNV12 on an RGBA backend: %v, want ErrNoYUV", err)
+	}
+	if _, err := d.DecodeNV12([]byte{0, 0, 1, 0x65}, nil); err == nil {
+		t.Fatal("DecodeNV12 with nil dst succeeded")
+	}
+	d.Close()
+	if _, err := d.DecodeNV12(nil, &NV12{}); !errors.Is(err, errClosed) {
+		t.Fatalf("after Close: %v", err)
+	}
+
+	var log []string
+	oldOpen, oldList := openBackend, gpuList
+	t.Cleanup(func() { openBackend, gpuList = oldOpen, oldList })
+	gpuList = func() []*GPU { return []*GPU{nvidia} }
+	openBackend = func(_ Codec, g *GPU) (backend, error) {
+		f := &nv12Fake{fake: fake{log: &log}}
+		if g != nil {
+			f.gpu = g.Name
+		} else {
+			f.notNV12 = true
+		}
+		log = append(log, "open "+f.where())
+		return f, nil
+	}
+	d, err = NewDecoder(HEVC, Auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var pic NV12
+	if ok, err := d.DecodeNV12([]byte{0, 0, 1, 0x26, 0x01}, &pic); !ok || err != nil || pic.Width != 4 || !pic.BT709 || !pic.FullRange {
+		t.Fatalf("DecodeNV12: ok=%v err=%v pic=%+v", ok, err, pic)
+	}
+	// A 4:4:4 SPS in Auto mode moves from 4:2:0-only GPU to software and returns ErrNotNV12.
+	pic.Fallback = image.NewRGBA(image.Rect(0, 0, 2, 2))
+	if ok, err := d.DecodeNV12(sps444(t), &pic); ok || !errors.Is(err, ErrNotNV12) {
+		t.Fatalf("DecodeNV12 4:4:4: ok=%v err=%v, want false, ErrNotNV12", ok, err)
+	}
+	if pic.Fallback != nil {
+		t.Fatalf("DecodeNV12 did not clear stale Fallback before call")
+	}
+}
+
+func TestNV12ToRGBA(t *testing.T) {
+	if got := (*NV12)(nil).ToRGBA(nil); got != nil {
+		t.Fatalf("nil NV12 ToRGBA = %v, want nil", got)
+	}
+	for _, bad := range []*NV12{
+		{Width: 0, Height: 4},
+		{Width: 4, Height: 0},
+		{Width: -1, Height: 4},
+		{Width: 4, Height: 2, YStride: 2, UVStride: 4, Y: make([]byte, 8), UV: make([]byte, 4)},
+		{Width: 4, Height: 2, YStride: 4, UVStride: 2, Y: make([]byte, 8), UV: make([]byte, 4)},
+		{Width: 4, Height: 2, YStride: 4, UVStride: 4, Y: make([]byte, 7), UV: make([]byte, 4)},
+		{Width: 4, Height: 2, YStride: 4, UVStride: 4, Y: make([]byte, 8), UV: make([]byte, 3)},
+	} {
+		if got := bad.ToRGBA(nil); got != nil {
+			t.Fatalf("invalid NV12 %+v ToRGBA = %v, want nil", bad, got)
+		}
+	}
+
+	// Padded odd-sized NV12 (5x3, YStride=7, UVStride=8) across color combos.
+	const w, h, yStride, uvStride = 5, 3, 7, 8
+	yp := make([]byte, yStride*h)
+	uv := make([]byte, uvStride*2)
+	fillNV12Pattern(yp, uv, yStride, h)
+
+	n := &NV12{
+		Width: w, Height: h,
+		YStride: yStride, UVStride: uvStride,
+		Y: yp, UV: uv,
+	}
+
+	// Nil dst allocates a new image; mismatched dst also allocates a new image;
+	// matching dst is reused in-place.
+	for _, c := range []struct{ bt709, full bool }{
+		{false, false}, {false, true}, {true, false}, {true, true},
+	} {
+		n.BT709, n.FullRange = c.bt709, c.full
+		got := n.ToRGBA(nil)
+		if got == nil || got.Rect != image.Rect(0, 0, w, h) {
+			t.Fatalf("bt709=%v full=%v: ToRGBA(nil) rect=%v", c.bt709, c.full, got)
+		}
+		want := image.NewRGBA(image.Rect(0, 0, w, h))
+		nv12PlanesToRGBA(want, yp, yStride, uv, uvStride, newYUV(c.bt709, c.full))
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Fatalf("bt709=%v full=%v: ToRGBA differs from nv12PlanesToRGBA", c.bt709, c.full)
+		}
+
+		// Matching dst must be reused without reallocating Pix.
+		reused := image.NewRGBA(image.Rect(0, 0, w, h))
+		keepPix := &reused.Pix[0]
+		gotReuse := n.ToRGBA(reused)
+		if gotReuse != reused || &gotReuse.Pix[0] != keepPix {
+			t.Fatalf("ToRGBA did not reuse matching dst")
+		}
+		if !bytes.Equal(gotReuse.Pix, want.Pix) {
+			t.Fatalf("reused ToRGBA differs from nv12PlanesToRGBA")
+		}
+
+		// Mismatched dst must allocate a fresh image.
+		wrong := image.NewRGBA(image.Rect(0, 0, w+1, h))
+		gotWrong := n.ToRGBA(wrong)
+		if gotWrong == wrong || gotWrong.Rect != image.Rect(0, 0, w, h) || !bytes.Equal(gotWrong.Pix, want.Pix) {
+			t.Fatalf("ToRGBA with mismatched dst failed")
+		}
+	}
+}
+
+func TestIsHEVC444(t *testing.T) {
+	red420, err := os.ReadFile("testdata/red420.h265")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if isHEVC444(red420) {
+		t.Fatal("red420.h265 detected as 4:4:4")
+	}
+	red444, err := os.ReadFile("testdata/red444.h265")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isHEVC444(red444) {
+		t.Fatal("red444.h265 not detected as 4:4:4")
+	}
+	units444 := split(HEVC, red444)
+	if !isHEVC444(units444[0]) {
+		t.Fatal("red444 keyframe unit not detected as 4:4:4")
+	}
+	if len(units444) > 1 && isHEVC444(units444[1]) {
+		t.Fatal("P-frame without SPS detected as 4:4:4")
+	}
+	ard444, err := os.ReadFile("testdata/ard444.h265")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isHEVC444(ard444) {
+		t.Fatal("ard444.h265 not detected as 4:4:4")
 	}
 }

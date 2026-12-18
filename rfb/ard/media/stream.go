@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -34,7 +35,9 @@ const (
 	nackMinGap = 200 * time.Millisecond
 	// nackGiveUp: after this a sequence is too old to retransmit; the
 	// keyframe path takes over.
-	nackGiveUp = 2 * time.Second
+	nackGiveUp     = 2 * time.Second
+	nackMaxEntries = 64
+	firWait        = 2 * time.Second
 )
 
 // StreamConfig configures Listen.
@@ -109,6 +112,38 @@ type Stats struct {
 	LastSendError string
 }
 
+type legCounts struct {
+	datagrams  atomic.Uint64
+	bytes      atomic.Uint64
+	readErrors atomic.Uint64
+}
+
+type firState struct {
+	firstPLIAt time.Time
+	plis       int
+	seq        uint8
+}
+
+func (f *firState) notePLI(now time.Time) (send bool, seq uint8) {
+	f.plis++
+	if f.firstPLIAt.IsZero() {
+		f.firstPLIAt = now
+	}
+	if f.plis >= 2 && now.Sub(f.firstPLIAt) >= firWait {
+		f.plis = 0
+		f.firstPLIAt = time.Time{}
+		seq = f.seq
+		f.seq++
+		return true, seq
+	}
+	return false, 0
+}
+
+func (f *firState) reset() {
+	f.plis = 0
+	f.firstPLIAt = time.Time{}
+}
+
 // Stream receives one High Performance session's media.
 type Stream struct {
 	cfg          StreamConfig
@@ -119,6 +154,9 @@ type Stream struct {
 	wg           sync.WaitGroup
 	keyframe     chan struct{}
 	decodeCap    atomic.Int64 // kbit/s, 0 for none
+	audioCounts  legCounts
+	videoCounts  legCounts
+	pktPool      sync.Pool
 
 	mu       sync.Mutex
 	stats    Stats
@@ -133,8 +171,7 @@ type Stream struct {
 	frameLost              uint16 // packets of the frame in flight that never came
 	frameSeen              bool
 	damage                 *frameDamage // nil when none pending
-	firSeq                 uint8
-	plisSinceFIR           int
+	fir                    firState
 	// bands is the compound depacketizer when the Mac spreads pictures
 	// over several SSRCs; nil while one band is enough. bandN is the
 	// answer's Tiles; loop reads both between packets.
@@ -155,7 +192,17 @@ type frameDamage struct {
 // the same ports on cfg.Peer, and starts receiving. Bind it before the
 // offer goes out: the Mac sends as soon as it has answered.
 func Listen(cfg StreamConfig) (*Stream, error) {
-	s := &Stream{cfg: cfg, log: cfg.Logger, done: make(chan struct{}), keyframe: make(chan struct{}, 1), clock: NewPresentationClock(videoClockRate)}
+	s := &Stream{
+		cfg:      cfg,
+		log:      cfg.Logger,
+		done:     make(chan struct{}),
+		keyframe: make(chan struct{}, 1),
+		clock:    NewPresentationClock(videoClockRate),
+		pktPool: sync.Pool{New: func() any {
+			b := make([]byte, 0, 2048)
+			return &b
+		}},
+	}
 	if cfg.OnClock != nil {
 		cfg.OnClock(s.clock)
 	}
@@ -177,10 +224,10 @@ func Listen(cfg StreamConfig) (*Stream, error) {
 	// later RTCP then left from another port and no media got through).
 	s.audio.Write(nil)
 	s.video.Write(nil)
-	audioIn, videoIn := make(chan []byte, 256), make(chan []byte, 4096)
+	audioIn, videoIn := make(chan *[]byte, 256), make(chan *[]byte, 4096)
 	s.wg.Add(3)
-	go s.read(s.audio, audioIn, &s.stats.Audio)
-	go s.read(s.video, videoIn, &s.stats.Video)
+	go s.read(s.audio, audioIn, &s.audioCounts)
+	go s.read(s.video, videoIn, &s.videoCounts)
 	go s.loop(audioIn, videoIn)
 	return s, nil
 }
@@ -246,8 +293,15 @@ func unitBytes(u *Unit) uint64 {
 
 func (s *Stream) Stats() Stats {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.stats
+	st := s.stats
+	s.mu.Unlock()
+	st.Audio.Datagrams = s.audioCounts.datagrams.Load()
+	st.Audio.Bytes = s.audioCounts.bytes.Load()
+	st.Audio.ReadErrors = s.audioCounts.readErrors.Load()
+	st.Video.Datagrams = s.videoCounts.datagrams.Load()
+	st.Video.Bytes = s.videoCounts.bytes.Load()
+	st.Video.ReadErrors = s.videoCounts.readErrors.Load()
+	return st
 }
 
 // PresentationClock returns the clock fed by the legs' sender reports,
@@ -286,7 +340,32 @@ func (s *Stream) RequestKeyframe() {
 	}
 }
 
-func (s *Stream) read(c net.Conn, out chan<- []byte, st *LegStats) {
+func (s *Stream) getPkt(src []byte) *[]byte {
+	var p *[]byte
+	if v := s.pktPool.Get(); v != nil {
+		p = v.(*[]byte)
+	} else {
+		var b []byte
+		p = &b
+	}
+	if cap(*p) < len(src) {
+		*p = make([]byte, len(src))
+	} else {
+		*p = (*p)[:len(src)]
+	}
+	copy(*p, src)
+	return p
+}
+
+func (s *Stream) putPkt(p *[]byte) {
+	if p == nil || cap(*p) > 8192 {
+		return
+	}
+	*p = (*p)[:0]
+	s.pktPool.Put(p)
+}
+
+func (s *Stream) read(c net.Conn, out chan<- *[]byte, lc *legCounts) {
 	defer s.wg.Done()
 	buf := make([]byte, 65536)
 	for {
@@ -297,9 +376,7 @@ func (s *Stream) read(c net.Conn, out chan<- []byte, st *LegStats) {
 			}
 			// ICMP unreachable for a report sent before the Mac was up,
 			// and the like; keep reading.
-			s.mu.Lock()
-			st.ReadErrors++
-			s.mu.Unlock()
+			lc.readErrors.Add(1)
 			select {
 			case <-s.done:
 				return
@@ -307,13 +384,13 @@ func (s *Stream) read(c net.Conn, out chan<- []byte, st *LegStats) {
 			}
 			continue
 		}
-		s.mu.Lock()
-		st.Datagrams++
-		st.Bytes += uint64(n)
-		s.mu.Unlock()
+		lc.datagrams.Add(1)
+		lc.bytes.Add(uint64(n))
+		p := s.getPkt(buf[:n])
 		select {
-		case out <- append([]byte(nil), buf[:n]...):
+		case out <- p:
 		case <-s.done:
+			s.putPkt(p)
 			return
 		}
 	}
@@ -347,7 +424,9 @@ func (n *nackState) add(now time.Time, seqs []uint16) {
 	}
 	for _, s := range seqs {
 		if _, ok := n.pending[s]; !ok {
-			n.pending[s] = &nackTracker{first: now, last: now}
+			// Leave last zero so the first NACK sends immediately without
+			// waiting nackMinGap (200 ms).
+			n.pending[s] = &nackTracker{first: now}
 		}
 	}
 }
@@ -362,12 +441,13 @@ func (n *nackState) send(now time.Time) []uint16 {
 	for s, t := range n.pending {
 		if now.Sub(t.first) > nackGiveUp {
 			delete(n.pending, s)
-		} else if t.retries < nackRetries && now.Sub(t.last) >= nackMinGap {
+		} else if t.retries < nackRetries && (t.last.IsZero() || now.Sub(t.last) >= nackMinGap) {
 			seqs = append(seqs, s)
 			t.retries++
 			t.last = now
 		}
 	}
+	slices.Sort(seqs)
 	return seqs
 }
 
@@ -386,33 +466,43 @@ func seqRange(first, last uint16) []uint16 {
 	return out
 }
 
-func (s *Stream) loop(audioIn, videoIn <-chan []byte) {
+type videoSource struct {
+	ssrc     uint32
+	order    reorder
+	haveSeq  bool
+	lastSeq  uint16
+	nacks    nackState
+	feedback *RateFeedback
+	lastSeen time.Time
+}
+
+func (s *Stream) loop(audioIn, videoIn <-chan *[]byte) {
 	defer s.wg.Done()
 	sec := s.cfg.Secrets
+	epoch := time.Now()
 	var (
-		audioSRTP  = NewSRTPReceiver(&sec.Audio.Down)
-		audioRTCP  = NewSRTCPReceiver(&sec.Audio.Down)
-		audioOut   = NewSRTCPSender(&sec.Audio.Up)
-		videoSRTP  = NewSRTPReceiver(&sec.Video.Down)
-		videoRTCP  = NewSRTCPReceiver(&sec.Video.Down)
-		videoOut   = NewSRTCPSender(&sec.Video.Up)
-		audioDep   AudioDepacketizer
-		audioSSRC  uint32
-		order      reorder
-		feedback   = NewRateFeedback(time.Now())
-		rateCtl    = newRateControl(s.cfg.MaxKbps)
-		mediaSSRC  uint32
-		owed       ask
-		asked      time.Time
-		unacked    *uint32
-		report     = time.NewTicker(reportInterval)
-		rate       = time.NewTicker(rateInterval)
-		firstVideo = true
-		firstAudio = true
-		nacks      nackState
-		lastSeq    uint16
-		haveSeq    bool
-		lastPLIAt  time.Time
+		audioSRTP    = NewSRTPReceiver(&sec.Audio.Down)
+		audioRTCP    = NewSRTCPReceiver(&sec.Audio.Down)
+		audioOut     = NewSRTCPSender(&sec.Audio.Up)
+		videoSRTP    = NewSRTPReceiver(&sec.Video.Down)
+		videoRTCP    = NewSRTCPReceiver(&sec.Video.Down)
+		videoOut     = NewSRTCPSender(&sec.Video.Up)
+		audioDep     AudioDepacketizer
+		audioSSRC    uint32
+		sources        = map[uint32]*videoSource{}
+		ssrcs          []uint32
+		retiredLate    uint64
+		retiredMissing uint64
+		rctlFeedback   = NewRateFeedback(epoch)
+		rateCtl      = newRateControl(s.cfg.MaxKbps)
+		mediaSSRC    uint32
+		owed         ask
+		asked        time.Time
+		unacked      *uint32
+		report       = time.NewTicker(reportInterval)
+		rate         = time.NewTicker(rateInterval)
+		firstVideo   = true
+		firstAudio   = true
 	)
 	defer report.Stop()
 	defer rate.Stop()
@@ -435,42 +525,73 @@ func (s *Stream) loop(audioIn, videoIn <-chan []byte) {
 			return
 		case <-report.C:
 			send(s.audio, audioOut.Protect(ReceiverReport(sec.AudioSSRC)), &s.stats.RR)
-			send(s.video, videoOut.Protect(ReceiverReportWithBlocks(sec.VideoSSRC,
-				[]ReportBlock{feedback.ReportBlock(sec.VideoSSRC, time.Now())})), &s.stats.RR)
+			var blocks []ReportBlock
+			if mediaSSRC != 0 {
+				if src := sources[mediaSSRC]; src != nil {
+					blocks = []ReportBlock{src.feedback.ReportBlock(mediaSSRC, time.Now())}
+				}
+			}
+			send(s.video, videoOut.Protect(ReceiverReportWithBlocks(sec.VideoSSRC, blocks)), &s.stats.RR)
 		case now := <-rate.C:
 			s.mu.Lock()
-			bytes, missing := s.stats.Video.Bytes, s.stats.Missing
+			bandN := s.bandN
 			s.mu.Unlock()
+			ssrcs = ssrcs[:0]
+			for ssrc := range sources {
+				ssrcs = append(ssrcs, ssrc)
+			}
+			slices.Sort(ssrcs)
+			totalLate, totalMissing := retiredLate, retiredMissing
+			var totalWaiting int
+			var maxDelay float64
+			for _, ssrc := range ssrcs {
+				src := sources[ssrc]
+				for _, pkt := range src.order.Expire() {
+					s.packetize(pkt, &owed, &unacked)
+				}
+				src.nacks.add(now, src.order.Gaps())
+				due := src.nacks.send(now)
+				for len(due) > 0 {
+					chunk := due
+					if len(chunk) > nackMaxEntries {
+						chunk = due[:nackMaxEntries]
+					}
+					send(s.video, videoOut.Protect(NACK(sec.VideoSSRC, src.ssrc, chunk)), &s.stats.NACK)
+					due = due[len(chunk):]
+				}
+				waiting := src.order.Waiting()
+				src.feedback.NoteReorder(waiting)
+				totalWaiting += waiting
+				totalLate += src.order.Late
+				totalMissing += src.order.Missing
+				if d := src.feedback.Delay(); d > maxDelay {
+					maxDelay = d
+				}
+				if len(sources) > max(bandN, 4) && ssrc != mediaSSRC &&
+					now.Sub(src.lastSeen) > 5*time.Second && waiting == 0 && len(src.nacks.pending) == 0 {
+					retiredLate += src.order.Late
+					retiredMissing += src.order.Missing
+					delete(sources, ssrc)
+				}
+			}
+			rctlFeedback.NoteReorder(totalWaiting)
+			bytes := s.videoCounts.bytes.Load()
 			rateCtl.setDecodeCap(int(s.decodeCap.Load()))
-			target := rateCtl.step(now, bytes, missing, feedback.Delay())
-			feedback.SetBandwidth(target)
+			target := rateCtl.step(now, bytes, totalMissing, max(rctlFeedback.Delay(), maxDelay))
+			rctlFeedback.SetBandwidth(target)
 			s.mu.Lock()
-			s.stats.TargetKbps = target
+			s.stats.Late, s.stats.Missing, s.stats.TargetKbps = totalLate, totalMissing, target
 			s.mu.Unlock()
-			if r := feedback.Report(sec.VideoSSRC, now); r != nil {
+			if r := rctlFeedback.Report(sec.VideoSSRC, now); r != nil {
 				send(s.video, videoOut.Protect(r), &s.stats.RCTL)
-			}
-			for _, p := range order.Expire() {
-				s.packetize(p, &owed, &unacked)
-			}
-			s.mu.Lock()
-			s.stats.Missing = order.Missing
-			nacks.add(now, order.Gaps())
-			due := nacks.send(now)
-			s.mu.Unlock()
-			// Reorder depth is the receiver's queue backlog: packets still
-			// waiting behind a gap. Track the peak between rate ticks; a
-			// future SetQueueTarget derives its target from it.
-			feedback.NoteReorder(order.Waiting())
-			if len(due) > 0 {
-				send(s.video, videoOut.Protect(NACK(sec.VideoSSRC, mediaSSRC, due)), &s.stats.NACK)
 			}
 		case <-s.keyframe:
 			if s.bands != nil {
 				s.bands.resync()
 			}
 			owed = askKeyframe
-		case d := <-audioIn:
+		case p := <-audioIn:
+			d := *p
 			h, err := audioSRTP.Unprotect(d)
 			s.mu.Lock()
 			s.count(&s.stats.Audio, h, err, audioRTCP, d)
@@ -479,72 +600,86 @@ func (s *Stream) loop(audioIn, videoIn <-chan []byte) {
 				firstAudio = false
 				s.log.Info("media: sound is flowing", "ssrc", h.SSRC, "pt", h.PayloadType)
 			}
-			if err != nil || s.cfg.OnAudio == nil || h.PayloadType != AudioPayloadType {
-				break
+			if err == nil && s.cfg.OnAudio != nil && h.PayloadType == AudioPayloadType {
+				if h.SSRC != audioSSRC { // a new audio stream starts over
+					audioSSRC = h.SSRC
+					audioDep = AudioDepacketizer{}
+				}
+				u, err := audioDep.Push(h, d[h.Payload[0]:h.Payload[1]])
+				if err != nil {
+					s.log.Debug("media: bad audio packet", "seq", h.Sequence, "err", err)
+				} else if u != nil {
+					s.mu.Lock()
+					s.stats.AudioUnits++
+					s.mu.Unlock()
+					s.cfg.OnAudio(u)
+				}
 			}
-			if h.SSRC != audioSSRC { // a new audio stream starts over
-				audioSSRC = h.SSRC
-				audioDep = AudioDepacketizer{}
-			}
-			u, err := audioDep.Push(h, d[h.Payload[0]:h.Payload[1]])
-			if err != nil {
-				s.log.Debug("media: bad audio packet", "seq", h.Sequence, "err", err)
-				break
-			}
-			if u == nil {
-				break
-			}
-			s.mu.Lock()
-			s.stats.AudioUnits++
-			s.mu.Unlock()
-			s.cfg.OnAudio(u)
-		case d := <-videoIn:
+			s.putPkt(p)
+		case p := <-videoIn:
+			d := *p
+			now := time.Now()
 			h, err := videoSRTP.Unprotect(d)
 			s.mu.Lock()
 			s.count(&s.stats.Video, h, err, videoRTCP, d)
 			s.mu.Unlock()
 			if s.cfg.OnPacket != nil && (err == nil || err == ErrStale || err == ErrForged) {
-				p := d
+				pkt := d
 				if err == nil {
-					p = d[:h.Payload[1]]
+					pkt = d[:h.Payload[1]]
 				}
-				s.cfg.OnPacket(time.Now(), h, p, err)
+				s.cfg.OnPacket(now, h, pkt, err)
 			}
-			if err != nil {
-				break
-			}
-			if firstVideo {
-				firstVideo = false
-				s.log.Info("media: picture is flowing", "ssrc", h.SSRC, "pt", h.PayloadType)
-			}
-			feedback.Received(h.SSRC, h.Timestamp, time.Now())
-			if h.SSRC != mediaSSRC {
-				mediaSSRC, owed = h.SSRC, askNone // a new stream starts with its own IDR
-				haveSeq = false
-				nacks = nackState{}
-			}
-			// A packet that arrives right after a NACK stops the asks.
-			s.mu.Lock()
-			nacks.arrived(h.Sequence)
-			s.mu.Unlock()
-			if haveSeq && h.Sequence != lastSeq+1 {
-				// A gap appeared at push time; ask at the next rate tick
-				// if reorder does not fill it first.
-				gap := int16(h.Sequence-lastSeq) - 1
-				if gap > 0 {
-					s.mu.Lock()
-					nacks.add(time.Now(), seqRange(lastSeq+1, h.Sequence))
-					s.mu.Unlock()
+			if err == nil {
+				if firstVideo {
+					firstVideo = false
+					s.log.Info("media: picture is flowing", "ssrc", h.SSRC, "pt", h.PayloadType)
 				}
+				mediaSSRC = h.SSRC
+				src := sources[h.SSRC]
+				if src == nil {
+					src = &videoSource{
+						ssrc:     h.SSRC,
+						feedback: NewRateFeedback(epoch),
+					}
+					sources[h.SSRC] = src
+				}
+				src.lastSeen = now
+				src.feedback.Received(h.SSRC, h.Timestamp, now)
+				rctlFeedback.Observe(h.Timestamp, now)
+				// A packet that arrives right after a NACK stops the asks.
+				src.nacks.arrived(h.Sequence)
+				if src.haveSeq {
+					gap := int16(h.Sequence-src.lastSeq) - 1
+					if gap > 0 && gap <= 1024 {
+						// A gap appeared at push time; ask at the next rate tick
+						// if reorder does not fill it first.
+						src.nacks.add(now, seqRange(src.lastSeq+1, h.Sequence))
+					}
+					if int16(h.Sequence-src.lastSeq) > 0 {
+						src.lastSeq = h.Sequence
+					}
+				} else {
+					src.lastSeq, src.haveSeq = h.Sequence, true
+				}
+				s.trackFrame(h)
+				for _, pkt := range src.order.push(h, d[h.Payload[0]:h.Payload[1]]) {
+					s.packetize(pkt, &owed, &unacked)
+				}
+				src.feedback.NoteReorder(src.order.Waiting())
+				totalLate, totalMissing := retiredLate, retiredMissing
+				var totalWaiting int
+				for _, vs := range sources {
+					totalLate += vs.order.Late
+					totalMissing += vs.order.Missing
+					totalWaiting += vs.order.Waiting()
+				}
+				rctlFeedback.NoteReorder(totalWaiting)
+				s.mu.Lock()
+				s.stats.Late, s.stats.Missing = totalLate, totalMissing
+				s.mu.Unlock()
 			}
-			lastSeq, haveSeq = h.Sequence, true
-			s.trackFrame(h)
-			for _, p := range order.push(h, d[h.Payload[0]:h.Payload[1]]) {
-				s.packetize(p, &owed, &unacked)
-			}
-			s.mu.Lock()
-			s.stats.Late, s.stats.Missing = order.Late, order.Missing
-			s.mu.Unlock()
+			s.putPkt(p)
 		}
 		if unacked != nil {
 			send(s.video, videoOut.Protect(PictureAck(sec.VideoSSRC, *unacked)), &s.stats.Acks)
@@ -561,22 +696,12 @@ func (s *Stream) loop(audioIn, videoIn <-chan []byte) {
 				})), &s.stats.FrameLossSent)
 			}
 			s.mu.Lock()
-			s.plisSinceFIR++
-			plis := s.plisSinceFIR
-			s.mu.Unlock()
-			if plis >= 2 && time.Since(lastPLIAt) >= 2*time.Second {
-				s.mu.Lock()
-				s.plisSinceFIR = 0
-				seq := s.firSeq
-				s.firSeq++
-				s.mu.Unlock()
-				send(s.video, videoOut.Protect(FIR(sec.VideoSSRC, mediaSSRC, seq)), &s.stats.FIRSent)
-			} else {
-				lastPLIAt = time.Now()
-			}
-			s.mu.Lock()
+			sendFIR, seq := s.fir.notePLI(asked)
 			w, h := s.w, s.h
 			s.mu.Unlock()
+			if sendFIR {
+				send(s.video, videoOut.Protect(FIR(sec.VideoSSRC, mediaSSRC, seq)), &s.stats.FIRSent)
+			}
 			if owed == askRefresh && w > 0 && h > 0 {
 				send(s.video, videoOut.Protect(Refresh(sec.VideoSSRC, mediaSSRC, w, h)), &s.stats.Refresh)
 			} else {
@@ -605,7 +730,7 @@ func (s *Stream) packetize(p orderedPacket, owed *ask, unacked **uint32) {
 	case u != nil:
 		*owed = askNone
 		s.mu.Lock()
-		s.plisSinceFIR = 0
+		s.fir.reset()
 		s.stats.Units++
 		if u.Key {
 			s.stats.Keys++

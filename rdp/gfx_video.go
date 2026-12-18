@@ -5,6 +5,8 @@ package rdp
 import (
 	"errors"
 	"image"
+	"runtime"
+	"sync"
 )
 
 // H.264 surface decoding for the graphics pipeline ([MS-RDPEGFX] 3.3.8.3):
@@ -215,28 +217,86 @@ func yuvPixel(o []byte, y, u, v int32) {
 }
 
 func clamp8(v int32) byte {
-	if uint32(v) > 255 {
-		if v < 0 {
-			return 0
-		}
-		return 255
-	}
+	v &^= v >> 31
+	v |= (255 - v) >> 31
 	return byte(v)
 }
 
+const (
+	yuvParallelMinPixels = 65536
+	yuvParallelMinHeight = 64
+	yuvMaxWorkers        = 8
+)
+
+func yuvWorkerCount(r image.Rectangle) int {
+	if r.Dx()*r.Dy() < yuvParallelMinPixels || r.Dy() < yuvParallelMinHeight {
+		return 1
+	}
+	return max(1, min(runtime.GOMAXPROCS(0), yuvMaxWorkers))
+}
+
 // yuv420ToRGBA converts rect of pic into dst, cropped to both; the
-// picture may be larger than dst when the decoder pads it to 16. Scalar,
-// about 2-3 ns a pixel: 5 ms for a whole 1920x1080 frame.
+// picture may be larger than dst when the decoder pads it to 16.
 func yuv420ToRGBA(dst *image.RGBA, pic *YUV420, r image.Rectangle) {
 	r = r.Intersect(dst.Rect).Intersect(image.Rect(0, 0, pic.Width, pic.Height))
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		yr := pic.Y[y*pic.YStride:]
-		cb := pic.Cb[y/2*pic.CStride:]
-		cr := pic.Cr[y/2*pic.CStride:]
-		o := dst.Pix[dst.PixOffset(r.Min.X, y):]
-		for x := r.Min.X; x < r.Max.X; x++ {
-			yuvPixel(o[:4:4], int32(yr[x]), int32(cb[x/2]), int32(cr[x/2]))
+	if r.Empty() {
+		return
+	}
+	workers := min(yuvWorkerCount(r), r.Dy())
+	if workers <= 1 {
+		yuv420Rows(dst, pic, r.Min.X, r.Max.X, r.Min.Y, r.Max.Y)
+		return
+	}
+	h := r.Dy()
+	var wg sync.WaitGroup
+	for i := 1; i < workers; i++ {
+		y0 := r.Min.Y + i*h/workers
+		y1 := r.Min.Y + (i+1)*h/workers
+		wg.Go(func() {
+			yuv420Rows(dst, pic, r.Min.X, r.Max.X, y0, y1)
+		})
+	}
+	yuv420Rows(dst, pic, r.Min.X, r.Max.X, r.Min.Y, r.Min.Y+h/workers)
+	wg.Wait()
+}
+
+func yuv420Rows(dst *image.RGBA, pic *YUV420, minX, maxX, minY, maxY int) {
+	rowBytes := (maxX - minX) * 4
+	cMax := (maxX + 1) / 2
+	for y := minY; y < maxY; y++ {
+		yr := pic.Y[y*pic.YStride : y*pic.YStride+maxX]
+		cOff := (y >> 1) * pic.CStride
+		cb := pic.Cb[cOff : cOff+cMax]
+		cr := pic.Cr[cOff : cOff+cMax]
+		o := dst.Pix[dst.PixOffset(minX, y):]
+		o = o[:rowBytes:rowBytes]
+		x := minX
+		if x&1 != 0 {
+			yuvPixel(o[:4:4], int32(yr[x]), int32(cb[x>>1]), int32(cr[x>>1]))
 			o = o[4:]
+			x++
+		}
+		for ; x+1 < maxX; x += 2 {
+			u := int32(cb[x>>1]) - 128
+			v := int32(cr[x>>1]) - 128
+			rOff := 403 * v
+			gOff := -48*u - 120*v
+			bOff := 475 * u
+			y0 := int32(yr[x]) << 8
+			y1 := int32(yr[x+1]) << 8
+			_ = o[7]
+			o[0] = clamp8((y0 + rOff) >> 8)
+			o[1] = clamp8((y0 + gOff) >> 8)
+			o[2] = clamp8((y0 + bOff) >> 8)
+			o[3] = 0xFF
+			o[4] = clamp8((y1 + rOff) >> 8)
+			o[5] = clamp8((y1 + gOff) >> 8)
+			o[6] = clamp8((y1 + bOff) >> 8)
+			o[7] = 0xFF
+			o = o[8:]
+		}
+		if x < maxX {
+			yuvPixel(o[:4:4], int32(yr[x]), int32(cb[x>>1]), int32(cr[x>>1]))
 		}
 	}
 }
@@ -250,8 +310,6 @@ func yuv420ToRGBA(dst *image.RGBA, pic *YUV420, r image.Rectangle) {
 //	V444 odd rows (B4, B5); U and V hold U444, V444 at (2x+1, 2y) (B6, B7).
 //	v2: Y holds U444 odd columns in its left half, V444 in its right (B4,
 //	B5); U and V hold U444 | V444 at (4x, 2y+1) and (4x+2, 2y+1) (B6-B9).
-//
-// Work goes by 2x2 block, about twice the cost of yuv420ToRGBA.
 func yuv444ToRGBA(dst *image.RGBA, main, aux *YUV420, r image.Rectangle, v2 bool) {
 	r = r.Intersect(dst.Rect).
 		Intersect(image.Rect(0, 0, main.Width, main.Height)).
@@ -259,51 +317,94 @@ func yuv444ToRGBA(dst *image.RGBA, main, aux *YUV420, r image.Rectangle, v2 bool
 	if r.Empty() {
 		return
 	}
+	by0, by1 := r.Min.Y/2, (r.Max.Y+1)/2
+	nb := by1 - by0
+	workers := min(yuvWorkerCount(r), nb)
+	if workers <= 1 {
+		yuv444BlockRows(dst, main, aux, r, v2, by0, by1)
+		return
+	}
+	var wg sync.WaitGroup
+	for i := 1; i < workers; i++ {
+		s0 := by0 + i*nb/workers
+		s1 := by0 + (i+1)*nb/workers
+		wg.Go(func() {
+			yuv444BlockRows(dst, main, aux, r, v2, s0, s1)
+		})
+	}
+	yuv444BlockRows(dst, main, aux, r, v2, by0, by0+nb/workers)
+	wg.Wait()
+}
+
+func yuv444BlockRows(dst *image.RGBA, main, aux *YUV420, r image.Rectangle, v2 bool, byStart, byEnd int) {
+	bxStart, bxEnd := r.Min.X/2, (r.Max.X+1)/2
+	bxFullStart, bxFullEnd := (r.Min.X+1)/2, r.Max.X/2
 	halfW, quarterW := aux.Width/2, aux.Width/4
-	for by := r.Min.Y / 2; by*2 < r.Max.Y; by++ {
-		for bx := r.Min.X / 2; bx*2 < r.Max.X; bx++ {
-			// u[i], v[i] for (2bx, 2by), (2bx+1, 2by), (2bx, 2by+1), (2bx+1, 2by+1).
-			var u, v [4]int32
-			mu := int32(main.Cb[by*main.CStride+bx])
-			mv := int32(main.Cr[by*main.CStride+bx])
-			ok := true
+	v1BxLimit := aux.Width / 2
+	v2BxLimit := quarterW * 2
+
+	for by := byStart; by < byEnd; by++ {
+		y0, y1 := 2*by, 2*by+1
+		fullY := y0 >= r.Min.Y && y1 < r.Max.Y
+		mCbRow := main.Cb[by*main.CStride:]
+		mCrRow := main.Cr[by*main.CStride:]
+
+		var rowOK bool
+		var auxY0, auxY1, auxCb, auxCr []byte
+		if !v2 {
+			ur := (by>>3)*16 + by&7 // aux Y row of U444 row 2by+1
+			vr := ur + 8
+			rowOK = by < (aux.Height+1)/2 && vr < aux.Height
+			if rowOK {
+				auxY0 = aux.Y[ur*aux.YStride:]
+				auxY1 = aux.Y[vr*aux.YStride:]
+				auxCb = aux.Cb[by*aux.CStride:]
+				auxCr = aux.Cr[by*aux.CStride:]
+			}
+		} else {
+			rowOK = y1 < aux.Height
+			if rowOK {
+				auxY0 = aux.Y[y0*aux.YStride:]
+				auxY1 = aux.Y[y1*aux.YStride:]
+				auxCb = aux.Cb[by*aux.CStride:]
+				auxCr = aux.Cr[by*aux.CStride:]
+			}
+		}
+
+		blockChroma := func(bx int) (u, v [4]int32) {
+			mu := int32(mCbRow[bx])
+			mv := int32(mCrRow[bx])
+			if !rowOK {
+				return [4]int32{mu, mu, mu, mu}, [4]int32{mv, mv, mv, mv}
+			}
 			if !v2 {
-				ok = bx < (aux.Width+1)/2 && by < (aux.Height+1)/2
-				ur := (by>>3)*16 + by&7 // aux Y row of U444 row 2by+1
-				vr := ur + 8
-				if ok && vr < aux.Height && 2*bx+1 < aux.Width {
-					u[1] = int32(aux.Cb[by*aux.CStride+bx])
-					v[1] = int32(aux.Cr[by*aux.CStride+bx])
-					u[2] = int32(aux.Y[ur*aux.YStride+2*bx])
-					u[3] = int32(aux.Y[ur*aux.YStride+2*bx+1])
-					v[2] = int32(aux.Y[vr*aux.YStride+2*bx])
-					v[3] = int32(aux.Y[vr*aux.YStride+2*bx+1])
-				} else {
-					ok = false
+				if bx >= v1BxLimit {
+					return [4]int32{mu, mu, mu, mu}, [4]int32{mv, mv, mv, mv}
 				}
+				u[1] = int32(auxCb[bx])
+				v[1] = int32(auxCr[bx])
+				u[2] = int32(auxY0[2*bx])
+				u[3] = int32(auxY0[2*bx+1])
+				v[2] = int32(auxY1[2*bx])
+				v[3] = int32(auxY1[2*bx+1])
 			} else {
-				ok = 2*by+1 < aux.Height && bx < quarterW*2
-				if ok {
-					y0 := aux.Y[2*by*aux.YStride:]
-					y1 := aux.Y[(2*by+1)*aux.YStride:]
-					u[1], v[1] = int32(y0[bx]), int32(y0[halfW+bx])
-					u[3], v[3] = int32(y1[bx]), int32(y1[halfW+bx])
-					plane := aux.Cb // x = 4k: B6, B7
-					if bx&1 == 1 {
-						plane = aux.Cr // x = 4k+2: B8, B9
-					}
-					c := plane[by*aux.CStride:]
-					u[2], v[2] = int32(c[bx/2]), int32(c[quarterW+bx/2])
+				if bx >= v2BxLimit {
+					return [4]int32{mu, mu, mu, mu}, [4]int32{mv, mv, mv, mv}
 				}
+				u[1], v[1] = int32(auxY0[bx]), int32(auxY0[halfW+bx])
+				u[3], v[3] = int32(auxY1[bx]), int32(auxY1[halfW+bx])
+				c := auxCb // x = 4k: B6, B7
+				if bx&1 == 1 {
+					c = auxCr // x = 4k+2: B8, B9
+				}
+				u[2], v[2] = int32(c[bx>>1]), int32(c[quarterW+(bx>>1)])
 			}
-			if ok {
-				u[0] = unfilterChroma(mu, u[1], u[2], u[3])
-				v[0] = unfilterChroma(mv, v[1], v[2], v[3])
-			} else {
-				// The aux view lacks this block: keep the 4:2:0 chroma.
-				u = [4]int32{mu, mu, mu, mu}
-				v = [4]int32{mv, mv, mv, mv}
-			}
+			u[0] = unfilterChroma(mu, u[1], u[2], u[3])
+			v[0] = unfilterChroma(mv, v[1], v[2], v[3])
+			return u, v
+		}
+
+		writeEdge := func(bx int, u, v [4]int32) {
 			for i := range 4 {
 				x, y := 2*bx+(i&1), 2*by+(i>>1)
 				if !(image.Point{x, y}).In(r) {
@@ -311,6 +412,61 @@ func yuv444ToRGBA(dst *image.RGBA, main, aux *YUV420, r image.Rectangle, v2 bool
 				}
 				yuvPixel(dst.Pix[dst.PixOffset(x, y):][:4:4], int32(main.Y[y*main.YStride+x]), u[i], v[i])
 			}
+		}
+
+		if !fullY {
+			for bx := bxStart; bx < bxEnd; bx++ {
+				u, v := blockChroma(bx)
+				writeEdge(bx, u, v)
+			}
+			continue
+		}
+		if bxStart < bxFullStart {
+			u, v := blockChroma(bxStart)
+			writeEdge(bxStart, u, v)
+		}
+		if bxFullStart < bxFullEnd {
+			my0 := main.Y[y0*main.YStride:]
+			my1 := main.Y[y1*main.YStride:]
+			rowLen := (bxFullEnd - bxFullStart) * 8
+			o0 := dst.Pix[dst.PixOffset(2*bxFullStart, y0):][:rowLen:rowLen]
+			o1 := dst.Pix[dst.PixOffset(2*bxFullStart, y1):][:rowLen:rowLen]
+			for bx := bxFullStart; bx < bxFullEnd; bx++ {
+				u, v := blockChroma(bx)
+				x0 := 2 * bx
+				_ = o0[7]
+				_ = o1[7]
+				u0, v0 := u[0]-128, v[0]-128
+				p0 := int32(my0[x0]) << 8
+				o0[0] = clamp8((p0 + 403*v0) >> 8)
+				o0[1] = clamp8((p0 - 48*u0 - 120*v0) >> 8)
+				o0[2] = clamp8((p0 + 475*u0) >> 8)
+				o0[3] = 0xFF
+				u1, v1 := u[1]-128, v[1]-128
+				p1 := int32(my0[x0+1]) << 8
+				o0[4] = clamp8((p1 + 403*v1) >> 8)
+				o0[5] = clamp8((p1 - 48*u1 - 120*v1) >> 8)
+				o0[6] = clamp8((p1 + 475*u1) >> 8)
+				o0[7] = 0xFF
+				u2, v2 := u[2]-128, v[2]-128
+				p2 := int32(my1[x0]) << 8
+				o1[0] = clamp8((p2 + 403*v2) >> 8)
+				o1[1] = clamp8((p2 - 48*u2 - 120*v2) >> 8)
+				o1[2] = clamp8((p2 + 475*u2) >> 8)
+				o1[3] = 0xFF
+				u3, v3 := u[3]-128, v[3]-128
+				p3 := int32(my1[x0+1]) << 8
+				o1[4] = clamp8((p3 + 403*v3) >> 8)
+				o1[5] = clamp8((p3 - 48*u3 - 120*v3) >> 8)
+				o1[6] = clamp8((p3 + 475*u3) >> 8)
+				o1[7] = 0xFF
+				o0 = o0[8:]
+				o1 = o1[8:]
+			}
+		}
+		if bxFullEnd < bxEnd {
+			u, v := blockChroma(bxFullEnd)
+			writeEdge(bxFullEnd, u, v)
 		}
 	}
 }

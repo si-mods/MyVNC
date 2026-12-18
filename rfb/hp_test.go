@@ -460,6 +460,45 @@ func TestHPTilesAuto(t *testing.T) {
 	}
 }
 
+func TestHPTilesMirrorAndNoDisplayConfig(t *testing.T) {
+	ardWith1D := [16]byte{0x1d >> 3: 0x80 >> (0x1d & 7)}
+	for _, tt := range []struct {
+		name     string
+		mirror   bool
+		cmds     [16]byte
+		w, h     int
+		explicit int
+		want     int
+	}{
+		{"mirror 5K", true, ardWith1D, 5120, 2880, 0, 4},
+		{"mirror 4K", true, ardWith1D, 3840, 2160, 0, 1},
+		{"mirror explicit wins", true, ardWith1D, 5120, 2880, 1, 1},
+		{"no-0x1d 5K", false, [16]byte{}, 5120, 2880, 0, 4},
+		{"no-0x1d 4K", false, [16]byte{}, 3840, 2160, 0, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &Client{
+				opt: Options{HighPerformance: &HighPerformance{
+					Mirror: tt.mirror,
+					Offer:  media.Params{Tiles: tt.explicit},
+				}},
+				appleARD:    true,
+				ardCommands: tt.cmds,
+				width:       tt.w,
+				height:      tt.h,
+				log:         slog.New(slog.DiscardHandler),
+			}
+			msgs := c.hpInit()
+			if msgs != nil {
+				t.Fatalf("hpInit returned display config messages %d, want nil", len(msgs))
+			}
+			if c.hp == nil || c.hp.tiles != tt.want {
+				t.Fatalf("tiles = %v, want %d", c.hp, tt.want)
+			}
+		})
+	}
+}
+
 // TestHighPerformanceAVCMessage1: the Mac's AVC media message 1 (the
 // 0x000003f2 pseudo-rectangle inside encoding 1010, rootshell
 // TransportSession.swift:5243) names its UDP ports and drives the same

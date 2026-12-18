@@ -388,3 +388,307 @@ func TestCursorHeadlessSkipsBitmap(t *testing.T) {
 		t.Fatal("CursorImage should remain nil in headless mode")
 	}
 }
+
+func TestStickyFBStaleClearedOnFirstPartial(t *testing.T) {
+	const w, h = 64, 48
+	msgs, err := fakerfb.Frames(1, 1, fakerfb.Raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go fakerfb.Serve(l, w, h, msgs)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := Connect(ctx, l.Addr().String(), rfb.Options{}, mf.Auto, func(f func()) { f() })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	c := s.client.Load()
+	full := c.Framebuffer().Rect
+	ref := image.NewRGBA(full)
+
+	// 1. Full-cover update swaps framebuffers and leaves fbStale = true.
+	fb := c.Framebuffer()
+	paint(fb, full, 10)
+	paint(fb, image.Rect(8, 8, 24, 24), 42)
+	copy(ref.Pix, fb.Pix)
+	s.Updated(full)
+	s.UpdateDone()
+	if !s.fbStale || s.fbSource == nil {
+		t.Fatalf("after full-cover: fbStale=%v fbSource=%v, want true/non-nil", s.fbStale, s.fbSource)
+	}
+	if !bytes.Equal(s.Shown.Pix, ref.Pix) {
+		t.Fatal("full-cover frame pixels mismatch")
+	}
+
+	// 2. Partial 1 syncs c.fb once and clears fbStale.
+	fb = c.Framebuffer()
+	r1 := image.Rect(0, 0, 16, 16)
+	paint(fb, r1, 100)
+	paint(ref, r1, 100)
+	s.Updated(r1)
+	s.UpdateDone()
+	if s.fbStale || s.fbSource != nil {
+		t.Fatalf("after partial 1: fbStale=%v fbSource=%v, want false/nil", s.fbStale, s.fbSource)
+	}
+	if !bytes.Equal(s.Shown.Pix, ref.Pix) {
+		t.Fatal("partial 1 Shown pixels mismatch")
+	}
+	if !bytes.Equal(c.Framebuffer().Pix, ref.Pix) {
+		t.Fatal("partial 1 did not sync c.Framebuffer()")
+	}
+
+	// 3. Partial 2 (overlapping r1) uses the fast dirty-rect path.
+	fb = c.Framebuffer()
+	r2 := image.Rect(8, 8, 32, 28)
+	paint(fb, r2, 150)
+	paint(ref, r2, 150)
+	s.Updated(r2)
+	s.UpdateDone()
+	if s.fbStale {
+		t.Fatal("fbStale became true on partial 2")
+	}
+	if !bytes.Equal(s.Shown.Pix, ref.Pix) {
+		t.Fatal("partial 2 Shown pixels mismatch")
+	}
+
+	// 4. Partial 3 keeps both double buffers exact.
+	fb = c.Framebuffer()
+	r3 := image.Rect(40, 20, 60, 44)
+	paint(fb, r3, 210)
+	paint(ref, r3, 210)
+	s.Updated(r3)
+	s.UpdateDone()
+	if s.fbStale {
+		t.Fatal("fbStale became true on partial 3")
+	}
+	if !bytes.Equal(s.Shown.Pix, ref.Pix) {
+		t.Fatal("partial 3 Shown pixels mismatch")
+	}
+}
+
+func makeTestNV12(w, h int, yVal, uVal, vVal byte, bt709, full bool) *mf.NV12 {
+	uvW := (w + 1) &^ 1
+	ch := (h + 1) / 2
+	y := make([]byte, w*h)
+	for i := range y {
+		y[i] = yVal
+	}
+	uv := make([]byte, uvW*ch)
+	for i := 0; i < len(uv); i += 2 {
+		uv[i], uv[i+1] = uVal, vVal
+	}
+	return &mf.NV12{
+		Width: w, Height: h,
+		YStride: w, UVStride: uvW,
+		Y: y, UV: uv,
+		BT709: bt709, FullRange: full,
+	}
+}
+
+func TestShowMediaYUVAndSnapshot(t *testing.T) {
+	s := &Session{
+		post: func(f func()) { f() },
+		free: make(chan struct{}, 1),
+		done: make(chan struct{}),
+	}
+	// Empty free token -> returns false without presenting.
+	nv := makeTestNV12(16, 8, 200, 128, 128, true, true)
+	if s.ShowMediaYUV(nv, "HEVC 4:2:0 16×8", mf.Info{Output: "NV12"}) {
+		t.Fatal("ShowMediaYUV succeeded with busy free channel")
+	}
+	s.free <- struct{}{}
+
+	if !s.ShowMediaYUV(nv, "HEVC 4:2:0 16×8", mf.Info{Output: "NV12"}) {
+		t.Fatal("ShowMediaYUV failed with free token available")
+	}
+	if s.Screen == nil {
+		t.Fatal("Screen is nil after ShowMediaYUV")
+	}
+	if bw, bh := s.Screen.Size(); bw != 16 || bh != 8 {
+		t.Fatalf("Screen size = %dx%d, want 16x8", bw, bh)
+	}
+	if s.Presented != 1 || s.Shown != nil || s.lastMediaNV12 != nv || s.videoOn {
+		t.Fatalf("unexpected state after ShowMediaYUV: Presented=%d Shown=%v lastMediaNV12=%v videoOn=%v",
+			s.Presented, s.Shown != nil, s.lastMediaNV12 == nv, s.videoOn)
+	}
+	snap := s.Snapshot()
+	if snap == nil || snap.Rect != image.Rect(0, 0, 16, 8) {
+		t.Fatalf("Snapshot = %v, want 16x8", snap)
+	}
+	if px := snap.RGBAAt(0, 0); px.R < 190 || px.G < 190 || px.B < 190 || px.A != 255 {
+		t.Fatalf("Snapshot pixel = %v, want neutral near-white", px)
+	}
+}
+
+func TestSetFramePoster(t *testing.T) {
+	var postCalls, frameCalls, stateCalls int
+	s := &Session{
+		post: func(f func()) { postCalls++; f() },
+		free: make(chan struct{}, 1),
+		done: make(chan struct{}),
+	}
+	s.free <- struct{}{}
+	s.SetFramePoster(
+		func(f func()) { frameCalls++; f() },
+		func() { stateCalls++ },
+	)
+
+	// First ShowMedia changes dimensions (0x0 -> 16x8) and Media -> triggers stateCalls.
+	img16 := image.NewRGBA(image.Rect(0, 0, 16, 8))
+	info := mf.Info{Output: "AYUV", Outputs: []string{"AYUV"}}
+	s.ShowMedia(img16, "HEVC 4:4:4 16×8", info)
+	if postCalls != 0 || frameCalls != 1 || stateCalls != 1 {
+		t.Fatalf("after frame 1: post=%d frame=%d state=%d, want 0/1/1", postCalls, frameCalls, stateCalls)
+	}
+
+	// Second ShowMedia at same size/mode/decoder only repaints canvas -> no stateCalls.
+	s.ShowMedia(img16, "HEVC 4:4:4 16×8", info)
+	if postCalls != 0 || frameCalls != 2 || stateCalls != 1 {
+		t.Fatalf("after frame 2: post=%d frame=%d state=%d, want 0/2/1", postCalls, frameCalls, stateCalls)
+	}
+
+	// ShowMediaYUV with new size/mode/decoder triggers stateCalls.
+	nv := makeTestNV12(32, 16, 128, 128, 128, true, false)
+	s.ShowMediaYUV(nv, "HEVC 4:2:0 32×16", mf.Info{Output: "NV12"})
+	if postCalls != 0 || frameCalls != 3 || stateCalls != 2 {
+		t.Fatalf("after YUV frame: post=%d frame=%d state=%d, want 0/3/2", postCalls, frameCalls, stateCalls)
+	}
+
+	// Non-frame events still go through s.post.
+	s.Bell()
+	if postCalls != 1 || frameCalls != 3 {
+		t.Fatalf("after Bell: post=%d frame=%d, want 1/3", postCalls, frameCalls)
+	}
+}
+
+func TestShowMediaBufferColorSpaceRetentionAndSnapshot(t *testing.T) {
+	oldRel := releasePixelBuffer
+	oldRead := readPixelBuffer
+	oldUpd := updateVideo
+	t.Cleanup(func() {
+		releasePixelBuffer = oldRel
+		readPixelBuffer = oldRead
+		updateVideo = oldUpd
+	})
+
+	refs := map[uintptr]int{}
+	releasePixelBuffer = func(ref uintptr) { refs[ref]-- }
+
+	planesByRef := map[uintptr]mf.YUV420{}
+	readPixelBuffer = func(buf mf.PixelBuffer, dst *mf.YUV420) error {
+		p, ok := planesByRef[buf.Ref]
+		if !ok {
+			return mf.ErrNoPixelBuffer
+		}
+		*dst = p
+		return nil
+	}
+
+	var updates []ui.VideoUpdate
+	updateVideo = func(_ *ui.Bitmap, f *ui.VideoUpdate) {
+		updates = append(updates, *f)
+	}
+
+	s := &Session{
+		post: func(f func()) { f() },
+		free: make(chan struct{}, 1),
+		done: make(chan struct{}),
+	}
+
+	// Busy free token drops and releases incoming buffer immediately.
+	refs[100] = 1
+	s.ShowMediaBuffer(mf.PixelBuffer{Ref: 100, Width: 16, Height: 8}, "HEVC 4:2:0 16×8", mf.Info{Output: "420v"})
+	if refs[100] != 0 {
+		t.Fatalf("dropped buffer ref count = %d, want 0", refs[100])
+	}
+	s.free <- struct{}{}
+
+	// First buffer: BT.601 full range -> UpdateVideo gets ui.BT601 / FullRange=true,
+	// and ref stays retained as lastMediaBuf.
+	refs[101] = 1
+	s.ShowMediaBuffer(mf.PixelBuffer{Ref: 101, Width: 16, Height: 8, BT709: false, FullRange: true}, "HEVC 4:2:0 16×8", mf.Info{Output: "420f"})
+	if len(updates) != 1 || updates[0].Matrix != ui.BT601 || !updates[0].FullRange || updates[0].Main.PixelBuffer != 101 {
+		t.Fatalf("first UpdateVideo = %+v, want BT601 FullRange=true Ref=101", updates)
+	}
+	if refs[101] != 1 || s.lastMediaBuf.Ref != 101 {
+		t.Fatalf("after first buffer: refs[101]=%d lastMediaBuf=%+v", refs[101], s.lastMediaBuf)
+	}
+
+	// Second buffer: BT.709 limited range -> releases 101 and retains 102.
+	refs[102] = 1
+	nv := makeTestNV12(16, 8, 200, 128, 128, true, false)
+	cw, ch := (16+1)/2, (8+1)/2
+	cb, cr := make([]byte, cw*ch), make([]byte, cw*ch)
+	for i := range cb {
+		cb[i], cr[i] = 128, 128
+	}
+	planesByRef[102] = mf.YUV420{Width: 16, Height: 8, Y: nv.Y, Cb: cb, Cr: cr, YStride: 16, CStride: cw}
+	s.ShowMediaBuffer(mf.PixelBuffer{Ref: 102, Width: 16, Height: 8, BT709: true, FullRange: false}, "HEVC 4:2:0 16×8", mf.Info{Output: "420v"})
+	if len(updates) != 2 || updates[1].Matrix != ui.BT709 || updates[1].FullRange || updates[1].Main.PixelBuffer != 102 {
+		t.Fatalf("second UpdateVideo = %+v, want BT709 FullRange=false Ref=102", updates[1])
+	}
+	if refs[101] != 0 || refs[102] != 1 || s.lastMediaBuf.Ref != 102 {
+		t.Fatalf("after second buffer: refs[101]=%d refs[102]=%d lastMediaBuf=%+v", refs[101], refs[102], s.lastMediaBuf)
+	}
+
+	// Snapshot reads planes from retained lastMediaBuf.
+	snap := s.Snapshot()
+	if snap == nil || snap.Rect != image.Rect(0, 0, 16, 8) {
+		t.Fatalf("Snapshot from lastMediaBuf = %v, want 16x8", snap)
+	}
+	if px := snap.RGBAAt(0, 0); px.R < 200 || px.G < 200 || px.B < 200 || px.A != 255 {
+		t.Fatalf("Snapshot pixel = %v, want near-white", px)
+	}
+
+	// SetRotation(90) converts lastMediaBuf to RGBA, presents rotated 8x16, and releases 102.
+	s.SetRotation(90)
+	if s.Shown == nil || s.Shown.Rect != image.Rect(0, 0, 8, 16) || refs[102] != 0 || s.lastMediaBuf.Ref != 0 {
+		t.Fatalf("after SetRotation(90): Shown=%v refs[102]=%d lastMediaBuf=%+v", s.Shown, refs[102], s.lastMediaBuf)
+	}
+	s.SetRotation(0)
+
+	// ShowMediaYUV releases lastMediaBuf.
+	refs[103] = 1
+	s.ShowMediaBuffer(mf.PixelBuffer{Ref: 103, Width: 16, Height: 8, BT709: true, FullRange: true}, "HEVC 4:2:0 16×8", mf.Info{Output: "420f"})
+	if refs[103] != 1 {
+		t.Fatalf("refs[103] = %d, want 1", refs[103])
+	}
+	if !s.ShowMediaYUV(nv, "HEVC 4:2:0 16×8", mf.Info{Output: "NV12"}) {
+		t.Fatal("ShowMediaYUV failed")
+	}
+	if refs[103] != 0 || s.lastMediaBuf.Ref != 0 {
+		t.Fatalf("ShowMediaYUV did not release lastMediaBuf: refs[103]=%d lastMediaBuf=%+v", refs[103], s.lastMediaBuf)
+	}
+
+	// ShowMedia (present) releases lastMediaBuf.
+	refs[104] = 1
+	s.ShowMediaBuffer(mf.PixelBuffer{Ref: 104, Width: 16, Height: 8, BT709: true}, "HEVC 4:2:0 16×8", mf.Info{Output: "420v"})
+	s.ShowMedia(image.NewRGBA(image.Rect(0, 0, 16, 8)), "HEVC 4:4:4 16×8", mf.Info{Output: "AYUV"})
+	if refs[104] != 0 || s.lastMediaBuf.Ref != 0 {
+		t.Fatalf("ShowMedia did not release lastMediaBuf: refs[104]=%d lastMediaBuf=%+v", refs[104], s.lastMediaBuf)
+	}
+
+	// ReleaseVideo releases lastMediaBuf, and subsequent ShowMediaBuffer releases immediately.
+	refs[105] = 1
+	s.ShowMediaBuffer(mf.PixelBuffer{Ref: 105, Width: 16, Height: 8, BT709: true}, "HEVC 4:2:0 16×8", mf.Info{Output: "420v"})
+	if refs[105] != 1 || s.lastMediaBuf.Ref != 105 {
+		t.Fatalf("before ReleaseVideo: refs[105]=%d lastMediaBuf=%+v", refs[105], s.lastMediaBuf)
+	}
+	s.ReleaseVideo()
+	if refs[105] != 0 || s.lastMediaBuf.Ref != 0 {
+		t.Fatalf("after ReleaseVideo: refs[105]=%d lastMediaBuf=%+v", refs[105], s.lastMediaBuf)
+	}
+	refs[106] = 1
+	s.ShowMediaBuffer(mf.PixelBuffer{Ref: 106, Width: 16, Height: 8, BT709: true}, "HEVC 4:2:0 16×8", mf.Info{Output: "420v"})
+	if refs[106] != 0 || s.lastMediaBuf.Ref != 0 {
+		t.Fatalf("after post-ReleaseVideo ShowMediaBuffer: refs[106]=%d lastMediaBuf=%+v", refs[106], s.lastMediaBuf)
+	}
+}

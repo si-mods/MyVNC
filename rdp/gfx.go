@@ -135,10 +135,16 @@ func newGFXSurface(w, h int, format uint8) *gfxSurface {
 		width:  w,
 		height: h,
 		format: format,
-		pix:    make([]byte, w*h*4),
 		video:  make([]uint8, n),
 		mixed:  n,
 	}
+}
+
+func (s *gfxSurface) ensurePix() []byte {
+	if s.pix == nil {
+		s.pix = make([]byte, s.width*s.height*4)
+	}
+	return s.pix
 }
 
 func (s *gfxSurface) bounds() image.Rectangle { return image.Rect(0, 0, s.width, s.height) }
@@ -913,12 +919,13 @@ func (c *Client) gfxSolidFill(r *wireReader) error {
 		if rect.Empty() {
 			continue
 		}
+		pix := s.ensurePix()
 		row := make([]byte, 0, rect.Dx()*4)
 		for range rect.Dx() {
 			row = append(row, px[:]...)
 		}
 		for y := rect.Min.Y; y < rect.Max.Y; y++ {
-			copy(s.pix[(y*s.width+rect.Min.X)*4:], row)
+			copy(pix[(y*s.width+rect.Min.X)*4:], row)
 		}
 		s.markDirty(rect)
 	}
@@ -963,13 +970,15 @@ func (c *Client) gfxSurfaceToSurface(r *wireReader) error {
 	}
 	// Snapshot the source so overlapping copies within one surface stay correct.
 	block := make([]byte, rect.Dx()*rect.Dy()*4)
-	copyPixels(block, rect.Dx(), image.Rect(0, 0, rect.Dx(), rect.Dy()), src.pix, src.width, rect.Min)
+	if src.pix != nil {
+		copyPixels(block, rect.Dx(), image.Rect(0, 0, rect.Dx(), rect.Dy()), src.pix, src.width, rect.Min)
+	}
 	for _, pt := range pts {
 		target := image.Rectangle{Min: pt, Max: pt.Add(rect.Size())}.Intersect(dst.bounds())
 		if target.Empty() {
 			continue
 		}
-		copyPixels(dst.pix, dst.width, target, block, rect.Dx(), target.Min.Sub(pt))
+		copyPixels(dst.ensurePix(), dst.width, target, block, rect.Dx(), target.Min.Sub(pt))
 		dst.markDirty(target)
 	}
 	return nil
@@ -1008,7 +1017,9 @@ func (c *Client) gfxSurfaceToCache(r *wireReader) error {
 	if g.cacheBytes+len(e.pix) > gfxMaxCacheBytes {
 		return errMalformed("gfx bitmap cache exceeds 100 MB")
 	}
-	copyPixels(e.pix, e.width, image.Rect(0, 0, e.width, e.height), s.pix, s.width, rect.Min)
+	if s.pix != nil {
+		copyPixels(e.pix, e.width, image.Rect(0, 0, e.width, e.height), s.pix, s.width, rect.Min)
+	}
 	g.cache[slot] = e
 	g.cacheBytes += len(e.pix)
 	return nil
@@ -1041,7 +1052,7 @@ func (c *Client) gfxCacheToSurface(r *wireReader) error {
 		if target.Empty() {
 			continue
 		}
-		copyPixels(s.pix, s.width, target, e.pix, e.width, target.Min.Sub(pt))
+		copyPixels(s.ensurePix(), s.width, target, e.pix, e.width, target.Min.Sub(pt))
 		s.markDirty(target)
 	}
 	return nil
@@ -1209,7 +1220,7 @@ func (c *Client) gfxAVC(id uint16, s *gfxSurface, f gfxAVC444Frame, mode VideoMo
 		s.lagging = true
 		return
 	}
-	dst := &image.RGBA{Pix: s.pix, Stride: 4 * s.width, Rect: s.bounds()}
+	dst := &image.RGBA{Pix: s.ensurePix(), Stride: 4 * s.width, Rect: s.bounds()}
 	if err := drawVideo(dst, mode, main, aux, luma, chroma); err != nil {
 		c.gfxDecodeFailed(err, id)
 	}
@@ -1269,7 +1280,7 @@ func (c *Client) gfxSyncVideo(id uint16, s *gfxSurface) {
 	s.lagging, s.shown = false, false
 	s.dropQueued()
 	if img := c.gfxVideoImage(id, s); img != nil {
-		if err := img.draw(&image.RGBA{Pix: s.pix, Stride: 4 * s.width, Rect: s.bounds()}); err != nil {
+		if err := img.draw(&image.RGBA{Pix: s.ensurePix(), Stride: 4 * s.width, Rect: s.bounds()}); err != nil {
 			c.gfxDecodeFailed(err, id)
 		}
 		img.Release()
@@ -1327,9 +1338,10 @@ func (c *Client) gfxBlit(s *gfxSurface, dest image.Rectangle, rgba []byte) {
 	if target.Empty() {
 		return
 	}
-	copyPixels(s.pix, s.width, target, rgba, dest.Dx(), target.Min.Sub(dest.Min))
+	pix := s.ensurePix()
+	copyPixels(pix, s.width, target, rgba, dest.Dx(), target.Min.Sub(dest.Min))
 	if s.format != gfxPixelFormatARGB {
-		forceOpaque(s.pix, s.width, target)
+		forceOpaque(pix, s.width, target)
 	}
 	s.markDirty(target)
 }
@@ -1391,6 +1403,13 @@ func (c *Client) composeSurfaceRect(s *gfxSurface, rect image.Rectangle) image.R
 		if out.Empty() {
 			return out
 		}
+		if s.pix == nil {
+			for y := out.Min.Y; y < out.Max.Y; y++ {
+				dst := c.fb.Pix[c.fb.PixOffset(out.Min.X, y):c.fb.PixOffset(out.Max.X, y)]
+				fillPixels(dst, [4]byte{0, 0, 0, 0xFF})
+			}
+			return out
+		}
 		for y := out.Min.Y; y < out.Max.Y; y++ {
 			sy := y - s.origin.Y
 			src := s.pix[(sy*s.width+out.Min.X-s.origin.X)*4 : (sy*s.width+out.Max.X-s.origin.X)*4]
@@ -1412,6 +1431,16 @@ func (c *Client) composeSurfaceRect(s *gfxSurface, rect image.Rectangle) image.R
 		(rect.Max.X*tw+s.width-1)/s.width, (rect.Max.Y*th+s.height-1)/s.height,
 	)
 	out := scaled.Add(s.origin).Intersect(c.fb.Rect)
+	if out.Empty() {
+		return out
+	}
+	if s.pix == nil {
+		for y := out.Min.Y; y < out.Max.Y; y++ {
+			dst := c.fb.Pix[c.fb.PixOffset(out.Min.X, y):c.fb.PixOffset(out.Max.X, y)]
+			fillPixels(dst, [4]byte{0, 0, 0, 0xFF})
+		}
+		return out
+	}
 	for y := out.Min.Y; y < out.Max.Y; y++ {
 		sy := min(s.height-1, (y-s.origin.Y)*s.height/th)
 		d := c.fb.PixOffset(out.Min.X, y)

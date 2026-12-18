@@ -901,3 +901,202 @@ func TestFrameMarkersFlushAndAcknowledge(t *testing.T) {
 		t.Fatalf("UpdateDone calls = %d, want 1 per frame", n)
 	}
 }
+
+func TestNextPDUFrameCompactsAndRetainsCapacity(t *testing.T) {
+	backing := make([]byte, 0, 256)
+	buf := backing
+
+	f1 := tpktWrap(bytes.Repeat([]byte{0xAA}, 140)) // 144 bytes > cap/2 (128)
+	f2 := tpktWrap(bytes.Repeat([]byte{0xBB}, 40))  // 44 bytes
+	buf = append(buf, f1...)
+	buf = append(buf, f2[:20]...) // partial f2
+
+	got1, ok, err := nextPDUFrame(&buf)
+	if err != nil || !ok {
+		t.Fatalf("frame 1: ok=%v err=%v", ok, err)
+	}
+	if cap(buf) != 256 || len(buf) != 20 {
+		t.Fatalf("after compaction: len=%d cap=%d, want len=20 cap=256", len(buf), cap(buf))
+	}
+
+	buf = append(buf, f2[20:]...)
+	got2, ok, err := nextPDUFrame(&buf)
+	if err != nil || !ok {
+		t.Fatalf("frame 2: ok=%v err=%v", ok, err)
+	}
+	if cap(buf) != 256 || len(buf) != 0 {
+		t.Fatalf("after drain: len=%d cap=%d, want len=0 cap=256", len(buf), cap(buf))
+	}
+	// Appending new bytes into buf must not clobber got1.body or got2.body.
+	buf = append(buf, bytes.Repeat([]byte{0xCC}, 200)...)
+	if !bytes.Equal(got1.body, bytes.Repeat([]byte{0xAA}, 140)) {
+		t.Fatalf("got1.body mutated after compaction/reuse")
+	}
+	if !bytes.Equal(got2.body, bytes.Repeat([]byte{0xBB}, 40)) {
+		t.Fatalf("got2.body mutated after drain/reuse")
+	}
+}
+
+func TestClientInboundAndReadBufReuse(t *testing.T) {
+	clientPipe, serverPipe := net.Pipe()
+	defer serverPipe.Close()
+	go func() { _, _ = io.Copy(io.Discard, serverPipe) }()
+	h := newTestHandler()
+	c := newActiveTestClient(clientPipe, h)
+	runErr := make(chan error, 1)
+	go func() { runErr <- c.Run() }()
+
+	// Send 100 fast-path updates in chunks that leave partial frames across reads.
+	pdu := fastPathPDU(bitmapRecord(0, 0, 0x10, 0xE0, 0x20))
+	for i := range 100 {
+		if _, err := serverPipe.Write(pdu[:len(pdu)/2]); err != nil {
+			t.Fatalf("write part1 %d: %v", i, err)
+		}
+		if _, err := serverPipe.Write(pdu[len(pdu)/2:]); err != nil {
+			t.Fatalf("write part2 %d: %v", i, err)
+		}
+	}
+	waitUpdate(t, h, "buffer reuse")
+	_ = c.Close()
+	if err := <-runErr; err != nil {
+		t.Fatalf("Run after Close: %v", err)
+	}
+	if cap(c.readBuf) != 64*1024 {
+		t.Fatalf("readBuf cap = %d, want 65536", cap(c.readBuf))
+	}
+	if cap(c.inboundBuf) != 128*1024 {
+		t.Fatalf("inboundBuf cap = %d, want 131072", cap(c.inboundBuf))
+	}
+}
+
+func TestAppendInboundCompactionPreservesData(t *testing.T) {
+	var c Client
+	const framePayloadLen = 40000 - 4
+	f1 := tpktWrap(bytes.Repeat([]byte{0x11}, framePayloadLen))
+	f2 := tpktWrap(bytes.Repeat([]byte{0x22}, framePayloadLen))
+	f3 := tpktWrap(bytes.Repeat([]byte{0x33}, framePayloadLen))
+	f4Payload := bytes.Repeat([]byte{0x44}, 14096-4)
+	f4 := tpktWrap(f4Payload) // 14096 bytes total: split 10000 + 4096
+
+	initial := make([]byte, 0, len(f1)+len(f2)+len(f3)+10000)
+	initial = append(initial, f1...)
+	initial = append(initial, f2...)
+	initial = append(initial, f3...)
+	initial = append(initial, f4[:10000]...) // total = 130000 <= 128*1024 (131072)
+
+	c.appendInbound(initial)
+	if cap(c.inboundBuf) != 128*1024 {
+		t.Fatalf("initial inboundBuf cap = %d, want 131072", cap(c.inboundBuf))
+	}
+
+	// Consume the first two frames (each <= cap/2) so nextPDUFrame advances
+	// c.inbound without triggering consumeFrameBytes compaction.
+	for i, wantByte := range []byte{0x11, 0x22} {
+		got, ok, err := nextPDUFrame(&c.inbound)
+		if err != nil || !ok {
+			t.Fatalf("frame %d: ok=%v err=%v", i+1, ok, err)
+		}
+		if len(got.body) != framePayloadLen || got.body[0] != wantByte {
+			t.Fatalf("frame %d body mismatch", i+1)
+		}
+	}
+
+	p := f4[10000:] // 4096 bytes
+	if got := cap(c.inbound) - len(c.inbound); got >= len(p) {
+		t.Fatalf("precondition failed: remaining tail cap %d >= len(p) %d", got, len(p))
+	}
+	if len(c.inbound)+len(p) > cap(c.inboundBuf) {
+		t.Fatalf("precondition failed: len(c.inbound)+len(p) = %d > cap(c.inboundBuf) = %d", len(c.inbound)+len(p), cap(c.inboundBuf))
+	}
+
+	wantInbound := append(bytes.Clone(c.inbound), p...)
+	c.appendInbound(p)
+
+	if cap(c.inboundBuf) != 128*1024 {
+		t.Fatalf("compaction reallocated inboundBuf to cap=%d", cap(c.inboundBuf))
+	}
+	if !bytes.Equal(c.inbound, wantInbound) {
+		t.Fatalf("compaction lost/corrupted data: len=%d, want len=%d", len(c.inbound), len(wantInbound))
+	}
+
+	got3, ok, err := nextPDUFrame(&c.inbound)
+	if err != nil || !ok || !bytes.Equal(got3.body, f3[4:]) {
+		t.Fatalf("frame 3 after compaction: ok=%v err=%v len=%d", ok, err, len(got3.body))
+	}
+	got4, ok, err := nextPDUFrame(&c.inbound)
+	if err != nil || !ok || !bytes.Equal(got4.body, f4Payload) {
+		t.Fatalf("frame 4 after compaction: ok=%v err=%v len=%d", ok, err, len(got4.body))
+	}
+	if len(c.inbound) != 0 {
+		t.Fatalf("remaining inbound len = %d, want 0", len(c.inbound))
+	}
+}
+
+func TestHandleVirtualChannelConcurrentSetDesktopSize(t *testing.T) {
+	clientPipe, serverPipe := net.Pipe()
+	defer clientPipe.Close()
+	defer serverPipe.Close()
+	c := newActiveTestClient(clientPipe, newTestHandler())
+	c.srvCaps.virtualChannelChunkSize = 1600
+	c.dynvc = newDynamicChannels(1005)
+
+	// Drain client writes from serverPipe so sendChannel never blocks.
+	drainDone := make(chan struct{})
+	go func() {
+		defer close(drainDone)
+		buf := make([]byte, 4096)
+		for {
+			if _, err := serverPipe.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+
+	// Open display control channel and deliver caps.
+	createDisp := append([]byte{0x10, 0x05}, []byte(displayControlChannelName+"\x00")...)
+	caps := newWireWriter(20)
+	caps.u8(0x30)
+	caps.u8(0x05)
+	caps.u32le(0x00000005) // DISPLAYCONTROL_PDU_TYPE_CAPS
+	caps.u32le(20)
+	caps.u32le(1)
+	caps.u32le(3840)
+	caps.u32le(2160)
+	vc := func(dvc []byte) []byte {
+		w := newWireWriter(len(dvc) + 8)
+		w.u32le(uint32(len(dvc)))
+		w.u32le(0x03)
+		w.bytes(dvc)
+		return w.data
+	}
+	if err := c.handleVirtualChannel(1005, vc(createDisp)); err != nil {
+		t.Fatalf("createDisp: %v", err)
+	}
+	if err := c.handleVirtualChannel(1005, vc(caps.data)); err != nil {
+		t.Fatalf("caps: %v", err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := range 50 {
+			if err := c.SetDesktopSize(1280+i*2, 800+i*2, 100); err != nil {
+				t.Errorf("SetDesktopSize: %v", err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			if err := c.handleVirtualChannel(1005, vc(caps.data)); err != nil {
+				t.Errorf("handleVirtualChannel: %v", err)
+				return
+			}
+		}
+	}()
+	wg.Wait()
+	_ = clientPipe.Close()
+	<-drainDone
+}

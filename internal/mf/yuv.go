@@ -47,24 +47,85 @@ func (m *yuv) rgb(y, cb, cr uint8) (uint8, uint8, uint8) {
 }
 
 // nv12ToRGBA converts the dst-sized area at off of an NV12 picture: a Y
-// plane and an interleaved CbCr plane, both of pitch bytes per row.
-// ponytail: scalar, about 2-3 ns a pixel; parallel rows or SIMD if a 4K
-// stream cannot keep up.
+// plane and an interleaved CbCr plane, both of pitch bytes per row,
+// in parallel rows.
 func nv12ToRGBA(dst *image.RGBA, yp, uv []byte, pitch int, off image.Point, m yuv) {
 	w, h := dst.Rect.Dx(), dst.Rect.Dy()
-	for y := range h {
-		sy := y + off.Y
-		row := yp[sy*pitch:]
-		crow := uv[sy/2*pitch:]
-		out := dst.Pix[y*dst.Stride:]
-		for x := range w {
-			sx := x + off.X
-			c := sx &^ 1
-			r, g, b := m.rgb(row[sx], crow[c], crow[c+1])
-			o := out[4*x : 4*x+4 : 4*x+4]
-			o[0], o[1], o[2], o[3] = r, g, b, 0xff
+	if w <= 0 || h <= 0 {
+		return
+	}
+	yOff, yMul, cMul := m.yOff, m.yMul, m.cMul
+	crR, cbG, crG, cbB := m.crR, m.cbG, m.crG, m.cbB
+	xOff := off.X & 1
+	cStart := off.X &^ 1
+	cEnd := (off.X + w + 1) &^ 1
+	parallelRows(h, func(y0, y1 int) {
+		for y := y0; y < y1; y++ {
+			sy := y + off.Y
+			row := yp[sy*pitch+off.X : sy*pitch+off.X+w]
+			crow := uv[(sy/2)*pitch+cStart : (sy/2)*pitch+cEnd]
+			out := dst.Pix[y*dst.Stride : y*dst.Stride+4*w]
+			if xOff != 0 {
+				Y := (int32(row[0]) - yOff) * yMul
+				b := (int32(crow[0]) - 128) * cMul >> 16
+				r := (int32(crow[1]) - 128) * cMul >> 16
+				writeRGBA(out[:4:4], Y+crR*r, Y-cbG*b-crG*r, Y+cbB*b)
+				row = row[1:]
+				crow = crow[2:]
+				out = out[4:]
+			}
+			pairs := len(row) >> 1
+			for i := range pairs {
+				c := crow[2*i : 2*i+2 : 2*i+2]
+				b := (int32(c[0]) - 128) * cMul >> 16
+				r := (int32(c[1]) - 128) * cMul >> 16
+				dR := crR * r
+				dG := cbG*b + crG*r
+				dB := cbB * b
+				luma := row[2*i : 2*i+2 : 2*i+2]
+				Y0 := (int32(luma[0]) - yOff) * yMul
+				Y1 := (int32(luma[1]) - yOff) * yMul
+				o := out[8*i : 8*i+8 : 8*i+8]
+				writeRGBA(o[:4:4], Y0+dR, Y0-dG, Y0+dB)
+				writeRGBA(o[4:8:8], Y1+dR, Y1-dG, Y1+dB)
+			}
+			if len(row)&1 != 0 {
+				last := len(row) - 1
+				Y := (int32(row[last]) - yOff) * yMul
+				b := (int32(crow[last]) - 128) * cMul >> 16
+				r := (int32(crow[last+1]) - 128) * cMul >> 16
+				writeRGBA(out[4*last:4*last+4:4*last+4], Y+crR*r, Y-cbG*b-crG*r, Y+cbB*b)
+			}
+		}
+	})
+}
+
+func writeRGBA(o []byte, r, g, b int32) {
+	rr := (r + 1<<15) >> 16
+	if uint32(rr) > 255 {
+		if rr < 0 {
+			rr = 0
+		} else {
+			rr = 255
 		}
 	}
+	gg := (g + 1<<15) >> 16
+	if uint32(gg) > 255 {
+		if gg < 0 {
+			gg = 0
+		} else {
+			gg = 255
+		}
+	}
+	bb := (b + 1<<15) >> 16
+	if uint32(bb) > 255 {
+		if bb < 0 {
+			bb = 0
+		} else {
+			bb = 255
+		}
+	}
+	o[3], o[2], o[1], o[0] = 0xff, uint8(bb), uint8(gg), uint8(rr)
 }
 
 // ayuvToRGBA converts packed 4:4:4 AYUV, bytes V, U, Y, A, in bands of
@@ -257,6 +318,49 @@ func copyNV12Area(dst *YUV420, yp, uv []byte, pitch int, vis image.Rectangle) {
 	copyNV12(dst, yp[vis.Min.Y*pitch+vis.Min.X:], pitch, uv[vis.Min.Y/2*pitch+vis.Min.X&^1:], pitch, vis.Dx(), vis.Dy())
 }
 
+// copyNV12Direct copies the w x h bi-planar 4:2:0 picture yp, uv into dst's
+// Y and UV planes without splitting interleaved CbCr, reusing dst's slices
+// when they are large enough.
+func copyNV12Direct(dst *NV12, yp []byte, yPitch int, uv []byte, uvPitch int, w, h int, bt709, fullRange bool) {
+	dst.Width, dst.Height = w, h
+	dst.BT709, dst.FullRange = bt709, fullRange
+	if w <= 0 || h <= 0 {
+		dst.YStride, dst.UVStride = 0, 0
+		dst.Y = dst.Y[:0]
+		dst.UV = dst.UV[:0]
+		return
+	}
+	uvW := (w + 1) &^ 1
+	ch := (h + 1) / 2
+	dst.YStride, dst.UVStride = w, uvW
+	dst.Y = growBytes(dst.Y, w*h)
+	dst.UV = growBytes(dst.UV, uvW*ch)
+	if yPitch == w {
+		copy(dst.Y, yp[:w*h])
+	} else {
+		for y := range h {
+			copy(dst.Y[y*w:(y+1)*w], yp[y*yPitch:y*yPitch+w])
+		}
+	}
+	if uvPitch == uvW {
+		copy(dst.UV, uv[:uvW*ch])
+	} else {
+		for y := range ch {
+			copy(dst.UV[y*uvW:(y+1)*uvW], uv[y*uvPitch:y*uvPitch+uvW])
+		}
+	}
+}
+
+// copyNV12AreaDirect copies the area vis of the NV12 planes yp and uv, rows
+// pitch bytes apart, directly into dst without splitting CbCr.
+func copyNV12AreaDirect(dst *NV12, yp, uv []byte, pitch int, vis image.Rectangle, bt709, fullRange bool) {
+	if vis.Empty() {
+		copyNV12Direct(dst, nil, 0, nil, 0, 0, 0, bt709, fullRange)
+		return
+	}
+	copyNV12Direct(dst, yp[vis.Min.Y*pitch+vis.Min.X:], pitch, uv[vis.Min.Y/2*pitch+vis.Min.X&^1:], pitch, vis.Dx(), vis.Dy(), bt709, fullRange)
+}
+
 func growBytes(b []byte, n int) []byte {
 	if cap(b) < n {
 		return make([]byte, n)
@@ -290,4 +394,26 @@ func rgbaToRGBA(dst *image.RGBA, src []byte, pitch int) {
 	for y := range h {
 		copy(dst.Pix[y*dst.Stride:y*dst.Stride+rowBytes], src[y*pitch:y*pitch+rowBytes])
 	}
+}
+
+// ToRGBA converts n to RGBA, reusing dst when its bounds match
+// (0,0)-(Width,Height) or allocating a new *image.RGBA otherwise. It
+// returns nil if n is nil or has non-positive dimensions or invalid
+// plane buffers.
+func (n *NV12) ToRGBA(dst *image.RGBA) *image.RGBA {
+	if n == nil || n.Width <= 0 || n.Height <= 0 {
+		return nil
+	}
+	cw := (n.Width + 1) &^ 1
+	if n.YStride < n.Width || n.UVStride < cw ||
+		len(n.Y) < (n.Height-1)*n.YStride+n.Width ||
+		len(n.UV) < ((n.Height-1)/2)*n.UVStride+cw {
+		return nil
+	}
+	wantRect := image.Rect(0, 0, n.Width, n.Height)
+	if dst == nil || dst.Rect != wantRect {
+		dst = image.NewRGBA(wantRect)
+	}
+	nv12PlanesToRGBA(dst, n.Y, n.YStride, n.UV, n.UVStride, newYUV(n.BT709, n.FullRange))
+	return dst
 }

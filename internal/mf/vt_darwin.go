@@ -387,8 +387,10 @@ type vtDecoder struct {
 	// Active parameter sets (without Annex B start codes).
 	vps, sps, pps [][]byte
 	// Parameter sets currently baked into formatDesc.
-	activePS [][]byte
-	is444    bool
+	activePS   [][]byte
+	psPending  bool
+	is444      bool
+	session444 bool
 	// yuvOut: DecodeYUV uses the decoder, whose session then outputs 4:2:0
 	// in the range the SPS signals (fullRange), so VideoToolbox passes the
 	// samples through rather than converting them.
@@ -397,6 +399,7 @@ type vtDecoder struct {
 
 	formatDesc uintptr
 	session    uintptr
+	avccBuf    []byte
 
 	// Monotonic PTS counter for VideoToolbox (duplicate PTS is undefined
 	// in CMSampleBuffer); Frame.Time always carries the caller's t.
@@ -410,6 +413,7 @@ type vtDecoder struct {
 	cbFrames []Frame
 	cbErr    error
 	cbYUV    *YUV420       // DecodeYUV's destination; nil for RGBA
+	cbNV12   *NV12         // decodeNV12's destination; nil for RGBA
 	cbBuf    bool          // DecodeBuffer's: keep the pixel buffers
 	cbBufs   []PixelBuffer // retained by the callback for DecodeBuffer
 }
@@ -509,10 +513,23 @@ func (d *vtDecoder) DecodeYUV(au []byte, dst *YUV420) (bool, error) {
 	return len(frames) > 0, err
 }
 
+// decodeNV12 decodes au as Decode does and copies its picture into dst as
+// bi-planar 4:2:0 NV12.
+func (d *vtDecoder) decodeNV12(au []byte, dst *NV12) (bool, error) {
+	dst.Fallback = nil
+	d.cbMu.Lock()
+	d.cbNV12 = dst
+	d.cbMu.Unlock()
+	frames, err := d.Decode(au, 0, false)
+	d.cbMu.Lock()
+	d.cbNV12 = nil
+	d.cbMu.Unlock()
+	return len(frames) > 0, err
+}
+
 // DecodeBuffer decodes au as Decode does and returns its picture's pixel
 // buffer, retained, without copying its planes.
 func (d *vtDecoder) DecodeBuffer(au []byte) (PixelBuffer, bool, error) {
-	d.useYUV()
 	d.cbMu.Lock()
 	d.cbBuf = true
 	d.cbMu.Unlock()
@@ -547,12 +564,8 @@ func (d *vtDecoder) useYUV() {
 	}
 }
 
-func (d *vtDecoder) decodeUnit(nals [][]byte, t int64, hidden bool) ([]Frame, error) {
-	var (
-		newVPS, newSPS, newPPS [][]byte
-		vcl                    [][]byte
-		totalLen               int
-	)
+func (d *vtDecoder) scanNALs(nals [][]byte) (vcl [][]byte, totalLen int, psChanged bool) {
+	var newVPS, newSPS, newPPS [][]byte
 	for _, nal := range nals {
 		if len(nal) == 0 {
 			continue
@@ -589,7 +602,6 @@ func (d *vtDecoder) decodeUnit(nals [][]byte, t int64, hidden bool) ([]Frame, er
 		}
 	}
 
-	psChanged := false
 	if len(newVPS) > 0 {
 		d.vps = cloneNALs(newVPS)
 		psChanged = true
@@ -598,8 +610,8 @@ func (d *vtDecoder) decodeUnit(nals [][]byte, t int64, hidden bool) ([]Frame, er
 		d.sps = cloneNALs(newSPS)
 		psChanged = true
 		if d.codec == HEVC {
-			p := hevcProfile(newSPS[0])
-			d.is444 = p == ProfileHEVCMain444 || p == ProfileHEVCMain10444 || p == ProfileHEVCSCC
+			p, chroma := hevcSPS(newSPS[0])
+			d.is444 = chroma == 3 || p == ProfileHEVCMain444 || p == ProfileHEVCMain10444 || p == ProfileHEVCSCC
 		} else {
 			d.is444 = h264Profile(newSPS[0]) == ProfileH264Ext
 			d.fullRange = h264FullRange(newSPS[0])
@@ -609,8 +621,23 @@ func (d *vtDecoder) decodeUnit(nals [][]byte, t int64, hidden bool) ([]Frame, er
 		d.pps = cloneNALs(newPPS)
 		psChanged = true
 	}
+	if psChanged {
+		d.psPending = true
+	}
+	return vcl, totalLen, psChanged
+}
 
-	if psChanged || d.session == 0 {
+func (d *vtDecoder) decodeUnit(nals [][]byte, t int64, hidden bool) ([]Frame, error) {
+	vcl, totalLen, psChanged := d.scanNALs(nals)
+
+	if d.cbNV12 != nil || d.cbBuf {
+		if d.is444 {
+			return nil, ErrNotNV12
+		}
+		d.useYUV()
+	}
+
+	if psChanged || d.psPending || d.session == 0 {
 		if err := d.ensureSession(); err != nil {
 			return nil, err
 		}
@@ -621,7 +648,10 @@ func (d *vtDecoder) decodeUnit(nals [][]byte, t int64, hidden bool) ([]Frame, er
 	}
 
 	// Frame NAL units into 4-byte length-prefixed AVCC/HVCC sample data.
-	avcc := make([]byte, totalLen)
+	if cap(d.avccBuf) < totalLen {
+		d.avccBuf = make([]byte, totalLen)
+	}
+	avcc := d.avccBuf[:totalLen]
 	off := 0
 	for _, nal := range vcl {
 		binary.BigEndian.PutUint32(avcc[off:], uint32(len(nal)))
@@ -699,6 +729,7 @@ func (d *vtDecoder) ensureSession() error {
 		return nil
 	}
 	if d.session != 0 && equalNALs(ps, d.activePS) {
+		d.psPending = false
 		return nil
 	}
 
@@ -707,12 +738,13 @@ func (d *vtDecoder) ensureSession() error {
 		return err
 	}
 
-	if d.session != 0 && d.api.vtCanAcceptFormat(d.session, fd) {
+	if d.session != 0 && d.session444 == d.is444 && d.api.vtCanAcceptFormat(d.session, fd) {
 		if d.formatDesc != 0 {
 			d.api.cfRelease(d.formatDesc)
 		}
 		d.formatDesc = fd
 		d.activePS = cloneNALs(ps)
+		d.psPending = false
 		return nil
 	}
 
@@ -730,7 +762,9 @@ func (d *vtDecoder) ensureSession() error {
 
 	d.formatDesc = fd
 	d.session = session
+	d.session444 = d.is444
 	d.activePS = cloneNALs(ps)
+	d.psPending = false
 	d.info.Outputs = offered
 	return nil
 }
@@ -779,12 +813,12 @@ func (d *vtDecoder) createSession(fd uintptr) (uintptr, []string, error) {
 	// on DecodeHidden frames, with BGRA as universal fallback.
 	var fmts []uint32
 	switch {
+	case d.is444:
+		fmts = []uint32{cvPixFmt444f, cvPixFmt444v, cvPixFmt32BGRA}
 	case d.yuvOut && d.fullRange:
 		fmts = []uint32{cvPixFmt420f, cvPixFmt420v}
 	case d.yuvOut:
 		fmts = []uint32{cvPixFmt420v, cvPixFmt420f}
-	case d.is444:
-		fmts = []uint32{cvPixFmt444f, cvPixFmt444v, cvPixFmt32BGRA}
 	default:
 		fmts = []uint32{cvPixFmt420f, cvPixFmt420v, cvPixFmt32BGRA}
 	}
@@ -883,19 +917,21 @@ func vtOutputCallback(refCon, srcRefCon uintptr, status int32, infoFlags uint32,
 
 	frameTime := int64(srcRefCon)
 	d.cbMu.Lock()
-	yuv, keep := d.cbYUV, d.cbBuf
+	yuv, nv12, keep := d.cbYUV, d.cbNV12, d.cbBuf
 	d.cbMu.Unlock()
 	if keep {
 		// imageBuf is VideoToolbox's only during the call: retain it.
 		b, output, err := d.api.yuvBuffer(imageBuf)
 		d.cbMu.Lock()
+		if output != "" {
+			d.info.Output = output
+		}
 		if err != nil {
 			if d.cbErr == nil {
 				d.cbErr = err
 			}
 		} else {
 			d.api.cfRetain(imageBuf)
-			d.info.Output = output
 			d.cbBufs = append(d.cbBufs, b)
 			d.cbFrames = append(d.cbFrames, Frame{Time: frameTime})
 		}
@@ -904,16 +940,22 @@ func vtOutputCallback(refCon, srcRefCon uintptr, status int32, infoFlags uint32,
 	}
 	if yuv != nil {
 		output, err := d.extractYUV(imageBuf, yuv)
-		d.cbMu.Lock()
-		if err != nil {
-			if d.cbErr == nil {
-				d.cbErr = err
+		d.recordCBResult(frameTime, output, nil, err)
+		return
+	}
+	if nv12 != nil {
+		pixFmt := d.api.cvGetPixelFormat(imageBuf)
+		if pixFmt != cvPixFmt420v && pixFmt != cvPixFmt420f {
+			img, output, err := d.extractImage(imageBuf)
+			if err == nil {
+				nv12.Fallback = img
+				err = fmt.Errorf("%w: VideoToolbox gave %s, not 4:2:0 YCbCr", ErrNotNV12, output)
 			}
-		} else {
-			d.info.Output = output
-			d.cbFrames = append(d.cbFrames, Frame{Time: frameTime})
+			d.recordCBResult(frameTime, output, nil, err)
+			return
 		}
-		d.cbMu.Unlock()
+		output, err := d.extractNV12(imageBuf, nv12)
+		d.recordCBResult(frameTime, output, nil, err)
 		return
 	}
 	if d.hidden.Load() {
@@ -924,13 +966,19 @@ func vtOutputCallback(refCon, srcRefCon uintptr, status int32, infoFlags uint32,
 	}
 
 	img, output, err := d.extractImage(imageBuf)
+	d.recordCBResult(frameTime, output, img, err)
+}
+
+func (d *vtDecoder) recordCBResult(frameTime int64, output string, img *image.RGBA, err error) {
 	d.cbMu.Lock()
+	if output != "" {
+		d.info.Output = output
+	}
 	if err != nil {
 		if d.cbErr == nil {
 			d.cbErr = err
 		}
 	} else {
-		d.info.Output = output
 		d.cbFrames = append(d.cbFrames, Frame{RGBA: img, Time: frameTime})
 	}
 	d.cbMu.Unlock()
@@ -1010,25 +1058,38 @@ func (d *vtDecoder) extractYUV(pixelBuf uintptr, dst *YUV420) (string, error) {
 	return d.api.readYUV(pixelBuf, dst)
 }
 
+// extractNV12 copies a 4:2:0 pixel buffer's planes into dst as NV12.
+func (d *vtDecoder) extractNV12(pixelBuf uintptr, dst *NV12) (string, error) {
+	return d.api.withNV12Planes(pixelBuf, func(yp []byte, yPitch int, uv []byte, uvPitch int, w, h int, pixFmt uint32) {
+		copyNV12Direct(dst, yp, yPitch, uv, uvPitch, w, h, d.isBT709(pixelBuf), pixFmt == cvPixFmt420f)
+	})
+}
+
 // yuvBuffer checks that pixelBuf holds a 4:2:0 picture, bi-planar, and
 // returns it as a PixelBuffer, not retained, with its pixel format.
 func (a *vtAPI) yuvBuffer(pixelBuf uintptr) (PixelBuffer, string, error) {
 	pixFmt := a.cvGetPixelFormat(pixelBuf)
 	name := vtFourCC(pixFmt)
 	if pixFmt != cvPixFmt420v && pixFmt != cvPixFmt420f {
-		return PixelBuffer{}, name, fmt.Errorf("mf: VideoToolbox gave %s, not 4:2:0 YCbCr", name)
+		return PixelBuffer{}, name, fmt.Errorf("%w: VideoToolbox gave %s, not 4:2:0 YCbCr", ErrNotNV12, name)
 	}
 	w := int(a.cvGetWidth(pixelBuf))
 	h := int(a.cvGetHeight(pixelBuf))
 	if w <= 0 || h <= 0 || !a.cvIsPlanar(pixelBuf) || a.cvGetPlaneCount(pixelBuf) < 2 {
 		return PixelBuffer{}, name, fmt.Errorf("mf: invalid %s buffer %dx%d", name, w, h)
 	}
-	return PixelBuffer{Ref: pixelBuf, Width: w, Height: h}, name, nil
+	return PixelBuffer{
+		Ref:       pixelBuf,
+		Width:     w,
+		Height:    h,
+		BT709:     a.isBT709(pixelBuf),
+		FullRange: pixFmt == cvPixFmt420f,
+	}, name, nil
 }
 
-// readYUV copies a 4:2:0 pixel buffer's planes into dst, locked for
-// reading meanwhile.
-func (a *vtAPI) readYUV(pixelBuf uintptr, dst *YUV420) (string, error) {
+// withNV12Planes locks pixelBuf for reading, checks that it is 4:2:0 NV12,
+// and hands its Y and interleaved CbCr plane slices to fn.
+func (a *vtAPI) withNV12Planes(pixelBuf uintptr, fn func(yp []byte, yPitch int, uv []byte, uvPitch int, w, h int, pixFmt uint32)) (string, error) {
 	if rc := a.cvLockBase(pixelBuf, cvPixelBufferLockReadOnly); rc != 0 {
 		return "", fmt.Errorf("mf: CVPixelBufferLockBaseAddress failed (%d)", rc)
 	}
@@ -1050,17 +1111,29 @@ func (a *vtAPI) readYUV(pixelBuf uintptr, dst *YUV420) (string, error) {
 	}
 	yp := unsafe.Slice((*byte)(vtNative(yBase)), yPitch*yH)
 	uv := unsafe.Slice((*byte)(vtNative(uvBase)), uvPitch*uvH)
-	copyNV12(dst, yp, yPitch, uv, uvPitch, w, h)
+	fn(yp, yPitch, uv, uvPitch, w, h, a.cvGetPixelFormat(pixelBuf))
 	return name, nil
 }
 
+// readYUV copies a 4:2:0 pixel buffer's planes into dst, locked for
+// reading meanwhile.
+func (a *vtAPI) readYUV(pixelBuf uintptr, dst *YUV420) (string, error) {
+	return a.withNV12Planes(pixelBuf, func(yp []byte, yPitch int, uv []byte, uvPitch int, w, h int, _ uint32) {
+		copyNV12(dst, yp, yPitch, uv, uvPitch, w, h)
+	})
+}
+
 func (d *vtDecoder) isBT709(pixelBuf uintptr) bool {
-	att := d.api.cvCopyAttachment(pixelBuf, d.api.keyYCbCrMatrix, nil)
+	return d.api.isBT709(pixelBuf)
+}
+
+func (a *vtAPI) isBT709(pixelBuf uintptr) bool {
+	att := a.cvCopyAttachment(pixelBuf, a.keyYCbCrMatrix, nil)
 	if att == 0 {
 		return true // Mac ARD defaults to BT.709
 	}
-	defer d.api.cfRelease(att)
-	if d.api.cfEqual(att, d.api.matrixITU601) {
+	defer a.cfRelease(att)
+	if a.cfEqual(att, a.matrixITU601) {
 		return false
 	}
 	return true

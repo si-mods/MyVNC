@@ -133,6 +133,12 @@ func (f *RateFeedback) Received(ssrc, timestamp uint32, at time.Time) {
 	if ssrc != f.ssrc {
 		*f = RateFeedback{epoch: f.epoch, ssrc: ssrc, lastSR: f.lastSR}
 	}
+	f.Observe(timestamp, at)
+}
+
+// Observe notes an authentic picture packet on a leg without resetting when
+// multiple band SSRCs interleave.
+func (f *RateFeedback) Observe(timestamp uint32, at time.Time) {
 	f.have, f.lastTS, f.lastAt = true, timestamp, at
 	f.received++
 	f.delay.sample(timestamp, at)

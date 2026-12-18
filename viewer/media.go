@@ -24,6 +24,26 @@ type videoDecoder interface {
 	Close()
 }
 
+// bufferVideoDecoder is an optional videoDecoder extension (macOS VideoToolbox)
+// that returns a GPU-backed pixel buffer without copying planes to CPU memory.
+type bufferVideoDecoder interface {
+	DecodeBuffer(annexB []byte) (mf.PixelBuffer, bool, error)
+}
+
+// nv12VideoDecoder is an optional videoDecoder extension that writes decoded
+// 4:2:0 NV12 planes directly into dst without converting to RGBA.
+type nv12VideoDecoder interface {
+	DecodeNV12(annexB []byte, dst *mf.NV12) (bool, error)
+}
+
+// pixelBuffers, releasePixelBuffer, and readPixelBuffer default to package mf;
+// tests replace them to exercise direct-presentation paths on any OS.
+var (
+	pixelBuffers       = mf.PixelBuffers
+	releasePixelBuffer = mf.ReleasePixelBuffer
+	readPixelBuffer    = mf.ReadPixelBuffer
+)
+
 // newVideoDecoder opens a decoder for a codec; tests replace it.
 var newVideoDecoder = func(c media.Codec, m mf.Mode) (videoDecoder, error) {
 	mc := mf.HEVC
@@ -104,10 +124,16 @@ type videoPipe struct {
 	maxFPS   int       // display cap, 0 for the stream's rate
 	lastShow time.Time // when the last picture was shown
 	keyframe func()    // asks the Mac for a keyframe
-	// show has a decoded picture, how it came and the decoder
-	show    func(img *image.RGBA, how string, dec mf.Info)
-	noCodec func(error) // nothing decodes the codec: give up
-	n       *counters   // the session's, for the statistics overlay
+	// show has a decoded picture, how it came and the decoder, returning
+	// whether it was accepted for display.
+	show       func(img *image.RGBA, how string, dec mf.Info) bool
+	showBuffer func(buf mf.PixelBuffer, how string, dec mf.Info)
+	showNV12   func(img *mf.NV12, how string, dec mf.Info) bool
+	rotated    func() bool
+	nv12Ring   [3]mf.NV12
+	nv12Idx    int
+	noCodec    func(error) // nothing decodes the codec: give up
+	n          *counters   // the session's, for the statistics overlay
 
 	winBytes int64  // mediaBytes at the window's start
 	fellBack string // why the GPU was given up mid-stream; run's goroutine
@@ -142,13 +168,33 @@ type videoPipe struct {
 	streamStats func() *media.Stats // the session's MediaStream().Stats(); replaced by tests
 }
 
+type videoHooks struct {
+	showRGBA   func(img *image.RGBA, how string, dec mf.Info) bool
+	showBuffer func(buf mf.PixelBuffer, how string, dec mf.Info)
+	showNV12   func(img *mf.NV12, how string, dec mf.Info) bool
+	rotated    func() bool
+}
+
 func newVideoPipe(m mf.Mode, maxFPS int, keyframe func(), show func(*image.RGBA, string, mf.Info), noCodec func(error), setCap func(kbps int), limitFPS func(), n *counters) *videoPipe {
 	return newVideoPipeWithHeartbeat(m, maxFPS, keyframe, show, noCodec, setCap, limitFPS, n, nil, nil)
 }
 
 func newVideoPipeWithHeartbeat(m mf.Mode, maxFPS int, keyframe func(), show func(*image.RGBA, string, mf.Info), noCodec func(error), setCap func(kbps int), limitFPS func(), n *counters, log *slog.Logger, streamStats func() *media.Stats) *videoPipe {
+	return newVideoPipeWithHooks(m, maxFPS, keyframe, show, videoHooks{}, noCodec, setCap, limitFPS, n, log, streamStats)
+}
+
+func newVideoPipeWithHooks(m mf.Mode, maxFPS int, keyframe func(), show func(*image.RGBA, string, mf.Info), hooks videoHooks, noCodec func(error), setCap func(kbps int), limitFPS func(), n *counters, log *slog.Logger, streamStats func() *media.Stats) *videoPipe {
+	showRGBA := hooks.showRGBA
+	if showRGBA == nil && show != nil {
+		showRGBA = func(img *image.RGBA, how string, dec mf.Info) bool {
+			show(img, how, dec)
+			return true
+		}
+	}
 	p := &videoPipe{units: make(chan *media.Unit, videoQueue), done: make(chan struct{}), mode: m,
-		maxFPS: maxFPS, keyframe: keyframe, show: show, noCodec: noCodec, n: n, log: log, streamStats: streamStats}
+		maxFPS: maxFPS, keyframe: keyframe, show: showRGBA,
+		showBuffer: hooks.showBuffer, showNV12: hooks.showNV12, rotated: hooks.rotated,
+		noCodec: noCodec, n: n, log: log, streamStats: streamStats}
 	p.setCap = setCap
 	p.lim.set = func(kbps int) {
 		n.mediaCapKbps.Store(int64(kbps))
@@ -288,6 +334,7 @@ func (p *videoPipe) heartbeat(st *media.Stats) {
 func (p *videoPipe) run() {
 	var dec videoDecoder
 	var codec media.Codec
+	var nonNV12 bool
 	var t int64
 	var hw hwHealth // of dec
 	tick := time.NewTicker(time.Second)
@@ -316,6 +363,7 @@ func (p *videoPipe) run() {
 			// start over from a keyframe.
 			dec.Close()
 			dec = nil
+			nonNV12 = false
 			p.keyframe()
 			continue
 		}
@@ -334,7 +382,7 @@ func (p *videoPipe) run() {
 				p.keyframe()
 				continue
 			}
-			dec, codec = d, u.Codec
+			dec, codec, nonNV12 = d, u.Codec, false
 			hw = hwHealth{}
 		}
 		depth := len(p.units)
@@ -343,7 +391,21 @@ func (p *videoPipe) run() {
 		var err error
 		start := time.Now()
 		if u.BandSizes != nil { // a compound picture: one bitstream per band
-			img, info, derr := p.bands.decode(u, t, p.mode)
+			var (
+				img  *image.RGBA
+				info mf.Info
+				derr error
+			)
+			if depth >= unseenBehind {
+				var n int
+				n, derr = p.bands.decodeHidden(u, t, p.mode)
+				p.n.mediaDecoded.Add(int64(n))
+			} else {
+				img, info, derr = p.bands.decode(u, t, p.mode)
+				if img != nil {
+					p.n.mediaDecoded.Add(1)
+				}
+			}
 			took := time.Since(start)
 			p.n.mediaDecodeNs.Add(int64(took))
 			p.win.decoded++
@@ -359,18 +421,75 @@ func (p *videoPipe) run() {
 				continue
 			}
 			hw.ok(u.Key)
-			if img != nil {
-				p.showFrame(img, codec, info)
+			if img != nil && p.showFrame(img, codec, info) {
+				p.bands.advance()
 			}
 			continue
 		}
+		var shownDirect bool
 		if depth >= unseenBehind {
 			var n int
 			n, err = dec.DecodeHidden(u.AnnexB(), t)
 			p.n.mediaDecoded.Add(int64(n))
 		} else {
-			frames, err = dec.Decode(u.AnnexB(), t)
-			p.n.mediaDecoded.Add(int64(len(frames)))
+			au := u.AnnexB()
+			isRotated := p.rotated != nil && p.rotated()
+			if !nonNV12 && !isRotated {
+				if pixelBuffers && p.showBuffer != nil {
+					if bd, ok := dec.(bufferVideoDecoder); ok {
+						buf, got, berr := bd.DecodeBuffer(au)
+						if errors.Is(berr, mf.ErrNotNV12) || errors.Is(berr, mf.ErrNoPixelBuffer) || errors.Is(berr, mf.ErrNoYUV) {
+							nonNV12 = true
+						} else {
+							shownDirect = true
+							err = berr
+							if err == nil && got {
+								p.n.mediaDecoded.Add(1)
+								info, allow := p.allowShow(dec.Info())
+								if !allow {
+									releasePixelBuffer(buf.Ref)
+								} else {
+									p.showBuffer(buf, mediaMode(codec, info.Output, image.Rect(0, 0, buf.Width, buf.Height)), info)
+								}
+							} else if buf.Ref != 0 {
+								releasePixelBuffer(buf.Ref)
+							}
+						}
+					}
+				} else if !pixelBuffers && p.showNV12 != nil {
+					if nd, ok := dec.(nv12VideoDecoder); ok {
+						dst := &p.nv12Ring[p.nv12Idx]
+						got, nerr := nd.DecodeNV12(au, dst)
+						if errors.Is(nerr, mf.ErrNotNV12) || errors.Is(nerr, mf.ErrNoYUV) || errors.Is(nerr, mf.ErrNoPixelBuffer) {
+							nonNV12 = true
+							if errors.Is(nerr, mf.ErrNotNV12) && dst.Fallback != nil {
+								fb := dst.Fallback
+								dst.Fallback = nil
+								shownDirect = true
+								p.n.mediaDecoded.Add(1)
+								frames = []mf.Frame{{RGBA: fb, Time: t}}
+							} else {
+								dst.Fallback = nil
+							}
+						} else {
+							dst.Fallback = nil
+							shownDirect = true
+							err = nerr
+							if err == nil && got {
+								p.n.mediaDecoded.Add(1)
+								info, allow := p.allowShow(dec.Info())
+								if allow && p.showNV12(dst, mediaMode(codec, info.Output, image.Rect(0, 0, dst.Width, dst.Height)), info) {
+									p.nv12Idx = (p.nv12Idx + 1) % len(p.nv12Ring)
+								}
+							}
+						}
+					}
+				}
+			}
+			if !shownDirect {
+				frames, err = dec.Decode(au, t)
+				p.n.mediaDecoded.Add(int64(len(frames)))
+			}
 		}
 		took := time.Since(start)
 		p.n.mediaDecodeNs.Add(int64(took))
@@ -386,6 +505,7 @@ func (p *videoPipe) run() {
 				p.mode = mf.Software
 				dec.Close()
 				dec = nil
+				nonNV12 = false
 				continue
 			}
 		} else {
@@ -398,20 +518,31 @@ func (p *videoPipe) run() {
 	}
 }
 
-// showFrame records a decoded picture, applies the display FPS cap,
-// attaches any mid-stream fallback reason, and hands it to show.
-func (p *videoPipe) showFrame(img *image.RGBA, codec media.Codec, info mf.Info) {
+// allowShow records a decoded picture, applies the display FPS cap, and
+// attaches any mid-stream fallback reason to info.
+func (p *videoPipe) allowShow(info mf.Info) (mf.Info, bool) {
 	p.lastPic.Store(time.Now().UnixNano())
 	if fps := p.showCap(); fps > 0 {
 		if gap := time.Second / time.Duration(fps); time.Since(p.lastShow) < gap {
-			return // decoded for its references, not shown
+			return info, false // decoded for its references, not shown
 		}
 		p.lastShow = time.Now()
 	}
 	if p.fellBack != "" && info.Fallback == "" {
 		info.Fallback = p.fellBack
 	}
-	p.show(img, mediaMode(codec, info.Output, img.Rect), info)
+	return info, true
+}
+
+// showFrame records a decoded picture, applies the display FPS cap,
+// attaches any mid-stream fallback reason, and hands it to show. It reports
+// whether the frame was accepted for display.
+func (p *videoPipe) showFrame(img *image.RGBA, codec media.Codec, info mf.Info) bool {
+	info, ok := p.allowShow(info)
+	if !ok || p.show == nil {
+		return false
+	}
+	return p.show(img, mediaMode(codec, info.Output, img.Rect), info)
 }
 
 // mediaMode says how the pictures come, as "HEVC 4:4:4 1920×1080".

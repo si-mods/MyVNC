@@ -179,7 +179,8 @@ func (t *testTester) ChooseMenuItem(label string) error {
 func newTestApp(t *testing.T) *testApp {
 	a := &testApp{app: newApp(t.TempDir()), t: t, posted: make(chan func(), 1000)}
 	a.secrets = memSecrets{}
-	a.post = func(f func()) { a.posted <- f }
+	a.post = func(f func()) { a.posted <- func() { f(); a.bump() } }
+	a.postFrame = func(f func()) { a.posted <- func() { f(); a.bumpFrame() } }
 	a.tt = &testTester{ui.NewTester(a.view, 800, 600), a.app}
 	a.tt.Frame()
 	return a

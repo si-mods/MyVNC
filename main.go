@@ -124,6 +124,8 @@ func withoutSliders(s settingsSnapshot) settingsSnapshot {
 type app struct {
 	// rev counts the changes of the state the view shows (bump).
 	rev *ui.Signal[int]
+	// frameRev counts remote frames presented to the session canvas (bumpFrame).
+	frameRev *ui.Signal[int]
 
 	dir   string // where config.json and known_hosts.json live
 	cfg   viewer.Config
@@ -202,6 +204,7 @@ type app struct {
 
 	// Platform hooks; nil in tests but post.
 	post          func(func())
+	postFrame     func(func())
 	win           *mygo.Window
 	kb            *keymap.Keyboard
 	sc            *keymap.Shortcuts
@@ -246,7 +249,7 @@ func newApp(dir string) *app {
 		log: slog.New(slog.DiscardHandler), focused: true,
 		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{},
 		wheelNow: time.Now, proto: viewer.SchemeVNC, auth: viewer.AuthAuto,
-		secrets: mygo.Secrets, rev: ui.NewSignal(0),
+		secrets: mygo.Secrets, rev: ui.NewSignal(0), frameRev: ui.NewSignal(0),
 	}
 	a.initTouch()
 	cfg, err := viewer.LoadConfig(filepath.Join(dir, "config.json"))
@@ -590,6 +593,8 @@ func main() {
 		a.win = win
 		// What a connection posts changes the state the view shows.
 		a.post = func(f func()) { win.Update(func() { f(); a.bump() }) }
+		// Remote frames only repaint the session canvas unless size or media changes.
+		a.postFrame = func(f func()) { win.Update(func() { f(); a.bumpFrame() }) }
 		if shotPath != "" {
 			go takeShot(a, win, shotPath, start != "")
 		}

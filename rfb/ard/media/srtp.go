@@ -51,11 +51,14 @@ func deriveKey(master, salt []byte, label byte, n int) []byte {
 }
 
 // sessionKeys are one direction's keys for SRTP (labels 0-2) or SRTCP
-// (labels 3-5).
+// (labels 3-5). Not safe for concurrent use.
 type sessionKeys struct {
-	block cipher.Block
-	mac   hash.Hash
-	salt  [14]byte
+	block  cipher.Block
+	mac    hash.Hash
+	salt   [14]byte
+	tagBuf [sha1.Size]byte
+	rocBuf [4]byte
+	ivBuf  [16]byte
 }
 
 func newSessionKeys(m *MasterKey, base byte) *sessionKeys {
@@ -70,14 +73,14 @@ func newSessionKeys(m *MasterKey, base byte) *sessionKeys {
 // xor encrypts or decrypts data in place: counter (salt XOR ssrc<<64 XOR
 // index<<16), RFC 3711 §4.1.1.
 func (k *sessionKeys) xor(ssrc uint32, index uint64, data []byte) {
-	var iv [16]byte
-	binary.BigEndian.PutUint32(iv[4:], ssrc)
-	binary.BigEndian.PutUint16(iv[8:], uint16(index>>32))
-	binary.BigEndian.PutUint32(iv[10:], uint32(index))
+	k.ivBuf = [16]byte{}
+	binary.BigEndian.PutUint32(k.ivBuf[4:], ssrc)
+	binary.BigEndian.PutUint16(k.ivBuf[8:], uint16(index>>32))
+	binary.BigEndian.PutUint32(k.ivBuf[10:], uint32(index))
 	for i, b := range k.salt {
-		iv[i] ^= b
+		k.ivBuf[i] ^= b
 	}
-	cipher.NewCTR(k.block, iv[:]).XORKeyStream(data, data)
+	cipher.NewCTR(k.block, k.ivBuf[:]).XORKeyStream(data, data)
 }
 
 func (k *sessionKeys) tag(parts ...[]byte) []byte {
@@ -85,7 +88,7 @@ func (k *sessionKeys) tag(parts ...[]byte) []byte {
 	for _, p := range parts {
 		k.mac.Write(p)
 	}
-	return k.mac.Sum(nil)[:TagLen]
+	return k.mac.Sum(k.tagBuf[:0])[:TagLen]
 }
 
 // RTPHeader is a parsed RTP header; Payload is the [start, end) range of
@@ -245,9 +248,8 @@ func (r *SRTPReceiver) Unprotect(data []byte) (RTPHeader, error) {
 	if !ok {
 		return h, ErrStale
 	}
-	var rocBuf [4]byte
-	binary.BigEndian.PutUint32(rocBuf[:], roc)
-	if subtle.ConstantTimeCompare(r.keys.tag(data[:end], rocBuf[:]), data[end:]) != 1 {
+	binary.BigEndian.PutUint32(r.keys.rocBuf[:], roc)
+	if subtle.ConstantTimeCompare(r.keys.tag(data[:end], r.keys.rocBuf[:]), data[end:]) != 1 {
 		return h, ErrForged
 	}
 	index := uint64(roc)<<16 | uint64(h.Sequence)
@@ -300,7 +302,8 @@ func NewSRTCPSender(m *MasterKey) *SRTCPSender { return &SRTCPSender{keys: newSe
 // Protect returns report (at least 8 bytes) as an SRTCP packet.
 func (s *SRTCPSender) Protect(report []byte) []byte {
 	ssrc := binary.BigEndian.Uint32(report[4:])
-	out := append([]byte(nil), report...)
+	out := make([]byte, len(report), len(report)+4+TagLen)
+	copy(out, report)
 	s.keys.xor(ssrc, uint64(s.index), out[8:])
 	out = binary.BigEndian.AppendUint32(out, 0x80000000|s.index)
 	out = append(out, s.keys.tag(out)...)
