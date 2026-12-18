@@ -164,14 +164,11 @@ type Stream struct {
 	sinceKey int    // pictures since the last key picture, for GOP
 	lossAt   time.Time
 
-	// frame tracking from Apple's media-control extension: the frame in
-	// flight and the last one that ended damaged, reported once.
-	framePackets, frameSeq uint16
-	frameTS                uint32
-	frameLost              uint16 // packets of the frame in flight that never came
-	frameSeen              bool
-	damage                 *frameDamage // nil when none pending
-	fir                    firState
+	// frame tracking from Apple's media-control extension: each SSRC tracks
+	// its own frame in flight, and the last one that ended damaged is
+	// reported once.
+	damage *frameDamage // nil when none pending
+	fir    firState
 	// bands is the compound depacketizer when the Mac spreads pictures
 	// over several SSRCs; nil while one band is enough. bandN is the
 	// answer's Tiles; loop reads both between packets.
@@ -182,6 +179,7 @@ type Stream struct {
 
 // frameDamage is a frame that ended with packets missing.
 type frameDamage struct {
+	ssrc  uint32
 	ts    uint32
 	seq   uint16
 	total uint16
@@ -474,6 +472,12 @@ type videoSource struct {
 	nacks    nackState
 	feedback *RateFeedback
 	lastSeen time.Time
+
+	framePackets uint16
+	frameSeq     uint16
+	frameTS      uint32
+	frameLost    uint16 // packets of the frame in flight that never came
+	frameSeen    bool
 }
 
 func (s *Stream) loop(audioIn, videoIn <-chan *[]byte) {
@@ -547,7 +551,7 @@ func (s *Stream) loop(audioIn, videoIn <-chan *[]byte) {
 			for _, ssrc := range ssrcs {
 				src := sources[ssrc]
 				for _, pkt := range src.order.Expire() {
-					s.packetize(pkt, &owed, &unacked)
+					s.packetize(src, pkt, &owed, &unacked)
 				}
 				src.nacks.add(now, src.order.Gaps())
 				due := src.nacks.send(now)
@@ -662,9 +666,9 @@ func (s *Stream) loop(audioIn, videoIn <-chan *[]byte) {
 				} else {
 					src.lastSeq, src.haveSeq = h.Sequence, true
 				}
-				s.trackFrame(h)
+				s.trackFrame(src, h)
 				for _, pkt := range src.order.push(h, d[h.Payload[0]:h.Payload[1]]) {
-					s.packetize(pkt, &owed, &unacked)
+					s.packetize(src, pkt, &owed, &unacked)
 				}
 				src.feedback.NoteReorder(src.order.Waiting())
 				totalLate, totalMissing := retiredLate, retiredMissing
@@ -688,7 +692,11 @@ func (s *Stream) loop(audioIn, videoIn <-chan *[]byte) {
 		if owed != askNone && mediaSSRC != 0 && time.Since(asked) >= keyframeInterval {
 			asked = time.Now()
 			if d := s.takeDamage(); d != nil && d.lost <= 255 && d.total <= 255 {
-				send(s.video, videoOut.Protect(FrameLoss(sec.VideoSSRC, mediaSSRC, FrameLossInfo{
+				targetSSRC := d.ssrc
+				if targetSSRC == 0 {
+					targetSSRC = mediaSSRC
+				}
+				send(s.video, videoOut.Protect(FrameLoss(sec.VideoSSRC, targetSSRC, FrameLossInfo{
 					FrameRTPTimestamp: d.ts,
 					FrameSeq:          d.seq,
 					PacketCount:       uint8(d.total),
@@ -713,7 +721,7 @@ func (s *Stream) loop(audioIn, videoIn <-chan *[]byte) {
 
 // packetize hands one in-order picture packet to the compound depacketizer,
 // a whole unit on to OnUnit, and notes what to acknowledge or ask for.
-func (s *Stream) packetize(p orderedPacket, owed *ask, unacked **uint32) {
+func (s *Stream) packetize(src *videoSource, p orderedPacket, owed *ask, unacked **uint32) {
 	s.mu.Lock()
 	dn := s.bandN
 	s.mu.Unlock()
@@ -762,7 +770,7 @@ func (s *Stream) packetize(p orderedPacket, owed *ask, unacked **uint32) {
 			s.lossAt = time.Now()
 		}
 		s.mu.Unlock()
-		s.frameMisses(1)
+		s.frameMisses(src, 1)
 		a := askKeyframe
 		if c.resumesAtRefresh() {
 			a = askRefresh
@@ -772,25 +780,35 @@ func (s *Stream) packetize(p orderedPacket, owed *ask, unacked **uint32) {
 }
 
 // trackFrame follows the frame in flight through Apple's media-control
-// extension: a packet carrying a frame sequence number closes the previous
-// frame, a damaged one is recorded once for a type-6 frame-loss report.
-func (s *Stream) trackFrame(h RTPHeader) {
-	if !h.HasFrameExt {
+// extension per SSRC: a packet carrying a frame sequence number closes the
+// previous frame on that SSRC, and a damaged one is recorded once for a
+// type-6 frame-loss report.
+func (s *Stream) trackFrame(src *videoSource, h RTPHeader) {
+	if !h.HasFrameExt || src == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.frameSeen && s.damage == nil && s.frameLost > 0 {
-		s.damage = &frameDamage{ts: s.frameTS, seq: s.frameSeq, total: s.framePackets, lost: s.frameLost}
+	if src.frameSeen && s.damage == nil && src.frameLost > 0 {
+		s.damage = &frameDamage{
+			ssrc:  src.ssrc,
+			ts:    src.frameTS,
+			seq:   src.frameSeq,
+			total: src.framePackets,
+			lost:  src.frameLost,
+		}
 	}
-	s.framePackets, s.frameSeq, s.frameTS, s.frameSeen = h.FramePackets, h.FrameSeq, h.Timestamp, true
-	s.frameLost = 0
+	src.framePackets, src.frameSeq, src.frameTS, src.frameSeen = h.FramePackets, h.FrameSeq, h.Timestamp, true
+	src.frameLost = 0
 }
 
-// frameMisses notes packets of the frame in flight that did not arrive.
-func (s *Stream) frameMisses(n int) {
+// frameMisses notes packets of the frame in flight on src that did not arrive.
+func (s *Stream) frameMisses(src *videoSource, n int) {
+	if src == nil {
+		return
+	}
 	s.mu.Lock()
-	s.frameLost += uint16(n)
+	src.frameLost += uint16(n)
 	s.mu.Unlock()
 }
 

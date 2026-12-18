@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -598,5 +599,210 @@ func TestIsHEVC444(t *testing.T) {
 	}
 	if !isHEVC444(ard444) {
 		t.Fatal("ard444.h265 not detected as 4:4:4")
+	}
+}
+
+func extractHEVCSPS(t *testing.T, annexB []byte) []byte {
+	t.Helper()
+	for i := 0; i+3 < len(annexB); i++ {
+		if annexB[i] == 0 && annexB[i+1] == 0 && annexB[i+2] == 1 {
+			s := i + 3
+			if (annexB[s]>>1)&0x3f == 33 {
+				end := nextStartCode(annexB, s)
+				return bytes.Clone(annexB[s:end])
+			}
+		}
+	}
+	t.Fatal("no HEVC SPS found in clip")
+	return nil
+}
+
+func TestIsHEVC444BoundsAndVCLStop(t *testing.T) {
+	red420, err := os.ReadFile("testdata/red420.h265")
+	if err != nil {
+		t.Fatal(err)
+	}
+	red444, err := os.ReadFile("testdata/red444.h265")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sps420 := extractHEVCSPS(t, red420)
+	sps444NAL := extractHEVCSPS(t, red444)
+
+	// Large IDR payload containing emulation-prevention triplets (00 00 03 01).
+	const idrSize = 256 * 1024
+	idrPayload := make([]byte, idrSize)
+	for i := 0; i+4 <= len(idrPayload); i += 4 {
+		idrPayload[i], idrPayload[i+1], idrPayload[i+2], idrPayload[i+3] = 0x00, 0x00, 0x03, 0x01
+	}
+
+	// 1. VCL NAL before a 4:4:4 SPS stops scanning immediately with 0 allocations.
+	pFrame := make([]byte, 0, 5+idrSize+4+len(sps444NAL))
+	pFrame = append(pFrame, 0, 0, 1, 0x02, 0x01) // TRAIL_R (t=1 < 32)
+	pFrame = append(pFrame, idrPayload...)
+	pFrame = append(pFrame, 0, 0, 0, 1)
+	pFrame = append(pFrame, sps444NAL...)
+	if isHEVC444(pFrame) {
+		t.Fatal("isHEVC444 did not stop at first VCL NAL (P-frame)")
+	}
+	if allocs := testing.AllocsPerRun(50, func() {
+		if isHEVC444(pFrame) {
+			t.Fatal("unexpected 4:4:4")
+		}
+	}); allocs != 0 {
+		t.Fatalf("P-frame VCL stop allocated %v times, want 0", allocs)
+	}
+
+	// IDR VCL NAL (t=19 < 32) before 4:4:4 SPS also stops scanning.
+	idrFirst := append([]byte{0, 0, 1, 0x26, 0x01, 0xaa}, 0, 0, 0, 1)
+	idrFirst = append(idrFirst, sps444NAL...)
+	if isHEVC444(idrFirst) {
+		t.Fatal("isHEVC444 did not stop at first VCL NAL (IDR)")
+	}
+
+	// 2. 4:2:0 SPS followed by PPS and 256 KiB IDR slice: SPS slice must be
+	// bounded before PPS/IDR so newBits does not allocate/unescape idrPayload.
+	au420 := make([]byte, 0, 4+len(sps420)+7+4+2+idrSize)
+	au420 = append(au420, 0, 0, 0, 1)
+	au420 = append(au420, sps420...)
+	au420 = append(au420, 0, 0, 0, 1, 0x44, 0x01, 0xc0) // PPS (t=34)
+	au420 = append(au420, 0, 0, 0, 1, 0x26, 0x01)       // IDR (t=19)
+	au420 = append(au420, idrPayload...)
+	if isHEVC444(au420) {
+		t.Fatal("4:2:0 keyframe with trailing IDR detected as 4:4:4")
+	}
+	res420 := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if isHEVC444(au420) {
+				b.Fatal("unexpected 4:4:4")
+			}
+		}
+	})
+	if got := res420.AllocedBytesPerOp(); got >= 1024 {
+		t.Fatalf("isHEVC444 allocated %d bytes/op on 4:2:0 keyframe, want < 1024 (bounded SPS)", got)
+	}
+
+	// 3. 4:4:4 SPS followed by 3-byte start code + 256 KiB IDR slice: returns true
+	// and stays bounded.
+	au444 := make([]byte, 0, 3+len(sps444NAL)+6+3+2+idrSize)
+	au444 = append(au444, 0, 0, 1)
+	au444 = append(au444, sps444NAL...)
+	au444 = append(au444, 0, 0, 1, 0x44, 0x01, 0xc0)
+	au444 = append(au444, 0, 0, 1, 0x26, 0x01)
+	au444 = append(au444, idrPayload...)
+	if !isHEVC444(au444) {
+		t.Fatal("4:4:4 keyframe with trailing IDR not detected")
+	}
+	res444 := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if !isHEVC444(au444) {
+				b.Fatal("expected 4:4:4")
+			}
+		}
+	})
+	if got := res444.AllocedBytesPerOp(); got >= 1024 {
+		t.Fatalf("isHEVC444 allocated %d bytes/op on 4:4:4 keyframe, want < 1024 (bounded SPS)", got)
+	}
+
+	// 4. 4:4:4 SPS as the final NAL in au (no trailing start code).
+	spsOnly := append([]byte{0, 0, 0, 1}, sps444NAL...)
+	if !isHEVC444(spsOnly) {
+		t.Fatal("4:4:4 SPS-only unit not detected")
+	}
+}
+
+type stallNV12Fake struct {
+	fake
+	stall bool
+	calls *int
+}
+
+func (f *stallNV12Fake) decodeNV12(au []byte, dst *NV12) (bool, error) {
+	*f.calls++
+	*f.log = append(*f.log, "decodeNV12 on "+f.where())
+	if f.stall {
+		return false, nil
+	}
+	dst.Width, dst.Height, dst.YStride, dst.UVStride = 4, 2, 4, 4
+	dst.BT709, dst.FullRange = true, false
+	return true, nil
+}
+
+func TestDecodeNV12StallFallsBack(t *testing.T) {
+	var log []string
+	var gpuCalls, cpuCalls int
+	gpuStall := true
+	oldOpen, oldList := openBackend, gpuList
+	t.Cleanup(func() { openBackend, gpuList = oldOpen, oldList })
+	gpuList = func() []*GPU { return []*GPU{nvidia} }
+	openBackend = func(_ Codec, g *GPU) (backend, error) {
+		f := &stallNV12Fake{fake: fake{log: &log}}
+		if g != nil {
+			f.gpu = g.Name
+			f.stall = gpuStall
+			f.calls = &gpuCalls
+		} else {
+			f.calls = &cpuCalls
+		}
+		log = append(log, "open "+f.where())
+		return f, nil
+	}
+
+	d, err := NewDecoder(HEVC, Auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+
+	slice := []byte{0, 0, 1, 0x26, 0x01} // HEVC IDR slice (picture == true)
+	nonPic := []byte{0, 0, 1, 0x40, 0x01}
+	var pic NV12
+
+	// Non-picture units returning (false, nil) must not advance the stall counter.
+	for range stallUnits + 2 {
+		if ok, err := d.DecodeNV12(nonPic, &pic); ok || err != nil {
+			t.Fatalf("non-picture DecodeNV12: ok=%v err=%v", ok, err)
+		}
+	}
+	if d.Info().Decoding() != "hardware (NVIDIA)" {
+		t.Fatalf("non-picture units triggered fallback: %+v", d.Info())
+	}
+
+	// Stall stallUnits-1 times, then produce 1 frame to verify d.empty resets on ok.
+	for i := range stallUnits - 1 {
+		if ok, err := d.DecodeNV12(slice, &pic); ok || err != nil {
+			t.Fatalf("pre-reset stall %d: ok=%v err=%v", i, ok, err)
+		}
+	}
+	d.do(func() { d.b.(*stallNV12Fake).stall = false })
+	if ok, err := d.DecodeNV12(slice, &pic); !ok || err != nil {
+		t.Fatalf("recovery frame: ok=%v err=%v", ok, err)
+	}
+	if d.Info().Decoding() != "hardware (NVIDIA)" {
+		t.Fatalf("recovery did not stay on GPU: %+v", d.Info())
+	}
+
+	// Now stall stallUnits consecutive picture units: the stallUnits-th call must
+	// move to software and retry on CPU, returning the decoded picture.
+	d.do(func() { d.b.(*stallNV12Fake).stall = true })
+	gpuCalls = 0
+	for i := range stallUnits {
+		ok, err := d.DecodeNV12(slice, &pic)
+		wantOK := i == stallUnits-1
+		if err != nil || ok != wantOK {
+			t.Fatalf("stall %d: ok=%v err=%v, want ok=%v nil", i, ok, err, wantOK)
+		}
+	}
+	if pic.Width != 4 || pic.Height != 2 {
+		t.Fatalf("fallback picture size = %dx%d, want 4x2", pic.Width, pic.Height)
+	}
+	info := d.Info()
+	if info.Decoding() != "software" || !strings.Contains(info.Fallback, "no pictures") {
+		t.Fatalf("after stall fallback: decoding=%q fallback=%q", info.Decoding(), info.Fallback)
+	}
+	if gpuCalls != stallUnits || cpuCalls != 1 {
+		t.Fatalf("calls gpu=%d cpu=%d, want %d and 1 (log=%v)", gpuCalls, cpuCalls, stallUnits, log)
 	}
 }

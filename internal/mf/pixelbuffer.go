@@ -2,17 +2,25 @@
 
 package mf
 
-import "errors"
+import (
+	"errors"
+	"image"
+)
 
 // PixelBuffer is one reference to a decoded 4:2:0 picture a decoder left in
 // a buffer of its own: on macOS a CVPixelBufferRef in NV12 ('420f' or
 // '420v') backed by an IOSurface, which the GPU reads where it is. Width
 // and Height are the buffer's (CVPixelBufferGetWidth and Height). Its
 // holder releases it with ReleasePixelBuffer.
+//
+// Fallback is populated when DecodeBuffer decoded a non-4:2:0 picture and
+// returned ErrNotNV12, so the caller can display Fallback without
+// re-feeding the access unit into Decode.
 type PixelBuffer struct {
 	Ref              uintptr
 	Width, Height    int
 	BT709, FullRange bool
+	Fallback         *image.RGBA
 }
 
 // ErrNoPixelBuffer means the decoder hands its pictures over only in

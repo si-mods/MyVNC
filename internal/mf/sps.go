@@ -100,17 +100,36 @@ func hevcProfile(nal []byte) string {
 	return p
 }
 
+// nextStartCode returns the index in au at or after from where the next
+// Annex B 00 00 01 or 00 00 00 01 start code begins, or len(au) if none.
+func nextStartCode(au []byte, from int) int {
+	for j := from; j+2 < len(au); j++ {
+		if au[j] == 0 && au[j+1] == 0 && au[j+2] == 1 {
+			if j > from && au[j-1] == 0 {
+				return j - 1
+			}
+			return j
+		}
+	}
+	return len(au)
+}
+
 // isHEVC444 reports whether au contains an HEVC SPS with chroma_format_idc == 3.
 func isHEVC444(au []byte) bool {
 	for i := 0; i+3 < len(au); i++ {
 		if au[i] != 0 || au[i+1] != 0 || au[i+2] != 1 {
 			continue
 		}
-		nal := au[i+3:]
-		if (nal[0]>>1)&0x3f == 33 {
-			if _, chroma := hevcSPS(nal); chroma == 3 {
+		s := i + 3
+		switch t := (au[s] >> 1) & 0x3f; {
+		case t == 33:
+			end := nextStartCode(au, s)
+			if _, chroma := hevcSPS(au[s:end]); chroma == 3 {
 				return true
 			}
+			i = end - 1
+		case t < 32:
+			return false
 		}
 	}
 	return false

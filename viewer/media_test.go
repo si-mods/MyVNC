@@ -2,6 +2,7 @@ package viewer
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"strings"
 	"sync"
@@ -535,6 +536,9 @@ func TestVideoPipeNV12Path(t *testing.T) {
 type fakeBufferDecoder struct {
 	mu          sync.Mutex
 	notNV12     bool
+	fallbackImg *image.RGBA
+	gpu         string
+	output      string
 	seq         uintptr
 	bufCalls    int
 	decodeCalls int
@@ -545,6 +549,9 @@ func (d *fakeBufferDecoder) DecodeBuffer([]byte) (mf.PixelBuffer, bool, error) {
 	defer d.mu.Unlock()
 	d.bufCalls++
 	if d.notNV12 {
+		if d.fallbackImg != nil {
+			return mf.PixelBuffer{Fallback: d.fallbackImg}, false, fmt.Errorf("%w: VideoToolbox gave %s, not 4:2:0 YCbCr", mf.ErrNotNV12, d.output)
+		}
 		return mf.PixelBuffer{}, false, mf.ErrNotNV12
 	}
 	d.seq++
@@ -563,9 +570,13 @@ func (d *fakeBufferDecoder) Info() mf.Info {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.notNV12 {
-		return mf.Info{Output: "444f"}
+		out := d.output
+		if out == "" {
+			out = "444f"
+		}
+		return mf.Info{Output: out, GPU: d.gpu}
 	}
-	return mf.Info{Output: "420f"}
+	return mf.Info{Output: "420f", GPU: d.gpu}
 }
 func (d *fakeBufferDecoder) Close() {}
 
@@ -737,5 +748,100 @@ func TestVideoPipeNV12FallbackNoReDecode(t *testing.T) {
 	dec.mu.Unlock()
 	if nv2 != 1 || dec2 != 1 {
 		t.Fatalf("after second AU: nv12Calls=%d decodeCalls=%d, want 1 and 1", nv2, dec2)
+	}
+}
+
+func TestVideoPipeBufferFallbackNoReDecode(t *testing.T) {
+	oldPB := pixelBuffers
+	oldRel := releasePixelBuffer
+	oldNew := newVideoDecoder
+	t.Cleanup(func() {
+		pixelBuffers = oldPB
+		releasePixelBuffer = oldRel
+		newVideoDecoder = oldNew
+	})
+	pixelBuffers = true
+	releasePixelBuffer = func(uintptr) {}
+
+	fbImg := image.NewRGBA(image.Rect(0, 0, 16, 8))
+	fbImg.Pix[0] = 0xcd
+	dec := &fakeBufferDecoder{
+		notNV12:     true,
+		fallbackImg: fbImg,
+		output:      "BGRA",
+		gpu:         "Apple VideoToolbox",
+	}
+	var opened atomic.Int32
+	newVideoDecoder = func(media.Codec, mf.Mode) (videoDecoder, error) {
+		opened.Add(1)
+		return dec, nil
+	}
+
+	type rgbaShown struct {
+		img  *image.RGBA
+		how  string
+		info mf.Info
+	}
+	rgbaCh := make(chan rgbaShown, 4)
+	keys := make(chan struct{}, 4)
+	var n counters
+	p := newVideoPipeWithHooks(mf.Hardware, 0, func() { keys <- struct{}{} },
+		func(img *image.RGBA, how string, info mf.Info) {
+			rgbaCh <- rgbaShown{img: img, how: how, info: info}
+		},
+		videoHooks{
+			showBuffer: func(mf.PixelBuffer, string, mf.Info) {
+				t.Error("showBuffer must not be called when DecodeBuffer returns ErrNotNV12")
+			},
+		},
+		func(error) {}, nil, nil, &n, nil, nil)
+	t.Cleanup(p.close)
+
+	pushHEVC := func() {
+		p.push(&media.Unit{Codec: media.HEVC, Key: true, NALs: [][]byte{{0x26, 1}}})
+	}
+
+	// First AU: DecodeBuffer returns ErrNotNV12 with Fallback != nil.
+	// videoPipe must show Fallback directly without re-feeding AU into Decode.
+	pushHEVC()
+	select {
+	case ev := <-rgbaCh:
+		if ev.img != fbImg {
+			t.Fatalf("shown img = %p, want Fallback %p", ev.img, fbImg)
+		}
+		if ev.how != "HEVC 16×8" || ev.info.Fallback != "" {
+			t.Fatalf("shown mode=%q fallback=%q, want HEVC 16×8 and empty fallback", ev.how, ev.info.Fallback)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for Fallback RGBA")
+	}
+	dec.mu.Lock()
+	buf1, dec1 := dec.bufCalls, dec.decodeCalls
+	dec.mu.Unlock()
+	if buf1 != 1 || dec1 != 0 {
+		t.Fatalf("after first AU: bufCalls=%d decodeCalls=%d, want 1 and 0", buf1, dec1)
+	}
+	if got := n.mediaDecoded.Load(); got != 1 {
+		t.Fatalf("mediaDecoded after Fallback = %d, want 1", got)
+	}
+	if len(keys) != 0 || opened.Load() != 1 {
+		t.Fatalf("unexpected keyframe=%d opened=%d", len(keys), opened.Load())
+	}
+
+	// Second AU: nonNV12 is latched, so DecodeBuffer is skipped and Decode runs.
+	pushHEVC()
+	select {
+	case ev := <-rgbaCh:
+		if ev.img == fbImg {
+			t.Fatal("second AU unexpectedly reused Fallback image")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for second AU Decode")
+	}
+	dec.mu.Lock()
+	buf2, dec2 := dec.bufCalls, dec.decodeCalls
+	dec.mu.Unlock()
+	if buf2 != 1 || dec2 != 1 {
+		t.Fatalf("after second AU: bufCalls=%d decodeCalls=%d, want 1 and 1", buf2, dec2)
 	}
 }

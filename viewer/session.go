@@ -688,6 +688,17 @@ func (s *Session) ShowMediaBuffer(buf mf.PixelBuffer, mode string, dec mf.Info) 
 			return
 		}
 		prevW, prevH, prevMedia, prevDec := s.w, s.h, s.Media, s.MediaDecoder
+		if s.rotation.Load() != 0 {
+			rgba := pixelBufferToRGBA(buf)
+			releasePixelBuffer(buf.Ref)
+			if rgba != nil {
+				s.present(rgba)
+				s.Media, s.MediaDecoder = mode, dec
+				s.notifyUIStateChange(prevW, prevH, prevMedia, prevDec)
+			}
+			s.free <- struct{}{}
+			return
+		}
 		if s.Screen == nil {
 			s.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
 		}
@@ -728,6 +739,15 @@ func (s *Session) ShowMediaYUV(nv *mf.NV12, mode string, dec mf.Info) bool {
 	s.n.mediaShown.Add(1)
 	s.framePoster()(func() {
 		prevW, prevH, prevMedia, prevDec := s.w, s.h, s.Media, s.MediaDecoder
+		if s.rotation.Load() != 0 {
+			if rgba := nv.ToRGBA(nil); rgba != nil {
+				s.present(rgba)
+				s.Media, s.MediaDecoder = mode, dec
+				s.notifyUIStateChange(prevW, prevH, prevMedia, prevDec)
+			}
+			s.free <- struct{}{}
+			return
+		}
 		if s.Screen == nil {
 			s.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
 		}
