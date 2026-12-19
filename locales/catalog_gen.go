@@ -4880,3 +4880,595 @@ func SignInToServer(server string) string {
 func (msgs Messages) SignInToServer(server string) string {
 	return Catalog.Format(msgs.locale, "signInToServer", map[string]any{"server": server})
 }
+
+// Apply says "Apply"
+// in the language the app shows.
+//
+// Button to apply an edited setting value.
+func Apply() string {
+	return i18n.Say(func(l string) string { return In(l).Apply() })
+}
+
+// Apply says "Apply"
+// in the language of msgs.
+//
+// Button to apply an edited setting value.
+func (msgs Messages) Apply() string {
+	return Catalog.Format(msgs.locale, "apply", nil)
+}
+
+// Show says "Show"
+// in the language the app shows.
+//
+// Button to reveal a masked secret.
+func Show() string {
+	return i18n.Say(func(l string) string { return In(l).Show() })
+}
+
+// Show says "Show"
+// in the language of msgs.
+//
+// Button to reveal a masked secret.
+func (msgs Messages) Show() string {
+	return Catalog.Format(msgs.locale, "show", nil)
+}
+
+// Hide says "Hide"
+// in the language the app shows.
+//
+// Button to mask a revealed secret.
+func Hide() string {
+	return i18n.Say(func(l string) string { return In(l).Hide() })
+}
+
+// Hide says "Hide"
+// in the language of msgs.
+//
+// Button to mask a revealed secret.
+func (msgs Messages) Hide() string {
+	return Catalog.Format(msgs.locale, "hide", nil)
+}
+
+// Copy says "Copy"
+// in the language the app shows.
+//
+// Button to copy a value to the clipboard.
+func Copy() string {
+	return i18n.Say(func(l string) string { return In(l).Copy() })
+}
+
+// Copy says "Copy"
+// in the language of msgs.
+//
+// Button to copy a value to the clipboard.
+func (msgs Messages) Copy() string {
+	return Catalog.Format(msgs.locale, "copy", nil)
+}
+
+// AppliesNextStart says "Applies the next time it starts."
+// in the language the app shows.
+//
+// Hint indicating a setting takes effect on the next server start.
+func AppliesNextStart() string {
+	return i18n.Say(func(l string) string { return In(l).AppliesNextStart() })
+}
+
+// AppliesNextStart says "Applies the next time it starts."
+// in the language of msgs.
+//
+// Hint indicating a setting takes effect on the next server start.
+func (msgs Messages) AppliesNextStart() string {
+	return Catalog.Format(msgs.locale, "appliesNextStart", nil)
+}
+
+// HiddenDesktop says "Hidden Desktop"
+// in the language the app shows.
+//
+// Settings page title for the Windows hidden-desktop VNC server.
+func HiddenDesktop() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktop() })
+}
+
+// HiddenDesktop says "Hidden Desktop"
+// in the language of msgs.
+//
+// Settings page title for the Windows hidden-desktop VNC server.
+func (msgs Messages) HiddenDesktop() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktop", nil)
+}
+
+// HiddenDesktopHelp says "Run apps on an invisible Windows desktop inside your current session and view them over VNC without disturbing your m…"
+// in the language the app shows.
+//
+// Introductory note on the Hidden Desktop settings page.
+func HiddenDesktopHelp() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopHelp() })
+}
+
+// HiddenDesktopHelp says "Run apps on an invisible Windows desktop inside your current session and view them over VNC without disturbing your m…"
+// in the language of msgs.
+//
+// Introductory note on the Hidden Desktop settings page.
+func (msgs Messages) HiddenDesktopHelp() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopHelp", nil)
+}
+
+// HiddenDesktopRunningTitle says "Hidden Desktop is running"
+// in the language the app shows.
+//
+// Status card headline when the hidden desktop server is active.
+func HiddenDesktopRunningTitle() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopRunningTitle() })
+}
+
+// HiddenDesktopRunningTitle says "Hidden Desktop is running"
+// in the language of msgs.
+//
+// Status card headline when the hidden desktop server is active.
+func (msgs Messages) HiddenDesktopRunningTitle() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopRunningTitle", nil)
+}
+
+// HiddenDesktopRunningDetail says "Listening at {address}"
+// in the language the app shows.
+//
+// Status card detail showing the hidden desktop VNC address.
+func HiddenDesktopRunningDetail(address string) string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopRunningDetail(address) })
+}
+
+// HiddenDesktopRunningDetail says "Listening at {address}"
+// in the language of msgs.
+//
+// Status card detail showing the hidden desktop VNC address.
+func (msgs Messages) HiddenDesktopRunningDetail(address string) string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopRunningDetail", map[string]any{"address": address})
+}
+
+// HiddenDesktopStarting says "Starting Hidden Desktop…"
+// in the language the app shows.
+//
+// Status card headline while the hidden desktop server is starting.
+func HiddenDesktopStarting() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopStarting() })
+}
+
+// HiddenDesktopStarting says "Starting Hidden Desktop…"
+// in the language of msgs.
+//
+// Status card headline while the hidden desktop server is starting.
+func (msgs Messages) HiddenDesktopStarting() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopStarting", nil)
+}
+
+// HiddenDesktopStartingDetail says "Creating the isolated desktop and starting the VNC server."
+// in the language the app shows.
+//
+// Status card detail while starting.
+func HiddenDesktopStartingDetail() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopStartingDetail() })
+}
+
+// HiddenDesktopStartingDetail says "Creating the isolated desktop and starting the VNC server."
+// in the language of msgs.
+//
+// Status card detail while starting.
+func (msgs Messages) HiddenDesktopStartingDetail() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopStartingDetail", nil)
+}
+
+// HiddenDesktopStoppedTitle says "Hidden Desktop is off"
+// in the language the app shows.
+//
+// Status card headline when the hidden desktop server is stopped.
+func HiddenDesktopStoppedTitle() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopStoppedTitle() })
+}
+
+// HiddenDesktopStoppedTitle says "Hidden Desktop is off"
+// in the language of msgs.
+//
+// Status card headline when the hidden desktop server is stopped.
+func (msgs Messages) HiddenDesktopStoppedTitle() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopStoppedTitle", nil)
+}
+
+// HiddenDesktopStoppedDetail says "Turn it on below to launch apps in a private background desktop."
+// in the language the app shows.
+//
+// Status card detail when stopped.
+func HiddenDesktopStoppedDetail() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopStoppedDetail() })
+}
+
+// HiddenDesktopStoppedDetail says "Turn it on below to launch apps in a private background desktop."
+// in the language of msgs.
+//
+// Status card detail when stopped.
+func (msgs Messages) HiddenDesktopStoppedDetail() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopStoppedDetail", nil)
+}
+
+// HiddenDesktopErrorTitle says "Hidden Desktop failed to start"
+// in the language the app shows.
+//
+// Error card headline when starting the hidden desktop server fails.
+func HiddenDesktopErrorTitle() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopErrorTitle() })
+}
+
+// HiddenDesktopErrorTitle says "Hidden Desktop failed to start"
+// in the language of msgs.
+//
+// Error card headline when starting the hidden desktop server fails.
+func (msgs Messages) HiddenDesktopErrorTitle() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopErrorTitle", nil)
+}
+
+// HiddenDesktopOpenPreview says "Open Preview"
+// in the language the app shows.
+//
+// Button that opens a local VNC tab connected to the hidden desktop.
+func HiddenDesktopOpenPreview() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopOpenPreview() })
+}
+
+// HiddenDesktopOpenPreview says "Open Preview"
+// in the language of msgs.
+//
+// Button that opens a local VNC tab connected to the hidden desktop.
+func (msgs Messages) HiddenDesktopOpenPreview() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopOpenPreview", nil)
+}
+
+// HiddenDesktopCopyAddress says "Copy Address"
+// in the language the app shows.
+//
+// Button that copies the hidden desktop VNC URL.
+func HiddenDesktopCopyAddress() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopCopyAddress() })
+}
+
+// HiddenDesktopCopyAddress says "Copy Address"
+// in the language of msgs.
+//
+// Button that copies the hidden desktop VNC URL.
+func (msgs Messages) HiddenDesktopCopyAddress() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopCopyAddress", nil)
+}
+
+// HiddenDesktopCopyPassword says "Copy Password"
+// in the language the app shows.
+//
+// Button that copies the hidden desktop VNC password.
+func HiddenDesktopCopyPassword() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopCopyPassword() })
+}
+
+// HiddenDesktopCopyPassword says "Copy Password"
+// in the language of msgs.
+//
+// Button that copies the hidden desktop VNC password.
+func (msgs Messages) HiddenDesktopCopyPassword() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopCopyPassword", nil)
+}
+
+// HiddenDesktopAddressCopied says "Copied hidden desktop address."
+// in the language the app shows.
+//
+// Toast after copying the hidden desktop address.
+func HiddenDesktopAddressCopied() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopAddressCopied() })
+}
+
+// HiddenDesktopAddressCopied says "Copied hidden desktop address."
+// in the language of msgs.
+//
+// Toast after copying the hidden desktop address.
+func (msgs Messages) HiddenDesktopAddressCopied() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopAddressCopied", nil)
+}
+
+// HiddenDesktopPasswordCopied says "Copied hidden desktop password."
+// in the language the app shows.
+//
+// Toast after copying the hidden desktop password.
+func HiddenDesktopPasswordCopied() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopPasswordCopied() })
+}
+
+// HiddenDesktopPasswordCopied says "Copied hidden desktop password."
+// in the language of msgs.
+//
+// Toast after copying the hidden desktop password.
+func (msgs Messages) HiddenDesktopPasswordCopied() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopPasswordCopied", nil)
+}
+
+// HiddenDesktopPasswordUpdated says "Generated a new hidden desktop password."
+// in the language the app shows.
+//
+// Toast after regenerating the hidden desktop password.
+func HiddenDesktopPasswordUpdated() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopPasswordUpdated() })
+}
+
+// HiddenDesktopPasswordUpdated says "Generated a new hidden desktop password."
+// in the language of msgs.
+//
+// Toast after regenerating the hidden desktop password.
+func (msgs Messages) HiddenDesktopPasswordUpdated() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopPasswordUpdated", nil)
+}
+
+// HiddenDesktopEnable says "Enable Hidden Desktop"
+// in the language the app shows.
+//
+// Toggle that starts or stops the hidden desktop VNC server.
+func HiddenDesktopEnable() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopEnable() })
+}
+
+// HiddenDesktopEnable says "Enable Hidden Desktop"
+// in the language of msgs.
+//
+// Toggle that starts or stops the hidden desktop VNC server.
+func (msgs Messages) HiddenDesktopEnable() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopEnable", nil)
+}
+
+// HiddenDesktopEnableHint says "Starts automatically when MyVNC opens and stops when MyVNC closes."
+// in the language the app shows.
+//
+// Hint under the Enable Hidden Desktop switch.
+func HiddenDesktopEnableHint() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopEnableHint() })
+}
+
+// HiddenDesktopEnableHint says "Starts automatically when MyVNC opens and stops when MyVNC closes."
+// in the language of msgs.
+//
+// Hint under the Enable Hidden Desktop switch.
+func (msgs Messages) HiddenDesktopEnableHint() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopEnableHint", nil)
+}
+
+// HiddenDesktopAppLabel says "Startup app"
+// in the language the app shows.
+//
+// Label for selecting what launches inside the hidden desktop.
+func HiddenDesktopAppLabel() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopAppLabel() })
+}
+
+// HiddenDesktopAppLabel says "Startup app"
+// in the language of msgs.
+//
+// Label for selecting what launches inside the hidden desktop.
+func (msgs Messages) HiddenDesktopAppLabel() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopAppLabel", nil)
+}
+
+// HiddenDesktopAppHint says "App launched automatically inside the hidden desktop."
+// in the language the app shows.
+//
+// Hint under the Startup app selector.
+func HiddenDesktopAppHint() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopAppHint() })
+}
+
+// HiddenDesktopAppHint says "App launched automatically inside the hidden desktop."
+// in the language of msgs.
+//
+// Hint under the Startup app selector.
+func (msgs Messages) HiddenDesktopAppHint() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopAppHint", nil)
+}
+
+// HiddenDesktopAppEgo says "ego(lite) browser"
+// in the language the app shows.
+//
+// Option to launch ego(lite) browser with a dedicated profile.
+func HiddenDesktopAppEgo() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopAppEgo() })
+}
+
+// HiddenDesktopAppEgo says "ego(lite) browser"
+// in the language of msgs.
+//
+// Option to launch ego(lite) browser with a dedicated profile.
+func (msgs Messages) HiddenDesktopAppEgo() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopAppEgo", nil)
+}
+
+// HiddenDesktopAppNone says "Empty desktop"
+// in the language the app shows.
+//
+// Option to start the hidden desktop without launching an app.
+func HiddenDesktopAppNone() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopAppNone() })
+}
+
+// HiddenDesktopAppNone says "Empty desktop"
+// in the language of msgs.
+//
+// Option to start the hidden desktop without launching an app.
+func (msgs Messages) HiddenDesktopAppNone() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopAppNone", nil)
+}
+
+// HiddenDesktopAppCustom says "Custom command"
+// in the language the app shows.
+//
+// Option to launch a custom executable command.
+func HiddenDesktopAppCustom() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopAppCustom() })
+}
+
+// HiddenDesktopAppCustom says "Custom command"
+// in the language of msgs.
+//
+// Option to launch a custom executable command.
+func (msgs Messages) HiddenDesktopAppCustom() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopAppCustom", nil)
+}
+
+// HiddenDesktopCustomCmd says "Custom command"
+// in the language the app shows.
+//
+// Label for the custom startup command text field.
+func HiddenDesktopCustomCmd() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopCustomCmd() })
+}
+
+// HiddenDesktopCustomCmd says "Custom command"
+// in the language of msgs.
+//
+// Label for the custom startup command text field.
+func (msgs Messages) HiddenDesktopCustomCmd() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopCustomCmd", nil)
+}
+
+// HiddenDesktopCustomCmdHint says "Executable and arguments to launch on the hidden desktop."
+// in the language the app shows.
+//
+// Hint under the custom startup command input.
+func HiddenDesktopCustomCmdHint() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopCustomCmdHint() })
+}
+
+// HiddenDesktopCustomCmdHint says "Executable and arguments to launch on the hidden desktop."
+// in the language of msgs.
+//
+// Hint under the custom startup command input.
+func (msgs Messages) HiddenDesktopCustomCmdHint() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopCustomCmdHint", nil)
+}
+
+// HiddenDesktopResolution says "Resolution"
+// in the language the app shows.
+//
+// Label for the hidden desktop resolution selector.
+func HiddenDesktopResolution() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopResolution() })
+}
+
+// HiddenDesktopResolution says "Resolution"
+// in the language of msgs.
+//
+// Label for the hidden desktop resolution selector.
+func (msgs Messages) HiddenDesktopResolution() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopResolution", nil)
+}
+
+// HiddenDesktopAllowLAN says "Allow remote connections"
+// in the language the app shows.
+//
+// Toggle for listening on all interfaces (LAN/VPN) vs localhost only.
+func HiddenDesktopAllowLAN() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopAllowLAN() })
+}
+
+// HiddenDesktopAllowLAN says "Allow remote connections"
+// in the language of msgs.
+//
+// Toggle for listening on all interfaces (LAN/VPN) vs localhost only.
+func (msgs Messages) HiddenDesktopAllowLAN() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopAllowLAN", nil)
+}
+
+// HiddenDesktopAllowLANHint says "Off listens on localhost (127.0.0.1) only. Turn on to connect from another device over LAN or WireGuard."
+// in the language the app shows.
+//
+// Hint under the Allow remote connections switch.
+func HiddenDesktopAllowLANHint() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopAllowLANHint() })
+}
+
+// HiddenDesktopAllowLANHint says "Off listens on localhost (127.0.0.1) only. Turn on to connect from another device over LAN or WireGuard."
+// in the language of msgs.
+//
+// Hint under the Allow remote connections switch.
+func (msgs Messages) HiddenDesktopAllowLANHint() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopAllowLANHint", nil)
+}
+
+// HiddenDesktopPort says "Port"
+// in the language the app shows.
+//
+// Label for the hidden desktop TCP port input.
+func HiddenDesktopPort() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopPort() })
+}
+
+// HiddenDesktopPort says "Port"
+// in the language of msgs.
+//
+// Label for the hidden desktop TCP port input.
+func (msgs Messages) HiddenDesktopPort() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopPort", nil)
+}
+
+// HiddenDesktopPortHint says "TCP port between 1024 and 65535 (default 5901)."
+// in the language the app shows.
+//
+// Hint under the Port input.
+func HiddenDesktopPortHint() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopPortHint() })
+}
+
+// HiddenDesktopPortHint says "TCP port between 1024 and 65535 (default 5901)."
+// in the language of msgs.
+//
+// Hint under the Port input.
+func (msgs Messages) HiddenDesktopPortHint() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopPortHint", nil)
+}
+
+// HiddenDesktopPassword says "VNC password"
+// in the language the app shows.
+//
+// Label for the hidden desktop password row.
+func HiddenDesktopPassword() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopPassword() })
+}
+
+// HiddenDesktopPassword says "VNC password"
+// in the language of msgs.
+//
+// Label for the hidden desktop password row.
+func (msgs Messages) HiddenDesktopPassword() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopPassword", nil)
+}
+
+// HiddenDesktopPasswordHint says "Stored in the system credential store, never written to config.json."
+// in the language the app shows.
+//
+// Hint under the VNC password row.
+func HiddenDesktopPasswordHint() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopPasswordHint() })
+}
+
+// HiddenDesktopPasswordHint says "Stored in the system credential store, never written to config.json."
+// in the language of msgs.
+//
+// Hint under the VNC password row.
+func (msgs Messages) HiddenDesktopPasswordHint() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopPasswordHint", nil)
+}
+
+// HiddenDesktopRegenerate says "Regenerate"
+// in the language the app shows.
+//
+// Button to generate a fresh random VNC password.
+func HiddenDesktopRegenerate() string {
+	return i18n.Say(func(l string) string { return In(l).HiddenDesktopRegenerate() })
+}
+
+// HiddenDesktopRegenerate says "Regenerate"
+// in the language of msgs.
+//
+// Button to generate a fresh random VNC password.
+func (msgs Messages) HiddenDesktopRegenerate() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopRegenerate", nil)
+}

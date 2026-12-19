@@ -70,6 +70,7 @@ type tab struct {
 	dynHint     bool        // the session panel says so, until dismissed
 	hpNote      string      // why High Performance fell back, shown until dismissed
 	hpFailed    bool        // it fell back: the panel offers a retry
+	localHidden bool        // local loopback preview of this machine's hidden desktop
 
 	// An embedded Remote Desktop session, if one runs.
 	rdp        *win32.RDP

@@ -75,6 +75,7 @@ func (a *app) homeView() {
 				a.show(func() bool { return a.errText != "" && !(a.addOpen && a.errText == a.addErr) }, func() {
 					banner(k, k.danger, a.str(func() string { return a.errText }), locales.Dismiss(), a.on(func() { a.errText = "" }))
 				})
+				a.hiddenDesktopHomeCard(k)
 				keyed(a, func() bool { return len(a.cfg.Servers) == 0 }, func(none bool) {
 					if none {
 						ui.Box().Style(s.Padding(28, 0, 12, 0), s.Width(s.Percent(100)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
