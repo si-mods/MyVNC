@@ -3,6 +3,12 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.8.0
+
+- Windows GPU zero-copy video pipeline & dirty-rectangle texture upload: Windows D3D11 now renders NV12, AVC444, and AYUV 4:4:4 video frames directly on the GPU (`UpdateVideo`) matching macOS Metal, backed by a 3-slot DXVA shared texture ring (`IDXGIKeyedMutex`), matching DXGI adapter LUID selection, duplicated NT handle lifetime safety, and partial dirty-rectangle texture uploads (`UpdateDirty`) for framebuffer updates (#132).
+- Apple Remote Desktop fast first frame, codec switching & improved rate control: initial High Performance handshakes now include the opening window logical size, display density, and negotiated tile budget to eliminate the startup resize flash; added a user-selectable ARD codec setting (`auto` / `hevc` / `h264`) with one-shot automatic H.264 downgrade on HEVC software fallback; RCTL feedback now reports actual interval packet loss and smoothed jitter queue targets, with deferred startup ramp timing (#132).
+- Pure-Go Remote Desktop (RDP) 8.1+ network auto-detect & heartbeat: advertises RDP 8.1+ client capabilities, `CS_MCS_MSGCHANNEL`, and early auto-detect/heartbeat support while answering RTT and bandwidth measure PDUs promptly off the decode path (#132).
+
 ## 0.7.0
 
 - Apple Remote Desktop high-performance media & multi-band acceleration: per-SSRC reorder, sequence, NACK, feedback, and frame-loss tracking keep multi-band (4-band) streams intact across interleaved SSRCs; first NACKs now send immediately instead of waiting 200 ms, FIR triggers after unanswered PLIs, RTCP receiver reports carry the remote media SSRC, and Mirror mode negotiates multi-tile streams on 5K/6K displays. Multi-band frames now decode in parallel with `DecodeHidden` backlog draining and reusable RGBA stacks, while single-band 4:2:0 streams present directly on the GPU (`UpdateVideo` on macOS, `UpdateYUV` NV12 on Windows) (#128, #129).
