@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.8.1
+
+- Pure-Go RDP graphics ghosting fix (macOS & cross-platform): fixed a `16×16` mixed-block accounting bug in `MS-RDPEGFX` where whole-block non-H.264 draws (`SolidFill`, `SurfaceToSurface`, `CacheToSurface`, `ClearCodec`, `Planar`, `Uncompressed`, `RemoteFX Progressive`) decremented instead of incremented the mixed-block counter, preventing subsequent H.264 updates from reverting window edges, icons, and taskbar strips to stale frames; also removed an over-strict 3 BPP cap that dropped tiny valid `ClearCodec` compressed subcodecs and preserved the prior luma picture when an `AVC444` chroma subframe fails to decode (#135).
+- Optional 120 Hz Mac Companion protocol & Swift host (`myvnc-host`): added the `MYC1` TLS 1.3 + mutual HMAC-SHA256 companion protocol, `companion://` scheme, automatic ARD/VNC upgrade and fallback, uncapped 120 Hz GPU zero-copy video and 48 kHz PCM audio playback, adaptive display resize, window gather/restore action, `CoreHID` multi-touch forwarding, and the zero-dependency Apple Silicon Swift companion host (#134).
+
 ## 0.8.0
 
 - Windows GPU zero-copy video pipeline & dirty-rectangle texture upload: Windows D3D11 now renders NV12, AVC444, and AYUV 4:4:4 video frames directly on the GPU (`UpdateVideo`) matching macOS Metal, backed by a 3-slot DXVA shared texture ring (`IDXGIKeyedMutex`), matching DXGI adapter LUID selection, duplicated NT handle lifetime safety, and partial dirty-rectangle texture uploads (`UpdateDirty`) for framebuffer updates (#132).
