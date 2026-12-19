@@ -101,7 +101,7 @@ private func writeStderr(_ message: String) {
     }
 }
 
-let options: CLIOptions
+private let options: CLIOptions
 do {
     options = try parseArgs(CommandLine.arguments)
 } catch {
