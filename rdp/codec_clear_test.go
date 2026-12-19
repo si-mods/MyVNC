@@ -784,3 +784,48 @@ func BenchmarkClearCodec1080p(b *testing.B) {
 		}
 	}
 }
+
+func TestClearCodecTinySubcodecOver3BPP(t *testing.T) {
+	const w, h = 4, 2
+	// 2x2 RLEX with a 4-color palette: 1 + 12 + 2 = 15 bytes (> 3*2*2 = 12).
+	pal := []color.RGBA{gfxRed, gfxGreen, gfxBlue, clearWhite}
+	rlex := layer(func(l *wireWriter) {
+		l.u8(byte(len(pal)))
+		for _, c := range pal {
+			clearBGR(l, c)
+		}
+		// stopBits = 2; stop 3, depth 3, run 0 -> palette[0..3].
+		l.u8(3 | 3<<2)
+		l.u8(0)
+	})
+	if len(rlex) <= 3*2*2 {
+		t.Fatalf("rlex payload len = %d, want > 12", len(rlex))
+	}
+
+	// 2x2 NSCodec with raw planes: 20-byte header + 3*4 = 32 bytes (> 3*2*2 = 12).
+	nsc := nscRaw(1,
+		[]byte{100, 100, 100, 100},
+		[]byte{16, 16, 16, 16},
+		[]byte{0, 0, 0, 0}, nil)
+	if len(nsc) <= 3*2*2 {
+		t.Fatalf("nsc payload len = %d, want > 12", len(nsc))
+	}
+
+	subcodecs := layer(func(l *wireWriter) {
+		clearSubcodec(l, 0, 0, 2, 2, clearSubcodecRLEX, rlex)
+		clearSubcodec(l, 2, 0, 2, 2, clearSubcodecNSCodec, nsc)
+	})
+	pix := make([]byte, w*h*4)
+	mustClear(t, newClearCodec(), pix, clearStream(0, -1, nil, nil, subcodecs), w, h)
+
+	wantNSC := color.RGBA{116, 100, 84, 0xFF}
+	want := map[image.Point]color.RGBA{
+		{0, 0}: gfxRed, {1, 0}: gfxGreen, {0, 1}: gfxBlue, {1, 1}: clearWhite,
+		{2, 0}: wantNSC, {3, 0}: wantNSC, {2, 1}: wantNSC, {3, 1}: wantNSC,
+	}
+	for p, c := range want {
+		if got := pixAt(pix, w, p.X, p.Y); got != c {
+			t.Fatalf("pixel %v = %v, want %v", p, got, c)
+		}
+	}
+}

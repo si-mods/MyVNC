@@ -197,7 +197,12 @@ func (s *gfxSurface) markBlocks(video []uint8, mixed int, r image.Rectangle, o u
 			set(row, bx, false)
 		}
 		whole := row[fx0:fx1]
-		mixed -= bytes.Count(whole, []byte{blockOther})
+		other := bytes.Count(whole, []byte{blockOther})
+		if o == blockOther {
+			mixed += len(whole) - other
+		} else {
+			mixed -= other
+		}
 		fill(whole, o)
 		for bx := fx1; bx < bx1; bx++ {
 			set(row, bx, false)

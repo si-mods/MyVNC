@@ -161,6 +161,7 @@ func (d *avcDecoder) Decode(id uint16, size image.Point, f gfxAVC444Frame) (bool
 	if err != nil {
 		return false, err
 	}
+	var mainPic, auxPic *picture
 	if f.lc != 2 {
 		p, err := s.decode(f.luma.bitstream)
 		if err != nil {
@@ -171,24 +172,36 @@ func (d *avcDecoder) Decode(id uint16, size image.Point, f gfxAVC444Frame) (bool
 			// sends one, so this is no failure.
 			return false, nil
 		}
-		replacePicture(&s.main, p)
+		mainPic = p
 	}
 	if f.lc != 1 {
 		p, err := s.decode(f.chroma.bitstream)
 		if err != nil {
+			if mainPic != nil {
+				mainPic.release()
+			}
 			return false, err
 		}
 		if p == nil && f.lc == 2 {
 			return false, nil
 		}
-		if p == nil || s.main == nil {
+		if p == nil || (mainPic == nil && s.main == nil) {
 			// Chroma rects need both pictures: skip the update.
 			if p != nil {
 				p.release()
 			}
+			if mainPic != nil {
+				mainPic.release()
+			}
 			return false, errNoPicture
 		}
-		replacePicture(&s.aux, p)
+		auxPic = p
+	}
+	if mainPic != nil {
+		replacePicture(&s.main, mainPic)
+	}
+	if auxPic != nil {
+		replacePicture(&s.aux, auxPic)
 	}
 	return true, nil
 }
