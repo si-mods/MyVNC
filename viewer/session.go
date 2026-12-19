@@ -476,6 +476,16 @@ func (s *Session) AppleWheelAvailable() bool {
 	return c != nil && c.AppleWheelAvailable()
 }
 
+// AppleWheelPoints queues one two-axis scroll at the pointer's position.
+func (s *Session) AppleWheelPoints(dx, dy, x, y int) {
+	if deg := int(s.rotation.Load()); deg != 0 {
+		x, y = unrotatePoint(x, y, s.w, s.h, deg)
+	}
+	s.send(input{f: func(c *rfb.Client) error {
+		return c.AppleWheelPoints(dx, dy, x, y)
+	}})
+}
+
 // AppleWheel tells the Mac a native wheel event of lines at pixel x, y;
 // positive lines scroll up. True when the session is to a Mac that takes
 // the event, false to fall back to Pointer's wheel bits.

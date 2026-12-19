@@ -810,6 +810,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	t.stats = statsSample{}
 	t.name, t.buttons, t.ptrMove, t.errText, t.errKind = a.cfg.Computers[t.server].DisplayName(), 0, false, "", errKindNone
 	t.wheelPend = nil
+	t.scrollAcc = [2]float32{}
 	t.ungrabbed, t.menuOpen, t.srvLED = false, false, keymap.LEDUnknown
 	t.dyn, t.dynUrgent, t.dynRefused, t.dynHint = viewer.Resizer{}, true, false, false
 	if (s.HighPerformance() || s.IsCompanion()) && s.DisplayConfigurationAvailable() && t.openSize != (image.Point{}) {
