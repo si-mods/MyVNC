@@ -21,6 +21,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/internal/win32"
 	"github.com/si-mods/MyVNC/locales"
@@ -45,7 +46,7 @@ type reconnect struct {
 
 // security is the session panel's word on the connection's protection.
 func (t *tab) security() (level, kind string) {
-	if t.sess != nil && t.sess.IsRDP() {
+	if t.sess != nil && (t.sess.IsRDP() || t.sess.IsCompanion()) {
 		return viewer.LevelSecure, t.sess.SecurityKind()
 	}
 	return viewer.SecurityLevel(t.secType, t.sess.Encrypted()), viewer.SecTypeName(t.secType)
@@ -160,6 +161,20 @@ func mediaText(err error) string {
 
 // mediaMode is the session's mode, for the panel and the HUD.
 func (t *tab) mediaMode() string {
+	if t.sess == nil {
+		return locales.ModeStandard()
+	}
+	if t.sess.IsCompanion() {
+		hz := t.sess.CompanionRefreshHz()
+		detail := decoderName(t.sess.MediaDecoder)
+		if t.sess.Media != "" {
+			detail = t.sess.Media + " · " + detail
+		}
+		if hz > 0 {
+			return locales.ModeCompanionHz(strconv.Itoa(hz), detail)
+		}
+		return locales.ModeCompanion(detail)
+	}
 	if t.sess.Media != "" {
 		return locales.ModeHighPerformance(t.sess.Media + " · " + decoderName(t.sess.MediaDecoder))
 	}
@@ -216,7 +231,7 @@ func (a *app) setTitle(t *tab, encrypted bool) {
 			enc = "yes"
 		}
 		kind := viewer.SecTypeName(t.secType)
-		if t.sess.IsRDP() {
+		if t.sess.IsRDP() || t.sess.IsCompanion() {
 			kind = t.sess.SecurityKind()
 		}
 		title = locales.TitleSession(t.name, appName, kind, enc)
@@ -264,13 +279,14 @@ func classifyError(err error, dropped bool) connErrorKind {
 		return errKindTimeout
 	}
 	var ae *rfb.AuthError
-	if errors.As(err, &ae) || errors.Is(err, errAuthCanceled) || rdp.IsCredentialProblem(err) {
+	if errors.As(err, &ae) || errors.Is(err, errAuthCanceled) || rdp.IsCredentialProblem(err) || errors.Is(err, companion.ErrAuthFailed) {
 		return errKindAuth
 	}
 	var hkm *viewer.HostKeyMismatchError
 	var cm *viewer.CertMismatchError
 	if errors.Is(err, errUnencryptedCanceled) || errors.Is(err, errHostKeyRejected) ||
-		errors.Is(err, errCertRejected) || errors.As(err, &hkm) || errors.As(err, &cm) {
+		errors.Is(err, errCertRejected) || errors.Is(err, companion.ErrCertificateRejected) ||
+		errors.As(err, &hkm) || errors.As(err, &cm) {
 		return errKindSecurity
 	}
 	low := strings.ToLower(err.Error())
@@ -340,7 +356,8 @@ func (a *app) openWith(server, pass string) {
 // openWithUser is open with the username and password typed for server in the
 // Add computer dialog.
 func (a *app) openWithUser(server, user, pass string) {
-	if _, err := viewer.ParseURL(server); err != nil {
+	target, err := viewer.ParseURL(server)
+	if err != nil {
 		a.errText = err.Error()
 		return
 	}
@@ -352,7 +369,12 @@ func (a *app) openWithUser(server, user, pass string) {
 		}
 	}
 	t := a.newTab()
-	t.target, t.server, t.user, t.pass = server, server, user, pass
+	t.target, t.server, t.user = server, server, user
+	if target.Scheme == viewer.SchemeCompanion {
+		t.compToken = pass
+	} else {
+		t.pass = pass
+	}
 	if n := a.cfg.Computers[server].DisplayName(); n != "" {
 		t.name = n
 	}
@@ -381,19 +403,33 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 		return
 	}
 	a.disconnectRDP(t)
-	addr := target.Addr()
-	if !again {
-		a.cfg.AddServer(server)
-		a.cfg.Username = a.user
-		a.saveConfig()
+	if target.Scheme == viewer.SchemeCompanion {
+		a.connectCompanion(t, target, server, target.Addr(), nil, false, again)
+		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.connecting, t.cancel = true, cancel
-	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
-	if !again {
-		t.errText = ""
-		t.errKind = errKindNone
+	if mode := a.cfg.EffectiveCompanionMode(); mode != "off" {
+		a.probeAndConnect(t, target, server, mode, again)
+		return
 	}
+	a.connectRFB(t, target, server, again)
+}
+
+type rfbConnectParams struct {
+	addr        string
+	secTypes    []uint32
+	cfg         viewer.Config
+	user        string
+	pass        string
+	again       bool
+	limit30     bool
+	initSize    image.Point
+	initDensity int
+	hasPrevSess bool
+	prevW       int
+	prevH       int
+}
+
+func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool) rfbConnectParams {
 	// An explicit vnc://, ard:// or rdp:// scheme pins the protocol; a bare
 	// address stays VNC and Apple's dialect is still detected on the wire.
 	// The computer's own authentication choice outranks the scheme and
@@ -414,144 +450,186 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 	if cfg.HighPerformance && cfg.DynamicResolution && !cfg.TwoDisplays {
 		initSize, initDensity = a.initialDisplaySize(cfg)
 	}
-	t.openSize, t.openDensity = initSize, initDensity
-	lg := a.log.With("addr", addr)
-	lg.Info("connecting", "server", server, "reconnect", again)
+	var hasPrev bool
+	var prevW, prevH int
+	if t.sess != nil {
+		hasPrev = true
+		prevW, prevH = t.sess.Size()
+	}
+	return rfbConnectParams{
+		addr:        target.Addr(),
+		secTypes:    secTypes,
+		cfg:         cfg,
+		user:        user,
+		pass:        pass,
+		again:       again,
+		limit30:     limit30,
+		initSize:    initSize,
+		initDensity: initDensity,
+		hasPrevSess: hasPrev,
+		prevW:       prevW,
+		prevH:       prevH,
+	}
+}
+
+func (a *app) connectRFB(t *tab, target viewer.Target, server string, again bool) {
+	if !again {
+		a.cfg.AddServer(server)
+		a.cfg.Username = a.user
+		a.saveConfig()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.connecting, t.cancel = true, cancel
+	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
+	if !again {
+		t.errText = ""
+		t.errKind = errKindNone
+	}
+	p := a.prepareRFB(t, target, server, again)
+	t.openSize, t.openDensity = p.initSize, p.initDensity
 	go func() {
 		defer cancel()
-		// What the session authenticates with, for keeping it after:
-		// used is the password, usedUser the account.
-		var used, usedUser string
-		var fromStore, typed, warned bool
-		useStore := cfg.Remember
-		var secType atomic.Uint32
-		clientName, _ := os.Hostname()
-		opt := rfb.Options{
-			Username:      user,
-			ClientName:    clientName,
-			Shared:        cfg.Shared,
-			Encodings:     cfg.EncodingList(),
-			AutoSelect:    cfg.AutoSelect(),
-			Logger:        lg,
-			MaxClipboard:  cfg.ClipboardKiB << 10,
-			SecurityTypes: secTypes,
-			OnWaitingForApproval: func(string) {
-				a.post(func() {
-					if t.connecting {
-						t.stage = stageAuthenticate
-						t.step = locales.StepWaitingApproval
-					}
-				})
-			},
-			ChooseSession: func(req rfb.SessionRequest) (rfb.SessionAnswer, error) {
-				return a.chooseSession(ctx, t, req)
-			},
-			OnSecurityType: func(st uint32) {
-				secType.Store(st)
-				a.post(func() {
-					if t.connecting {
-						t.stage = stageAuthenticate
-						t.step = locales.StepAuthenticating
-					}
-				})
-			},
-			Password: func() (string, string, error) {
-				st := secType.Load()
-				if viewer.PasswordUnprotected(st) && !again && !warned && !slices.Contains(cfg.Unencrypted, addr) {
-					warned = true
-					if err := a.warnUnencrypted(ctx, t, addr, st); err != nil {
-						return "", "", err
-					}
-				}
-				kind := kindOf(st)
-				t.authUserNeeded = viewer.NeedsUsername(st)
-				if pass == "" && useStore {
-					if c, ok := a.loadCredential(addr, kind); ok {
-						if c.User != "" {
-							user = c.User
-						}
-						pass, fromStore = c.Pass, c.Pass != ""
-					}
-				}
-				// ARD, Mac authentication, MS Logon II and Plain need the
-				// account name too; a password alone authenticates nothing.
-				msg, prefill := "", ""
-				if viewer.NeedsUsername(st) && user == "" {
-					msg, prefill = locales.AuthNeedsAccount(), pass
-				}
-				if pass == "" || msg != "" {
-					r, err := ask(a, ctx, func() {
-						t.authOpen, t.authUser, t.authPass, t.authMsg = true, user, prefill, msg
-					}, &t.authReply)
-					if err != nil {
-						return "", "", err
-					}
-					if !r.ok {
-						return "", "", errAuthCanceled
-					}
-					user, pass, typed, fromStore = r.user, r.pass, true, false
-				}
-				used, usedUser = pass, user
-				return user, pass, nil
-			},
-			VerifyHostKey: func(key []byte, fp string) error { return a.verifyHostKey(ctx, t, addr, key, fp) },
-			VerifyCertificate: func(certs []*x509.Certificate, verr error) error {
-				return a.verifyCert(ctx, t, addr, certs[0], verr)
-			},
-		}
-		if cfg.HighPerformance {
-			hp := &rfb.HighPerformance{ // only an ARD server takes it
-				MaxKbps: cfg.MaxKbps, GOP: cfg.GOP, MaxFPS: cfg.MaxFPS,
-				Offer: media.Params{Codecs: cfg.OfferCodecs()},
-			}
-			if cfg.TwoDisplays {
-				w, h := 0, 0
-				if t.sess != nil {
-					w, h = t.sess.Size()
-				}
-				hp.Displays = rfb.TwoVirtual(image.Pt(w, h))
-			} else if initSize != (image.Point{}) {
-				hp.Size, hp.Density = initSize, initDensity
-			}
-			opt.HighPerformance = hp
-			if limit30 {
-				opt.HighPerformance.Offer.Flags = media.DefaultFlags &^ media.Flag60FPS
-			}
-		}
-		s, err := viewer.Connect(ctx, addr, opt, cfg.DecoderMode(), a.post)
-		var ae *rfb.AuthError
-		if errors.As(err, &ae) && fromStore && !typed {
-			// A remembered record the server no longer takes: ask, once,
-			// in this same connection rather than sending the user back
-			// to Connect for nothing.
-			lg.Info("remembered credentials were rejected; asking", "reason", ae.Reason)
-			pass, fromStore, useStore = "", false, false
-			s, err = viewer.Connect(ctx, addr, opt, cfg.DecoderMode(), a.post)
-		}
-		if s != nil {
-			s.SetFramePoster(a.framePost(), a.bump)
-		}
-		if err == nil && used != "" && cfg.Remember {
-			a.saveCredential(addr, kindOf(s.SecurityType()), credential{User: usedUser, Pass: used})
-		}
-		if ctx.Err() != nil && err != nil {
-			err = nil // canceled
-		}
-		if err != nil {
-			lg.Info("connection failed", "err", err)
-		}
-		if usedUser == "" {
-			usedUser = user // no password was asked for, as with security type None
-		}
-		a.post(func() { a.connected(t, s, server, addr, usedUser, used, err) })
-		if s == nil {
-			return
-		}
-		lg.Info("connected", "security", viewer.SecTypeName(s.SecurityType()), "encrypted", s.Encrypted())
-		err = s.Run()
-		lg.Info("session ended", "err", err)
-		a.post(func() { a.disconnected(t, s, err) })
+		a.runRFB(ctx, t, server, p)
 	}()
+}
+
+func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectParams) {
+	addr, secTypes, cfg, user, pass, again := p.addr, p.secTypes, p.cfg, p.user, p.pass, p.again
+	lg := a.log.With("addr", addr)
+	lg.Info("connecting", "server", server, "reconnect", again)
+	// What the session authenticates with, for keeping it after:
+	// used is the password, usedUser the account.
+	var used, usedUser string
+	var fromStore, typed, warned bool
+	useStore := cfg.Remember
+	var secType atomic.Uint32
+	clientName, _ := os.Hostname()
+	opt := rfb.Options{
+		Username:      user,
+		ClientName:    clientName,
+		Shared:        cfg.Shared,
+		Encodings:     cfg.EncodingList(),
+		AutoSelect:    cfg.AutoSelect(),
+		Logger:        lg,
+		MaxClipboard:  cfg.ClipboardKiB << 10,
+		SecurityTypes: secTypes,
+		OnWaitingForApproval: func(string) {
+			a.post(func() {
+				if t.connecting {
+					t.stage = stageAuthenticate
+					t.step = locales.StepWaitingApproval
+				}
+			})
+		},
+		ChooseSession: func(req rfb.SessionRequest) (rfb.SessionAnswer, error) {
+			return a.chooseSession(ctx, t, req)
+		},
+		OnSecurityType: func(st uint32) {
+			secType.Store(st)
+			a.post(func() {
+				if t.connecting {
+					t.stage = stageAuthenticate
+					t.step = locales.StepAuthenticating
+				}
+			})
+		},
+		Password: func() (string, string, error) {
+			st := secType.Load()
+			if viewer.PasswordUnprotected(st) && !again && !warned && !slices.Contains(cfg.Unencrypted, addr) {
+				warned = true
+				if err := a.warnUnencrypted(ctx, t, addr, st); err != nil {
+					return "", "", err
+				}
+			}
+			kind := kindOf(st)
+			userNeeded := viewer.NeedsUsername(st)
+			if pass == "" && useStore {
+				if c, ok := a.loadCredential(addr, kind); ok {
+					if c.User != "" {
+						user = c.User
+					}
+					pass, fromStore = c.Pass, c.Pass != ""
+				}
+			}
+			// ARD, Mac authentication, MS Logon II and Plain need the
+			// account name too; a password alone authenticates nothing.
+			msg, prefill := "", ""
+			if userNeeded && user == "" {
+				msg, prefill = locales.AuthNeedsAccount(), pass
+			}
+			if pass == "" || msg != "" {
+				r, err := ask(a, ctx, func() {
+					t.authUserNeeded = userNeeded
+					t.authOpen, t.authUser, t.authPass, t.authMsg = true, user, prefill, msg
+				}, &t.authReply)
+				if err != nil {
+					return "", "", err
+				}
+				if !r.ok {
+					return "", "", errAuthCanceled
+				}
+				user, pass, typed, fromStore = r.user, r.pass, true, false
+			}
+			used, usedUser = pass, user
+			return user, pass, nil
+		},
+		VerifyHostKey: func(key []byte, fp string) error { return a.verifyHostKey(ctx, t, addr, key, fp) },
+		VerifyCertificate: func(certs []*x509.Certificate, verr error) error {
+			return a.verifyCert(ctx, t, addr, certs[0], verr)
+		},
+	}
+	if cfg.HighPerformance {
+		hp := &rfb.HighPerformance{ // only an ARD server takes it
+			MaxKbps: cfg.MaxKbps, GOP: cfg.GOP, MaxFPS: cfg.MaxFPS,
+			Offer: media.Params{Codecs: cfg.OfferCodecs()},
+		}
+		if cfg.TwoDisplays {
+			w, h := 0, 0
+			if p.hasPrevSess {
+				w, h = p.prevW, p.prevH
+			}
+			hp.Displays = rfb.TwoVirtual(image.Pt(w, h))
+		} else if p.initSize != (image.Point{}) {
+			hp.Size, hp.Density = p.initSize, p.initDensity
+		}
+		opt.HighPerformance = hp
+		if p.limit30 {
+			opt.HighPerformance.Offer.Flags = media.DefaultFlags &^ media.Flag60FPS
+		}
+	}
+	s, err := viewer.Connect(ctx, addr, opt, cfg.DecoderMode(), a.post)
+	var ae *rfb.AuthError
+	if errors.As(err, &ae) && fromStore && !typed {
+		// A remembered record the server no longer takes: ask, once,
+		// in this same connection rather than sending the user back
+		// to Connect for nothing.
+		lg.Info("remembered credentials were rejected; asking", "reason", ae.Reason)
+		pass, fromStore, useStore = "", false, false
+		s, err = viewer.Connect(ctx, addr, opt, cfg.DecoderMode(), a.post)
+	}
+	if s != nil {
+		s.SetFramePoster(a.framePost(), a.bump)
+	}
+	if err == nil && used != "" && cfg.Remember {
+		a.saveCredential(addr, kindOf(s.SecurityType()), credential{User: usedUser, Pass: used})
+	}
+	if ctx.Err() != nil && err != nil {
+		err = nil // canceled
+	}
+	if err != nil {
+		lg.Info("connection failed", "err", err)
+	}
+	if usedUser == "" {
+		usedUser = user // no password was asked for, as with security type None
+	}
+	a.post(func() { a.connected(t, s, server, addr, usedUser, used, err) })
+	if s == nil {
+		return
+	}
+	lg.Info("connected", "security", viewer.SecTypeName(s.SecurityType()), "encrypted", s.Encrypted())
+	err = s.Run()
+	lg.Info("session ended", "err", err)
+	a.post(func() { a.disconnected(t, s, err) })
 }
 
 // ask shows a prompt on the main thread and waits for its answer on the
@@ -688,9 +766,14 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		t.errText = errorText(err)
 		t.errKind = classifyError(err, false)
 		var ae *rfb.AuthError
-		authFail := errors.As(err, &ae) || rdp.IsCredentialProblem(err)
+		compAuthFail := errors.Is(err, companion.ErrAuthFailed)
+		authFail := errors.As(err, &ae) || rdp.IsCredentialProblem(err) || compAuthFail
 		if authFail {
-			t.pass = "" // Retry asks again
+			if compAuthFail {
+				t.compToken = "" // Retry asks again
+			} else {
+				t.pass = "" // Retry asks again
+			}
 		}
 		if t.rc.active && !authFail {
 			a.scheduleReconnect(t)
@@ -704,13 +787,20 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		return // canceled
 	}
 	t.cancelReconnect()
-	t.sess, t.addr, t.user, t.pass, t.secType = s, addr, user, pass, s.SecurityType()
+	if s.IsCompanion() {
+		t.sess, t.addr, t.compToken, t.secType = s, addr, pass, s.SecurityType()
+	} else {
+		t.sess, t.addr, t.user, t.pass, t.secType = s, addr, user, pass, s.SecurityType()
+	}
 	s.SetRotation(a.cfg.Orientation)
 	t.stage, t.step = stageFirstFrame, locales.StepFirstFrame
 	if saved {
 		t.server = server
 		c := a.cfg.Computers[server]
-		c.Username, c.Last = user, time.Now()
+		if !s.IsCompanion() {
+			c.Username = user
+		}
+		c.Last = time.Now()
 		a.cfg.Computers[server] = c
 		a.credRows = nil // the credentials page reads them again
 		// The desktop name is kept by setName when the server tells it.
@@ -722,7 +812,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	t.wheelPend = nil
 	t.ungrabbed, t.menuOpen, t.srvLED = false, false, keymap.LEDUnknown
 	t.dyn, t.dynUrgent, t.dynRefused, t.dynHint = viewer.Resizer{}, true, false, false
-	if s.HighPerformance() && s.DisplayConfigurationAvailable() && t.openSize != (image.Point{}) {
+	if (s.HighPerformance() || s.IsCompanion()) && s.DisplayConfigurationAvailable() && t.openSize != (image.Point{}) {
 		t.dyn.Seed(t.openSize)
 	} else {
 		t.openSize, t.openDensity = image.Point{}, 0
@@ -751,6 +841,11 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	s.OnLED = func(state uint32) { a.serverLED(t, state) }
 	s.OnResizeRefused = func() { a.resizeRefused(t) }
 	s.OnMediaFallback = func(err error) { a.mediaFallback(t, err) }
+	s.OnGatherResult = func(r companion.GatherResult) {
+		if t.sess == s && a.has(t) {
+			a.handleGatherResult(t, r)
+		}
+	}
 	if s.FileCopyAvailable() {
 		t.xfers.Attach(s, server)
 	}
@@ -1190,7 +1285,7 @@ func (a *app) parseArgs(args []string) (server string, err error) {
 
 func usage() string {
 	var b strings.Builder
-	b.WriteString("usage: MyVNC [parameters] [vnc://][host][:displayNum] | ard://host[:port] | rdp://host[:port] | [parameters] file.tigervnc | file.rdp\n\nParameters:\n")
+	b.WriteString("usage: MyVNC [parameters] [vnc://][host][:displayNum] | ard://host[:port] | rdp://host[:port] | companion://host[:port] | [parameters] file.tigervnc | file.rdp\n\nParameters:\n")
 	for _, p := range tigerParams(&viewer.Config{}).Params() {
 		fmt.Fprintf(&b, "  %s - %s (default=%s)\n", p.Name(), p.Description(), p.DefaultStr())
 	}

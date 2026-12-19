@@ -528,3 +528,52 @@ func TestSettingsARDCodec(t *testing.T) {
 		t.Fatalf("Auto restore: memory %q disk %q (%v)", a.cfg.ARDCodec, saved.ARDCodec, err)
 	}
 }
+
+func TestSettingsCompanionControls(t *testing.T) {
+	a := newTestApp(t)
+	a.tt.Resize(900, 1800)
+	a.tt.Frame()
+	path := filepath.Join(a.dir, "config.json")
+
+	for _, step := range []string{"Settings", "Video", "Advanced"} {
+		if err := a.tt.Click(step); err != nil {
+			t.Fatal(err)
+		}
+		a.tt.Frame()
+	}
+	a.tt.Advance(500 * time.Millisecond)
+	a.tt.Frame()
+	texts := strings.Join(a.tt.Texts(), "|")
+	for _, want := range []string{"Mac Companion", "Companion max frame rate", "120 Hz"} {
+		if !strings.Contains(texts, want) {
+			t.Fatalf("missing %q in Advanced Video: %q", want, a.tt.Texts())
+		}
+	}
+
+	// Click the select trigger right of the "Mac Companion" label (since other selects also show "Auto").
+	r, ok := a.tt.Find("Mac Companion")
+	if !ok {
+		t.Fatalf("no Mac Companion row; texts %q", a.tt.Texts())
+	}
+	a.tt.ClickAt(ui.Point{X: 820, Y: r.Y + r.H/2})
+	a.tt.Frame()
+	if err := a.tt.Click("Companion only"); err != nil {
+		t.Fatalf("%v; texts %q", err, a.tt.Texts())
+	}
+	a.tt.Frame()
+	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.CompanionMode != "only" || saved.CompanionMode != "only" {
+		t.Fatalf("CompanionMode: mem=%q disk=%q err=%v", a.cfg.CompanionMode, saved.CompanionMode, err)
+	}
+
+	if err := a.tt.Click("120 Hz"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("60 Hz"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.CompanionFPS != 60 || saved.CompanionFPS != 60 {
+		t.Fatalf("CompanionFPS: mem=%d disk=%d err=%v", a.cfg.CompanionFPS, saved.CompanionFPS, err)
+	}
+}

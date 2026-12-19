@@ -1,0 +1,911 @@
+import AppKit
+import Foundation
+import Network
+import Security
+
+public struct CompanionConfig: Sendable {
+    public var port: UInt16
+    public var token: String
+    public var defaultFPS: Int
+    public var codec: VideoCodec
+    public var enableVirtualDisplay: Bool
+    public var enableAudio: Bool
+    public var enableBonjour: Bool
+
+    public init(
+        port: UInt16 = WireConstants.defaultPort,
+        token: String,
+        defaultFPS: Int = 60,
+        codec: VideoCodec = .hevc,
+        enableVirtualDisplay: Bool = true,
+        enableAudio: Bool = true,
+        enableBonjour: Bool = true
+    ) {
+        self.port = port
+        self.token = token
+        self.defaultFPS = min(max(defaultFPS, DisplayBounds.minRefreshHz), DisplayBounds.maxRefreshHz)
+        self.codec = codec
+        self.enableVirtualDisplay = enableVirtualDisplay
+        self.enableAudio = enableAudio
+        self.enableBonjour = enableBonjour
+    }
+}
+
+public enum CompanionServerError: Error, CustomStringConvertible {
+    case invalidPort(UInt16)
+    case randomGenerationFailed(OSStatus)
+
+    public var description: String {
+        switch self {
+        case .invalidPort(let port):
+            return "Invalid TCP port: \(port)"
+        case .randomGenerationFailed(let status):
+            return "SecRandomCopyBytes failed with OSStatus \(status)"
+        }
+    }
+}
+
+private enum SessionState {
+    case awaitingHello
+    case awaitingAuth
+    case authenticated
+    case closing
+}
+
+private enum PipelineOp {
+    case start(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, isVirtual: Bool)
+    case reconfigure(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, isVirtual: Bool)
+}
+
+private final class ClientSession {
+    let id = UUID()
+    let connection: NWConnection
+    let frameBuffer = FrameBuffer()
+    var state: SessionState = .awaitingHello
+    var ownedPipeline = false
+    var serverNonce = Data()
+    var negotiatedCodec: VideoCodec = .hevc
+    var requestedGeometry: (logicalW: UInt16, logicalH: UInt16, scaleMilli: UInt16, refreshHz: UInt16) = (1920, 1080, 1000, 60)
+    var encoder: ScreenCaptureEncoder?
+    var pipelineRunning = false
+    var pendingPipelineOp: PipelineOp?
+    var pipelineTask: Task<Void, Never>?
+    var bitrateController = BitrateController()
+    var lastClipboardChangeCount: Int = NSPasteboard.general.changeCount
+    var clipboardTimer: DispatchSourceTimer?
+
+    init(connection: NWConnection) {
+        self.connection = connection
+    }
+}
+
+/// TLS 1.3 MYC1 companion host server managing Bonjour advertisement, mutual
+/// HMAC-SHA256 authentication, single active session lifecycle, and clean teardown.
+public final class CompanionServer {
+    public let config: CompanionConfig
+    public let identity: TLSIdentity
+
+    private let queue = DispatchQueue(label: "com.myvnc.host.server")
+    private let stateLock = NSLock()
+    private let displayManager: VirtualDisplayManager
+    private let inputInjector = InputInjector()
+    private let windowGatherer = WindowGatherer()
+    private let touchController = VirtualTouchController()
+
+    private var listener: NWListener?
+    private var activeSession: ClientSession?
+    private var isStopped = false
+
+    public var onLog: ((String) -> Void)?
+
+    public init(config: CompanionConfig, identity: TLSIdentity? = nil) throws {
+        self.config = config
+        self.identity = try identity ?? TLSIdentity.generate()
+        self.displayManager = VirtualDisplayManager(enabled: config.enableVirtualDisplay)
+    }
+
+    deinit {
+        stop()
+    }
+
+    public var isTouchAvailable: Bool {
+        touchController.isAvailable
+    }
+
+    public var isVirtualDisplaySupported: Bool {
+        VirtualDisplayManager.isSupported
+    }
+
+    public func start() throws {
+        guard let nwPort = NWEndpoint.Port(rawValue: config.port) else {
+            throw CompanionServerError.invalidPort(config.port)
+        }
+
+        let tlsOptions = identity.makeTLSOptions()
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        let params = NWParameters(tls: tlsOptions, tcp: tcpOptions)
+
+        let nwListener = try NWListener(using: params, on: nwPort)
+        if config.enableBonjour {
+            nwListener.service = NWListener.Service(type: WireConstants.serviceType)
+        }
+
+        nwListener.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                self.log("Listening on port \(self.config.port) (TLS 1.3)")
+            case .failed(let error):
+                self.log("Listener failed: \(error)")
+            case .cancelled:
+                self.log("Listener cancelled")
+            default:
+                break
+            }
+        }
+
+        nwListener.newConnectionHandler = { [weak self] connection in
+            self?.handleNewConnection(connection)
+        }
+
+        let previousListener: NWListener?
+        stateLock.lock()
+        previousListener = listener
+        listener = nwListener
+        isStopped = false
+        stateLock.unlock()
+
+        previousListener?.cancel()
+        nwListener.start(queue: queue)
+    }
+
+    public func stop() {
+        var sessionToStop: ClientSession?
+        var listenerToCancel: NWListener?
+        var hadOwnedPipeline = false
+
+        stateLock.lock()
+        guard !isStopped else {
+            stateLock.unlock()
+            return
+        }
+        isStopped = true
+        listenerToCancel = listener
+        listener = nil
+        sessionToStop = activeSession
+        activeSession = nil
+        if let sessionToStop {
+            sessionToStop.state = .closing
+            hadOwnedPipeline = sessionToStop.ownedPipeline
+        }
+        stateLock.unlock()
+
+        listenerToCancel?.cancel()
+
+        if let session = sessionToStop {
+            teardownSessionSync(session, ownedPipeline: hadOwnedPipeline)
+        } else {
+            if windowGatherer.hasSavedFrames {
+                _ = windowGatherer.restore()
+            }
+            touchController.deactivate()
+            displayManager.teardown()
+        }
+
+        identity.cleanup()
+    }
+
+    // MARK: - Connection Lifecycle
+
+    private func handleNewConnection(_ connection: NWConnection) {
+        var existingToTeardown: (session: ClientSession, ownedPipeline: Bool)?
+        let session = ClientSession(connection: connection)
+        session.negotiatedCodec = config.codec
+
+        stateLock.lock()
+        if isStopped {
+            stateLock.unlock()
+            connection.cancel()
+            return
+        }
+        if let existing = activeSession {
+            if existing.state == .authenticated {
+                stateLock.unlock()
+                log("Rejecting concurrent connection while an authenticated session is active")
+                connection.cancel()
+                return
+            }
+            existing.state = .closing
+            existingToTeardown = (existing, existing.ownedPipeline)
+        }
+        activeSession = session
+        stateLock.unlock()
+
+        if let existing = existingToTeardown {
+            log("Replacing stale unauthenticated connection")
+            teardownSessionAsync(existing.session, ownedPipeline: existing.ownedPipeline)
+        }
+
+        connection.stateUpdateHandler = { [weak self, weak session] state in
+            guard let self, let session else { return }
+            switch state {
+            case .ready:
+                self.log("Client connected from \(connection.endpoint)")
+                self.receiveNext(session: session)
+            case .failed(let error):
+                self.log("Client connection failed: \(error)")
+                self.cleanupIfActive(session)
+            case .cancelled:
+                self.cleanupIfActive(session)
+            default:
+                break
+            }
+        }
+
+        connection.start(queue: queue)
+    }
+
+    private func cleanupIfActive(_ session: ClientSession) {
+        let ownedPipeline: Bool
+        stateLock.lock()
+        session.state = .closing
+        guard activeSession?.id == session.id else {
+            stateLock.unlock()
+            return
+        }
+        activeSession = nil
+        ownedPipeline = session.ownedPipeline
+        stateLock.unlock()
+
+        if ownedPipeline {
+            log("Client disconnected; restoring windows and tearing down virtual display")
+        } else {
+            log("Unauthenticated client disconnected")
+        }
+        teardownSessionAsync(session, ownedPipeline: ownedPipeline)
+    }
+
+    private func teardownSessionAsync(_ session: ClientSession, ownedPipeline: Bool) {
+        stateLock.lock()
+        let timer = session.clipboardTimer
+        session.clipboardTimer = nil
+        let encoder = ownedPipeline ? session.encoder : nil
+        let pipelineTask = ownedPipeline ? session.pipelineTask : nil
+        if ownedPipeline {
+            session.encoder = nil
+            session.pendingPipelineOp = nil
+            session.pipelineTask = nil
+        }
+        stateLock.unlock()
+
+        timer?.cancel()
+        session.connection.cancel()
+
+        guard ownedPipeline else { return }
+
+        Task { [weak self] in
+            if let encoder {
+                await encoder.stop()
+            }
+            if let pipelineTask {
+                await pipelineTask.value
+            }
+            if let encoder {
+                await encoder.stop()
+            }
+            guard let self else { return }
+            self.stateLock.lock()
+            let canTeardown = self.activeSession.map { !$0.ownedPipeline } ?? true
+            self.stateLock.unlock()
+            guard canTeardown else { return }
+            if self.windowGatherer.hasSavedFrames {
+                _ = self.windowGatherer.restore()
+            }
+            self.touchController.deactivate()
+            self.displayManager.teardown()
+        }
+    }
+
+    private func teardownSessionSync(_ session: ClientSession, ownedPipeline: Bool) {
+        stateLock.lock()
+        let timer = session.clipboardTimer
+        session.clipboardTimer = nil
+        let encoder = ownedPipeline ? session.encoder : nil
+        let pipelineTask = ownedPipeline ? session.pipelineTask : nil
+        if ownedPipeline {
+            session.encoder = nil
+            session.pendingPipelineOp = nil
+            session.pipelineTask = nil
+        }
+        stateLock.unlock()
+
+        timer?.cancel()
+        session.connection.cancel()
+
+        guard ownedPipeline else { return }
+
+        if encoder != nil || pipelineTask != nil {
+            let sem = DispatchSemaphore(value: 0)
+            Task {
+                if let encoder {
+                    await encoder.stop()
+                }
+                if let pipelineTask {
+                    await pipelineTask.value
+                }
+                if let encoder {
+                    await encoder.stop()
+                }
+                sem.signal()
+            }
+            _ = sem.wait(timeout: .now() + 2.0)
+        }
+
+        if windowGatherer.hasSavedFrames {
+            _ = windowGatherer.restore()
+        }
+        touchController.deactivate()
+        displayManager.teardown()
+    }
+
+    private func receiveNext(session: ClientSession) {
+        session.connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self, weak session] content, _, isComplete, error in
+            guard let self, let session else { return }
+            guard !self.isSessionClosingOrInactive(session) else { return }
+
+            if let content, !content.isEmpty {
+                session.frameBuffer.append(content)
+                do {
+                    while let frame = try session.frameBuffer.nextFrame() {
+                        if self.isSessionClosingOrInactive(session) {
+                            return
+                        }
+                        self.dispatch(frame: frame, session: session)
+                        if self.isSessionClosingOrInactive(session) {
+                            return
+                        }
+                    }
+                } catch {
+                    self.log("Protocol error: \(error)")
+                    self.cleanupIfActive(session)
+                    return
+                }
+            }
+
+            if self.isSessionClosingOrInactive(session) {
+                return
+            }
+
+            if let error {
+                self.log("Receive error: \(error)")
+                self.cleanupIfActive(session)
+                return
+            }
+
+            if isComplete {
+                self.cleanupIfActive(session)
+                return
+            }
+
+            guard !self.isSessionClosingOrInactive(session) else { return }
+            self.receiveNext(session: session)
+        }
+    }
+
+    private func send<M: WireMessage>(_ message: M, on session: ClientSession, closeAfterSend: Bool = false) {
+        guard let encoded = try? message.encodeFrame() else {
+            if closeAfterSend {
+                cleanupIfActive(session)
+            }
+            return
+        }
+        session.connection.send(content: encoded, completion: .contentProcessed { [weak self, weak session] error in
+            guard let self, let session else { return }
+            if let error {
+                self.log("Send error: \(error)")
+                self.cleanupIfActive(session)
+                return
+            }
+            if closeAfterSend {
+                self.cleanupIfActive(session)
+            }
+        })
+    }
+
+    // MARK: - Message Dispatch
+
+    private func dispatch(frame: Frame, session: ClientSession) {
+        let state = sessionState(for: session)
+        guard state != .closing else { return }
+
+        guard let msgType = MessageType(rawValue: frame.type) else {
+            log("Ignoring unknown message type 0x\(String(format: "%02x", frame.type))")
+            return
+        }
+
+        do {
+            switch msgType {
+            case .hello:
+                guard state == .awaitingHello else { return }
+                let hello = try Hello.decodePayload(frame.payload)
+                handleHello(hello, session: session)
+
+            case .auth:
+                guard state == .awaitingAuth else { return }
+                let auth = try Auth.decodePayload(frame.payload)
+                handleAuth(auth, session: session)
+
+            case .ping:
+                let ping = try Ping.decodePayload(frame.payload)
+                send(Pong(timestampNs: ping.timestampNs), on: session)
+
+            case .pong:
+                break
+
+            case .configureDisplay:
+                guard state == .authenticated else { return }
+                let cfg = try ConfigureDisplay.decodePayload(frame.payload)
+                handleConfigureDisplay(cfg, session: session)
+
+            case .gatherWindows:
+                guard state == .authenticated else { return }
+                let req = try GatherWindows.decodePayload(frame.payload)
+                handleGatherWindows(req, session: session)
+
+            case .pointerEvent:
+                guard state == .authenticated else { return }
+                let ev = try PointerEvent.decodePayload(frame.payload)
+                inputInjector.handlePointer(ev, displayID: displayManager.activeDisplayID)
+
+            case .scrollEvent:
+                guard state == .authenticated else { return }
+                let ev = try ScrollEvent.decodePayload(frame.payload)
+                inputInjector.handleScroll(ev)
+
+            case .keyEvent:
+                guard state == .authenticated else { return }
+                let ev = try KeyEvent.decodePayload(frame.payload)
+                inputInjector.handleKey(ev)
+
+            case .touchEvent:
+                guard state == .authenticated else { return }
+                let ev = try TouchEvent.decodePayload(frame.payload)
+                touchController.send(ev)
+
+            case .clipboard:
+                guard state == .authenticated else { return }
+                let clip = try Clipboard.decodePayload(frame.payload)
+                handleIncomingClipboard(clip, session: session)
+
+            case .requestKeyframe:
+                guard state == .authenticated else { return }
+                _ = try RequestKeyframe.decodePayload(frame.payload)
+                getEncoder(for: session)?.forceKeyframe()
+
+            case .feedback:
+                guard state == .authenticated else { return }
+                let fb = try Feedback.decodePayload(frame.payload)
+                let newBitrate = session.bitrateController.apply(feedback: fb)
+                getEncoder(for: session)?.updateBitrate(kbps: newBitrate)
+
+            case .welcome, .authResult, .videoFrame, .audioFrame, .displayChanged, .gatherResult:
+                // Server-to-client messages ignored if unexpectedly received.
+                break
+            }
+        } catch {
+            log("Failed decoding \(msgType): \(error)")
+            cleanupIfActive(session)
+        }
+    }
+
+    private func handleHello(_ hello: Hello, session: ClientSession) {
+        guard hello.version == WireConstants.protocolVersion else {
+            log("Unsupported client protocol version \(hello.version)")
+            setSessionClosing(session)
+            cleanupIfActive(session)
+            return
+        }
+
+        if config.codec == .hevc && hello.caps.contains(.hevc) {
+            session.negotiatedCodec = .hevc
+        } else {
+            session.negotiatedCodec = .h264
+        }
+
+        let targetFPS = hello.maxFPS > 0
+            ? UInt16(min(Int(hello.maxFPS), config.defaultFPS))
+            : UInt16(config.defaultFPS)
+
+        session.requestedGeometry = (
+            logicalW: hello.logicalW > 0 ? hello.logicalW : UInt16(DisplayBounds.defaultLogicalWidth),
+            logicalH: hello.logicalH > 0 ? hello.logicalH : UInt16(DisplayBounds.defaultLogicalHeight),
+            scaleMilli: hello.scaleMilli > 0 ? hello.scaleMilli : UInt16(DisplayBounds.minScaleMilli),
+            refreshHz: targetFPS
+        )
+
+        guard let nonce = try? randomBytes(count: WireConstants.nonceSize) else {
+            log("Failed generating server nonce")
+            setSessionClosing(session)
+            cleanupIfActive(session)
+            return
+        }
+        session.serverNonce = nonce
+        stateLock.lock()
+        guard activeSession?.id == session.id, session.state == .awaitingHello else {
+            stateLock.unlock()
+            return
+        }
+        session.state = .awaitingAuth
+        stateLock.unlock()
+
+        let preview = clampDisplayGeometry(
+            logicalW: Int(session.requestedGeometry.logicalW),
+            logicalH: Int(session.requestedGeometry.logicalH),
+            scaleMilli: Int(session.requestedGeometry.scaleMilli),
+            refreshHz: Int(session.requestedGeometry.refreshHz)
+        )
+
+        let hostName = Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
+
+        let welcome = Welcome(
+            version: WireConstants.protocolVersion,
+            caps: serverCaps(),
+            pixelW: UInt16(clamping: preview.pixelWidth),
+            pixelH: UInt16(clamping: preview.pixelHeight),
+            scaleMilli: UInt16(clamping: preview.scaleMilli),
+            refreshHz: UInt16(clamping: preview.refreshHz),
+            serverNonce: nonce,
+            hostName: hostName,
+            osVersion: osVersion
+        )
+        send(welcome, on: session)
+    }
+
+    private func handleAuth(_ auth: Auth, session: ClientSession) {
+        let expected = try? computeClientProof(
+            token: config.token,
+            serverNonce: session.serverNonce,
+            clientNonce: auth.clientNonce
+        )
+
+        guard let expected, constantTimeEqual(expected, auth.clientProof) else {
+            log("Authentication failed: invalid token proof")
+            setSessionClosing(session)
+            let failure = AuthResult(
+                ok: false,
+                serverProof: Data(count: WireConstants.proofSize),
+                reason: "invalid token"
+            )
+            send(failure, on: session, closeAfterSend: true)
+            return
+        }
+
+        guard let serverProof = try? computeServerProof(
+            token: config.token,
+            serverNonce: session.serverNonce,
+            clientNonce: auth.clientNonce
+        ) else {
+            setSessionClosing(session)
+            cleanupIfActive(session)
+            return
+        }
+
+        stateLock.lock()
+        guard activeSession?.id == session.id, session.state == .awaitingAuth else {
+            stateLock.unlock()
+            return
+        }
+        session.state = .authenticated
+        session.ownedPipeline = true
+        stateLock.unlock()
+
+        send(AuthResult(ok: true, serverProof: serverProof, reason: ""), on: session)
+        log("Client authenticated (codec: \(session.negotiatedCodec == .hevc ? "HEVC" : "H.264"))")
+
+        startAuthenticatedPipeline(for: session)
+    }
+
+    private func startAuthenticatedPipeline(for session: ClientSession) {
+        guard isSessionAuthenticated(session) else { return }
+
+        let req = session.requestedGeometry
+        let displayResult = displayManager.configure(
+            logicalW: req.logicalW,
+            logicalH: req.logicalH,
+            scaleMilli: req.scaleMilli,
+            refreshHz: req.refreshHz
+        )
+
+        send(
+            DisplayChanged(
+                pixelW: UInt16(clamping: displayResult.geometry.pixelWidth),
+                pixelH: UInt16(clamping: displayResult.geometry.pixelHeight),
+                scaleMilli: UInt16(clamping: displayResult.geometry.scaleMilli),
+                refreshHz: UInt16(clamping: displayResult.geometry.refreshHz),
+                virtual: displayResult.isVirtual
+            ),
+            on: session
+        )
+
+        let encoder = ScreenCaptureEncoder(
+            codec: session.negotiatedCodec,
+            width: displayResult.geometry.pixelWidth,
+            height: displayResult.geometry.pixelHeight,
+            fps: displayResult.geometry.refreshHz,
+            bitrateKbps: session.bitrateController.currentBitrateKbps,
+            captureAudio: config.enableAudio
+        )
+
+        encoder.onVideoFrame = { [weak self, weak session] videoFrame in
+            guard let self, let session else { return }
+            self.queue.async {
+                guard self.isSessionAuthenticated(session) else { return }
+                self.send(videoFrame, on: session)
+            }
+        }
+        encoder.onAudioFrame = { [weak self, weak session] audioFrame in
+            guard let self, let session else { return }
+            self.queue.async {
+                guard self.isSessionAuthenticated(session) else { return }
+                self.send(audioFrame, on: session)
+            }
+        }
+        encoder.onStreamError = { [weak self] error in
+            self?.log("Capture stream stopped with error: \(error)")
+        }
+
+        stateLock.lock()
+        guard activeSession?.id == session.id, session.state == .authenticated else {
+            stateLock.unlock()
+            return
+        }
+        session.encoder = encoder
+        stateLock.unlock()
+
+        startClipboardMonitor(for: session)
+        enqueuePipelineOp(
+            .start(
+                displayID: displayResult.displayID,
+                width: displayResult.geometry.pixelWidth,
+                height: displayResult.geometry.pixelHeight,
+                fps: displayResult.geometry.refreshHz,
+                isVirtual: displayResult.isVirtual
+            ),
+            for: session,
+            encoder: encoder
+        )
+    }
+
+    private func handleConfigureDisplay(_ req: ConfigureDisplay, session: ClientSession) {
+        guard isSessionAuthenticated(session) else { return }
+
+        let result = displayManager.configure(
+            logicalW: req.logicalW,
+            logicalH: req.logicalH,
+            scaleMilli: req.scaleMilli,
+            refreshHz: req.refreshHz
+        )
+        send(
+            DisplayChanged(
+                pixelW: UInt16(clamping: result.geometry.pixelWidth),
+                pixelH: UInt16(clamping: result.geometry.pixelHeight),
+                scaleMilli: UInt16(clamping: result.geometry.scaleMilli),
+                refreshHz: UInt16(clamping: result.geometry.refreshHz),
+                virtual: result.isVirtual
+            ),
+            on: session
+        )
+
+        guard let encoder = getEncoder(for: session) else { return }
+        enqueuePipelineOp(
+            .reconfigure(
+                displayID: result.displayID,
+                width: result.geometry.pixelWidth,
+                height: result.geometry.pixelHeight,
+                fps: result.geometry.refreshHz,
+                isVirtual: result.isVirtual
+            ),
+            for: session,
+            encoder: encoder
+        )
+    }
+
+    private func enqueuePipelineOp(_ op: PipelineOp, for session: ClientSession, encoder: ScreenCaptureEncoder) {
+        stateLock.lock()
+        guard activeSession?.id == session.id, session.state == .authenticated else {
+            stateLock.unlock()
+            return
+        }
+        if case .start = session.pendingPipelineOp,
+           case .reconfigure(let displayID, let width, let height, let fps, let isVirtual) = op {
+            session.pendingPipelineOp = .start(
+                displayID: displayID,
+                width: width,
+                height: height,
+                fps: fps,
+                isVirtual: isVirtual
+            )
+        } else {
+            session.pendingPipelineOp = op
+        }
+        if !session.pipelineRunning {
+            session.pipelineRunning = true
+            session.pipelineTask = Task { [weak self, weak session] in
+                guard let self, let session else { return }
+                await self.runPipelineLoop(for: session, encoder: encoder)
+            }
+        }
+        stateLock.unlock()
+    }
+
+    private func runPipelineLoop(for session: ClientSession, encoder: ScreenCaptureEncoder) async {
+        while true {
+            stateLock.lock()
+            guard activeSession?.id == session.id,
+                  session.state == .authenticated,
+                  let nextOp = session.pendingPipelineOp else {
+                session.pipelineRunning = false
+                session.pendingPipelineOp = nil
+                session.pipelineTask = nil
+                stateLock.unlock()
+                return
+            }
+            session.pendingPipelineOp = nil
+            stateLock.unlock()
+
+            switch nextOp {
+            case .start(let displayID, let width, let height, let fps, let isVirtual):
+                if touchController.isAvailable {
+                    _ = await touchController.activate()
+                }
+                guard isSessionAuthenticated(session) else { continue }
+                do {
+                    try await encoder.start(displayID: displayID)
+                    guard isSessionAuthenticated(session) else { continue }
+                    log("Capture started: \(width)x\(height)@\(fps)Hz (virtual=\(isVirtual))")
+                } catch {
+                    log("Failed starting capture encoder: \(error)")
+                    queue.async { [weak self, weak session] in
+                        guard let self, let session else { return }
+                        self.cleanupIfActive(session)
+                    }
+                    stateLock.lock()
+                    if activeSession?.id == session.id {
+                        session.state = .closing
+                    }
+                    session.pipelineRunning = false
+                    session.pendingPipelineOp = nil
+                    session.pipelineTask = nil
+                    stateLock.unlock()
+                    return
+                }
+
+            case .reconfigure(let displayID, let width, let height, let fps, _):
+                do {
+                    try await encoder.reconfigure(
+                        displayID: displayID,
+                        width: width,
+                        height: height,
+                        fps: fps
+                    )
+                } catch {
+                    if isSessionAuthenticated(session) {
+                        log("Failed reconfiguring capture encoder: \(error)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func handleGatherWindows(_ req: GatherWindows, session: ClientSession) {
+        let result: GatherResult
+        if req.restore {
+            result = windowGatherer.restore()
+        } else {
+            result = windowGatherer.gather(
+                targetDisplayID: displayManager.activeDisplayID,
+                isVirtualDisplay: displayManager.isVirtual
+            )
+        }
+        send(result, on: session)
+    }
+
+    private func handleIncomingClipboard(_ clip: Clipboard, session: ClientSession) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(clip.text, forType: .string)
+        session.lastClipboardChangeCount = pb.changeCount
+    }
+
+    private func startClipboardMonitor(for session: ClientSession) {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(500), repeating: .milliseconds(500))
+        timer.setEventHandler { [weak self, weak session] in
+            guard let self, let session, self.isSessionAuthenticated(session) else { return }
+            let pb = NSPasteboard.general
+            let currentCount = pb.changeCount
+            guard currentCount != session.lastClipboardChangeCount else { return }
+            session.lastClipboardChangeCount = currentCount
+            guard let text = pb.string(forType: .string), !text.isEmpty else { return }
+            guard text.utf8.count <= WireConstants.maxClipboardSize else {
+                self.log("Skipping oversized clipboard text (\(text.utf8.count) bytes > \(WireConstants.maxClipboardSize))")
+                return
+            }
+            self.send(Clipboard(text: text), on: session)
+        }
+
+        stateLock.lock()
+        guard activeSession?.id == session.id, session.state == .authenticated else {
+            stateLock.unlock()
+            timer.cancel()
+            return
+        }
+        let previousTimer = session.clipboardTimer
+        session.clipboardTimer = timer
+        stateLock.unlock()
+
+        previousTimer?.cancel()
+        timer.resume()
+    }
+
+    // MARK: - Helpers
+
+    private func sessionState(for session: ClientSession) -> SessionState {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return session.state
+    }
+
+    private func setSessionClosing(_ session: ClientSession) {
+        stateLock.lock()
+        session.state = .closing
+        stateLock.unlock()
+    }
+
+    private func isSessionAuthenticated(_ session: ClientSession) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return activeSession?.id == session.id && session.state == .authenticated
+    }
+
+    private func isSessionClosingOrInactive(_ session: ClientSession) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return activeSession?.id != session.id || session.state == .closing
+    }
+
+    private func getEncoder(for session: ClientSession) -> ScreenCaptureEncoder? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return session.encoder
+    }
+
+    private func serverCaps() -> Caps {
+        var caps: Caps = [.h264, .hevc, .fps120, .windowGather, .clipboard]
+        if config.enableVirtualDisplay && VirtualDisplayManager.isSupported {
+            caps.insert(.virtualDisplay)
+        }
+        if config.enableAudio {
+            caps.insert(.audioPCM)
+        }
+        if touchController.isAvailable {
+            caps.insert(.coreHIDTouch)
+        }
+        return caps
+    }
+
+    private func randomBytes(count: Int) throws -> Data {
+        var bytes = [UInt8](repeating: 0, count: count)
+        let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
+        guard status == errSecSuccess else {
+            throw CompanionServerError.randomGenerationFailed(status)
+        }
+        return Data(bytes)
+    }
+
+    private func log(_ message: String) {
+        onLog?(message)
+    }
+}

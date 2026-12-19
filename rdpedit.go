@@ -208,6 +208,7 @@ func (a *app) editView(k *colors) {
 	// The password typed goes as the dialog closes.
 	open := a.dialogOpen(&a.editOpen, func() { a.editForm.pass = "" })
 	isRDP := func() bool { return a.editForm.targetScheme() == viewer.SchemeRDP }
+	isComp := func() bool { return a.editForm.targetScheme() == viewer.SchemeCompanion }
 	dialog(k, open, a.str(title), 420, func() {
 		placeholder := a.cfg.Computers[a.editFor].Name
 		if placeholder == "" {
@@ -226,7 +227,7 @@ func (a *app) editView(k *colors) {
 			ui.Field(locales.Server(), func() {
 				ui.TextInput(bind(a, &a.editForm.server)).Placeholder(locales.ServerPlaceholder()).OnSubmit(submit)
 			})
-			a.show(func() bool { return isRDP() || authKind(a.editForm.auth) != credVNC }, func() {
+			a.show(func() bool { return !isComp() && (isRDP() || authKind(a.editForm.auth) != credVNC) }, func() {
 				ui.Field(locales.Username(), func() {
 					ui.TextInput(bind(a, &a.editForm.user)).Placeholder(locales.UsernamePlaceholder())
 				})
@@ -240,7 +241,7 @@ func (a *app) editView(k *colors) {
 						return ""
 					}))
 			})
-			a.show(func() bool { return !isRDP() }, func() {
+			a.show(func() bool { return !isRDP() && !isComp() }, func() {
 				ui.Field(locales.Authentication(), func() {
 					selectOf(a, &a.editForm.auth, authChoices, authName, nil)
 				})
@@ -326,6 +327,8 @@ func (a *app) saveEdit() {
 	if newTarget.Scheme == viewer.SchemeRDP {
 		c.Width, c.Height, c.Scale, c.LocalScale = w, h, scale, a.editForm.local
 		c.Auth = ""
+	} else if newTarget.Scheme == viewer.SchemeCompanion {
+		c.Auth = ""
 	} else {
 		c.Auth = a.editForm.auth
 	}
@@ -372,6 +375,9 @@ func (a *app) saveEdit() {
 		return false
 	}
 	kind := authKind(a.editForm.auth)
+	if newTarget.Scheme == viewer.SchemeCompanion {
+		kind = credCompanion
+	}
 	other := credAccount
 	if kind == credAccount {
 		other = credVNC
@@ -416,6 +422,7 @@ func (a *app) saveEdit() {
 			t.target = newServer
 			t.user = c.Username
 			t.pass = ""
+			t.compToken = ""
 		}
 		if t.rdp != nil || (t.sess == nil && newTarget.Scheme == viewer.SchemeRDP) {
 			t.name = rdpTabName(newServer, c)

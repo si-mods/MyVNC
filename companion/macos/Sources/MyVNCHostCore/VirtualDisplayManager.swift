@@ -1,0 +1,254 @@
+import CGVirtualDisplayBridge
+import CoreGraphics
+import Foundation
+
+public struct DisplayGeometry: Equatable, Sendable {
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+    public let scaleMilli: Int
+    public let refreshHz: Int
+
+    public init(pixelWidth: Int, pixelHeight: Int, scaleMilli: Int, refreshHz: Int) {
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.scaleMilli = scaleMilli
+        self.refreshHz = refreshHz
+    }
+
+    public var scaleFactor: Double {
+        Double(scaleMilli) / 1000.0
+    }
+}
+
+public enum DisplayBounds {
+    public static let minWidth = 640
+    public static let minHeight = 480
+    public static let maxWidth = 5120
+    public static let maxHeight = 2880
+    public static let defaultLogicalWidth = 1920
+    public static let defaultLogicalHeight = 1080
+    public static let minScaleMilli = 1000
+    public static let maxScaleMilli = 3000
+    public static let minRefreshHz = 30
+    public static let maxRefreshHz = 120
+}
+
+/// Pure clamping helper converting requested logical dimensions, HiDPI scale (x1000),
+/// and refresh rate into valid, even backing pixel dimensions.
+public func clampDisplayGeometry(
+    logicalW: Int,
+    logicalH: Int,
+    scaleMilli: Int,
+    refreshHz: Int
+) -> DisplayGeometry {
+    let safeScaleMilli: Int
+    if scaleMilli <= 0 {
+        safeScaleMilli = DisplayBounds.minScaleMilli
+    } else {
+        safeScaleMilli = min(max(scaleMilli, DisplayBounds.minScaleMilli), DisplayBounds.maxScaleMilli)
+    }
+
+    let safeRefreshHz: Int
+    if refreshHz <= 0 {
+        safeRefreshHz = 60
+    } else {
+        safeRefreshHz = min(max(refreshHz, DisplayBounds.minRefreshHz), DisplayBounds.maxRefreshHz)
+    }
+
+    let baseLogicalW = logicalW > 0 ? logicalW : DisplayBounds.defaultLogicalWidth
+    let baseLogicalH = logicalH > 0 ? logicalH : DisplayBounds.defaultLogicalHeight
+
+    let scale = Double(safeScaleMilli) / 1000.0
+    let scaledW = Int((Double(baseLogicalW) * scale).rounded())
+    let scaledH = Int((Double(baseLogicalH) * scale).rounded())
+
+    let clampedW = min(max(scaledW, DisplayBounds.minWidth), DisplayBounds.maxWidth)
+    let clampedH = min(max(scaledH, DisplayBounds.minHeight), DisplayBounds.maxHeight)
+
+    let evenW = max(DisplayBounds.minWidth, clampedW & ~1)
+    let evenH = max(DisplayBounds.minHeight, clampedH & ~1)
+
+    return DisplayGeometry(
+        pixelWidth: evenW,
+        pixelHeight: evenH,
+        scaleMilli: safeScaleMilli,
+        refreshHz: safeRefreshHz
+    )
+}
+
+public struct DisplayConfigurationResult: Equatable, Sendable {
+    public let displayID: CGDirectDisplayID
+    public let geometry: DisplayGeometry
+    public let isVirtual: Bool
+
+    public init(displayID: CGDirectDisplayID, geometry: DisplayGeometry, isVirtual: Bool) {
+        self.displayID = displayID
+        self.geometry = geometry
+        self.isVirtual = isVirtual
+    }
+}
+
+/// Manages lifecycle of an optional CGVirtualDisplay, falling back cleanly to
+/// CGMainDisplayID() when disabled or unavailable on the running macOS host.
+public final class VirtualDisplayManager {
+    private let lock = NSLock()
+    private let enabled: Bool
+    private let displayName: String
+    private var handle: MVVirtualDisplayHandle?
+    private var _activeDisplayID: CGDirectDisplayID
+    private var _isVirtual: Bool = false
+    private var _currentGeometry: DisplayGeometry
+
+    public init(enabled: Bool, name: String = "MyVNC Virtual Display") {
+        self.enabled = enabled
+        self.displayName = name
+        let mainID = CGMainDisplayID()
+        self._activeDisplayID = mainID
+        self._currentGeometry = Self.readDisplayGeometry(displayID: mainID, fallbackRefreshHz: 60)
+    }
+
+    deinit {
+        teardown()
+    }
+
+    public static var isSupported: Bool {
+        MVVirtualDisplayHandle.isSupported()
+    }
+
+    public var activeDisplayID: CGDirectDisplayID {
+        lock.lock()
+        defer { lock.unlock() }
+        return _activeDisplayID
+    }
+
+    public var isVirtual: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _isVirtual
+    }
+
+    public var currentGeometry: DisplayGeometry {
+        lock.lock()
+        defer { lock.unlock() }
+        return _currentGeometry
+    }
+
+    public func bounds() -> CGRect {
+        CGDisplayBounds(activeDisplayID)
+    }
+
+    @discardableResult
+    public func configure(
+        logicalW: UInt16,
+        logicalH: UInt16,
+        scaleMilli: UInt16,
+        refreshHz: UInt16
+    ) -> DisplayConfigurationResult {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let target = clampDisplayGeometry(
+            logicalW: Int(logicalW),
+            logicalH: Int(logicalH),
+            scaleMilli: Int(scaleMilli),
+            refreshHz: Int(refreshHz)
+        )
+
+        if enabled && MVVirtualDisplayHandle.isSupported() {
+            if let existing = handle,
+               existing.applyWidth(
+                   UInt32(target.pixelWidth),
+                   height: UInt32(target.pixelHeight),
+                   scale: target.scaleFactor,
+                   refreshRate: Double(target.refreshHz)
+               ) {
+                let id = existing.displayID
+                if id != kCGNullDirectDisplay {
+                    _activeDisplayID = id
+                    _isVirtual = true
+                    _currentGeometry = target
+                    return DisplayConfigurationResult(displayID: id, geometry: target, isVirtual: true)
+                }
+            }
+
+            // Recreate handle if none exists or enlarging beyond prior descriptor bounds.
+            handle?.invalidate()
+            handle = nil
+
+            if let created = MVVirtualDisplayHandle(
+                width: UInt32(target.pixelWidth),
+                height: UInt32(target.pixelHeight),
+                scale: target.scaleFactor,
+                refreshRate: Double(target.refreshHz),
+                name: displayName
+            ), created.displayID != kCGNullDirectDisplay {
+                handle = created
+                _activeDisplayID = created.displayID
+                _isVirtual = true
+                _currentGeometry = target
+                return DisplayConfigurationResult(
+                    displayID: created.displayID,
+                    geometry: target,
+                    isVirtual: true
+                )
+            }
+        }
+
+        // Fallback to physical main display.
+        handle?.invalidate()
+        handle = nil
+        let mainID = CGMainDisplayID()
+        let fallbackGeometry = Self.readDisplayGeometry(displayID: mainID, fallbackRefreshHz: target.refreshHz)
+        _activeDisplayID = mainID
+        _isVirtual = false
+        _currentGeometry = fallbackGeometry
+        return DisplayConfigurationResult(displayID: mainID, geometry: fallbackGeometry, isVirtual: false)
+    }
+
+    public func teardown() {
+        lock.lock()
+        defer { lock.unlock() }
+        handle?.invalidate()
+        handle = nil
+        let mainID = CGMainDisplayID()
+        _activeDisplayID = mainID
+        _isVirtual = false
+        _currentGeometry = Self.readDisplayGeometry(displayID: mainID, fallbackRefreshHz: 60)
+    }
+
+    private static func readDisplayGeometry(displayID: CGDirectDisplayID, fallbackRefreshHz: Int) -> DisplayGeometry {
+        let mode = CGDisplayCopyDisplayMode(displayID)
+        let rawPixelW: Int
+        let rawPixelH: Int
+        if let mode, mode.pixelWidth > 0, mode.pixelHeight > 0 {
+            rawPixelW = mode.pixelWidth
+            rawPixelH = mode.pixelHeight
+        } else {
+            rawPixelW = Int(CGDisplayPixelsWide(displayID))
+            rawPixelH = Int(CGDisplayPixelsHigh(displayID))
+        }
+        let pixelW = max(DisplayBounds.minWidth, rawPixelW & ~1)
+        let pixelH = max(DisplayBounds.minHeight, rawPixelH & ~1)
+        let logicalBounds = CGDisplayBounds(displayID)
+        let scale: Int
+        if logicalBounds.width > 0 {
+            let ratio = Double(pixelW) / Double(logicalBounds.width)
+            scale = min(max(Int((ratio * 1000.0).rounded()), DisplayBounds.minScaleMilli), DisplayBounds.maxScaleMilli)
+        } else {
+            scale = DisplayBounds.minScaleMilli
+        }
+        var hz = fallbackRefreshHz
+        if let mode {
+            let modeHz = Int(mode.refreshRate.rounded())
+            if modeHz >= DisplayBounds.minRefreshHz && modeHz <= DisplayBounds.maxRefreshHz {
+                hz = modeHz
+            }
+        }
+        return DisplayGeometry(
+            pixelWidth: min(pixelW, DisplayBounds.maxWidth),
+            pixelHeight: min(pixelH, DisplayBounds.maxHeight),
+            scaleMilli: scale,
+            refreshHz: hz
+        )
+    }
+}

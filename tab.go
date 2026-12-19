@@ -45,6 +45,7 @@ type tab struct {
 	server      string // what the user chose, as in Config.Servers
 	user        string // authenticated account for this tab
 	pass        string // kept for reconnecting, never written anywhere
+	compToken   string // kept for reconnecting to Mac Companion, never written anywhere
 	secType     uint32
 	name        string
 	title       string // shown in the title bar

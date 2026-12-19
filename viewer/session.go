@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/rdp"
 	"github.com/si-mods/MyVNC/rfb"
@@ -59,6 +60,9 @@ type Session struct {
 	// OnEncrypted, when set, hears that Encrypted changed, as when ARD
 	// session encryption starts after the first update, on the UI thread.
 	OnEncrypted func(encrypted bool)
+	// OnGatherResult, when set, receives the result of a Mac Companion
+	// GatherWindows request on the UI thread.
+	OnGatherResult func(companion.GatherResult)
 	// OnFrame, when set, makes the session headless: each finished update
 	// goes to it, on Run's goroutine, with the live framebuffer and the
 	// rectangles drawn since the last call (valid only during the call),
@@ -68,13 +72,25 @@ type Session struct {
 	clip    string // last clipboard text either side sent
 	ptrMask uint16 // of the last pointer event
 
-	client          atomic.Pointer[rfb.Client]
-	rdpClient       atomic.Pointer[rdp.Client]
-	rdpScale        int // requested desktop scale percent for pure-Go RDP, 0 for follow density
-	post            func(func())
-	posterMu        sync.RWMutex
-	postFrame       func(func())
-	onUIStateChange func()
+	client             atomic.Pointer[rfb.Client]
+	rdpClient          atomic.Pointer[rdp.Client]
+	rdpScale           int // requested desktop scale percent for pure-Go RDP, 0 for follow density
+	compClient         atomic.Pointer[companion.Client]
+	compCaps           atomic.Uint32
+	compRefresh        atomic.Int32
+	compVirtual        atomic.Bool
+	compGathered       atomic.Bool
+	compFPS            atomic.Int32
+	compBtn            uint8 // last sent companion button mask; writer goroutine only
+	compMu             sync.Mutex
+	compAudio          *pcmPlayer
+	compAudioRate      int
+	compAudioCh        int
+	disableAudioDevice bool // tests skip opening an OS audio device for companion PCM
+	post               func(func())
+	posterMu           sync.RWMutex
+	postFrame          func(func())
+	onUIStateChange    func()
 
 	// High Performance, when the session negotiates it.
 	video           *videoPipe
@@ -263,11 +279,14 @@ func (s *Session) Run() error {
 	var err error
 	if rc := s.rdpClient.Load(); rc != nil {
 		err = rc.Run()
+	} else if cc := s.compClient.Load(); cc != nil {
+		err = cc.Run()
 	} else {
 		err = s.client.Load().Run()
 	}
 	s.Close()
 	s.AudioEnd()
+	s.closeCompanionAudio()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err == nil {
@@ -286,6 +305,10 @@ func (s *Session) Close() {
 		if rc := s.rdpClient.Load(); rc != nil {
 			rc.Close()
 		}
+		if cc := s.compClient.Load(); cc != nil {
+			cc.Close()
+		}
+		s.closeCompanionAudio()
 		if s.video != nil {
 			s.video.close()
 		}
@@ -315,6 +338,7 @@ type input struct {
 	x, y int
 	f    func(*rfb.Client) error
 	rf   func(*rdp.Client) error
+	cf   func(*companion.Client) error
 }
 
 // maxQueue is how many messages may wait for a stalled network before the
@@ -379,6 +403,12 @@ func (s *Session) writer() {
 				if err == nil {
 					err = rc.Flush()
 				}
+			} else if cc := s.compClient.Load(); cc != nil {
+				if in.ptr {
+					err = s.sendCompanionPointer(cc, in.mask, in.x, in.y)
+				} else if in.cf != nil {
+					err = in.cf(cc)
+				}
 			} else {
 				c := s.client.Load()
 				if in.ptr {
@@ -403,6 +433,12 @@ func (s *Session) writer() {
 func (s *Session) Key(code, keysym uint32, down bool) {
 	if s.rdpClient.Load() != nil {
 		s.send(input{rf: func(c *rdp.Client) error { return c.KeyEventCode(code, keysym, down) }})
+		return
+	}
+	if s.compClient.Load() != nil {
+		s.send(input{cf: func(c *companion.Client) error {
+			return c.KeyEvent(companion.KeyEvent{KeySym: keysym, ScanCode: code, Down: down})
+		}})
 		return
 	}
 	s.send(input{f: func(c *rfb.Client) error { return c.KeyEventCode(code, keysym, down) }})
@@ -497,6 +533,31 @@ func (s *Session) SetDesktopSize(w, h, density int) {
 		}})
 		return
 	}
+	if s.compClient.Load() != nil {
+		if !s.DisplayConfigurationAvailable() {
+			s.refused()
+			return
+		}
+		if density <= 0 {
+			density = 1
+		}
+		lw := uint16(min(max(w/density, 1), 65535))
+		lh := uint16(min(max(h/density, 1), 65535))
+		scaleMilli := uint16(min(max(density*1000, 1000), 65535))
+		fps := uint16(s.compFPS.Load())
+		if fps == 0 {
+			fps = 120
+		}
+		s.send(input{cf: func(c *companion.Client) error {
+			return c.ConfigureDisplay(companion.ConfigureDisplay{
+				LogicalW:   lw,
+				LogicalH:   lh,
+				ScaleMilli: scaleMilli,
+				RefreshHz:  fps,
+			})
+		}})
+		return
+	}
 	s.send(input{f: func(c *rfb.Client) error {
 		err := c.SetDisplayConfiguration(w/density, h/density, density)
 		if errors.Is(err, rfb.ErrNoDisplayConfiguration) {
@@ -521,6 +582,9 @@ func (s *Session) refused() {
 // DisplayConfigurationAvailable reports whether SetDesktopSize asks a Mac
 // for a virtual display, which OnDisplayLaid then answers.
 func (s *Session) DisplayConfigurationAvailable() bool {
+	if s.compClient.Load() != nil {
+		return companion.Caps(s.compCaps.Load())&companion.CapVirtualDisplay != 0
+	}
 	c := s.client.Load()
 	return c != nil && c.DisplayConfigurationAvailable()
 }
@@ -546,6 +610,10 @@ func (s *Session) SendClipboard(text string) {
 		s.send(input{rf: func(c *rdp.Client) error { return c.ClipboardText(text) }})
 		return
 	}
+	if s.compClient.Load() != nil {
+		s.send(input{cf: func(c *companion.Client) error { return c.SendClipboard(text) }})
+		return
+	}
 	s.send(input{f: func(c *rfb.Client) error { return c.ClipboardText(text) }})
 }
 
@@ -560,8 +628,8 @@ func (s *Session) FileCopyAvailable() bool {
 // through OnClipboard, if the server announced text that has not come
 // yet; else it does nothing.
 func (s *Session) RequestClipboard() {
-	if s.rdpClient.Load() != nil {
-		return // RDP cliprdr fetches announced text automatically
+	if s.rdpClient.Load() != nil || s.compClient.Load() != nil {
+		return // RDP cliprdr and Mac Companion push clipboard text automatically
 	}
 	s.send(input{f: func(c *rfb.Client) error { return c.RequestClipboard() }})
 }

@@ -8,6 +8,8 @@ package main
 
 import (
 	"encoding/json"
+	"net"
+	"strconv"
 	"strings"
 
 	"github.com/si-mods/MyVNC/viewer"
@@ -51,8 +53,9 @@ func decodeCredential(b []byte) (credential, bool) {
 type credKind int
 
 const (
-	credAccount credKind = iota // an account name and its password
-	credVNC                     // the VNC password, no account
+	credAccount   credKind = iota // an account name and its password
+	credVNC                       // the VNC password, no account
+	credCompanion                 // Mac Companion pairing token
 )
 
 // kindOf is the kind a negotiated security type authenticates with.
@@ -77,10 +80,14 @@ func authKind(auth string) credKind {
 // of earlier releases, so a password saved before this separation still
 // loads for the account types it was meant for.
 func secretKey(addr string, kind credKind) string {
-	if kind == credVNC {
+	switch kind {
+	case credVNC:
 		return "vnc password " + addr
+	case credCompanion:
+		return "companion token " + addr
+	default:
+		return "password " + addr
 	}
-	return "password " + addr
 }
 
 // loadCredential returns what is kept for addr and kind, if anything.
@@ -124,10 +131,11 @@ func (a *app) forgetCredential(addr string, kind credKind) {
 	}
 }
 
-// forgetAllCredentials removes both records of addr.
+// forgetAllCredentials removes all stored records of addr.
 func (a *app) forgetAllCredentials(addr string) {
 	a.forgetCredential(addr, credAccount)
 	a.forgetCredential(addr, credVNC)
+	a.forgetCredential(addr, credCompanion)
 }
 
 // credRow is a server on the credentials page.
@@ -164,6 +172,9 @@ func (a *app) refreshCreds() {
 // show for server: the one its pinned authentication uses. Auto keeps the
 // account record, so a password saved for ARD still shows.
 func (a *app) credKindOfServer(server string) credKind {
+	if t, err := viewer.ParseURL(server); err == nil && t.Scheme == viewer.SchemeCompanion {
+		return credCompanion
+	}
 	return authKind(a.cfg.Computers[server].Auth)
 }
 
@@ -205,6 +216,9 @@ func (a *app) forgetAllPasswords() {
 	for _, server := range a.cfg.Servers {
 		if t, err := viewer.ParseURL(server); err == nil {
 			a.forgetAllCredentials(t.Addr())
+			if t.Scheme != viewer.SchemeCompanion && t.Scheme != viewer.SchemeRDP {
+				a.forgetCredential(net.JoinHostPort(t.Host, strconv.Itoa(a.cfg.EffectiveCompanionPort())), credCompanion)
+			}
 		}
 	}
 	a.credRows = nil

@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/internal/win32"
 	"github.com/si-mods/MyVNC/viewer"
 	"github.com/si-mods/MyVNC/viewer/gesture"
@@ -69,6 +70,34 @@ func (a *app) touchEvent(t win32.Touch) bool {
 		ts.fingers[t.ID] = true
 	} else if !ts.fingers[t.ID] {
 		return false
+	}
+	if act := a.active; act != nil && act.sess != nil && act.sess.IsCompanion() && act.sess.CompanionCaps()&companion.CapCoreHIDTouch != 0 {
+		phase := companion.TouchMoved
+		pressure := float32(1)
+		switch t.Phase {
+		case win32.TouchDown:
+			phase = companion.TouchBegan
+		case win32.TouchUp:
+			phase = companion.TouchEnded
+			pressure = 0
+			delete(ts.fingers, t.ID)
+		}
+		b := a.screenRect
+		w, h := act.sess.Size()
+		f := viewer.Place(a.scaling(), a.cfg.Zoom, a.pxScale, b.W, b.H, w, h)
+		var nx, ny float32
+		if f.W > 0 && f.H > 0 {
+			nx = min(max((t.X-b.X-f.X)/f.W, 0), 1)
+			ny = min(max((t.Y-b.Y-f.Y)/f.H, 0), 1)
+		}
+		_ = act.sess.SendTouch([]companion.TouchContact{{
+			ContactID: uint16(t.ID),
+			Phase:     phase,
+			X:         nx,
+			Y:         ny,
+			Pressure:  pressure,
+		}})
+		return true
 	}
 	b := a.screenRect
 	id, x, y := int(t.ID), float64(t.X-b.X), float64(t.Y-b.Y)
