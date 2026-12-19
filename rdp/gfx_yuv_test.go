@@ -1086,3 +1086,271 @@ func BenchmarkYUV444ToRGBA4K(b *testing.B) {
 		})
 	}
 }
+
+func TestGFXMarkBlocksMixedInvariant(t *testing.T) {
+	check := func(t *testing.T, s *gfxSurface, step string) {
+		t.Helper()
+		want := bytes.Count(s.video, []byte{blockOther})
+		if s.mixed != want {
+			t.Fatalf("%s: s.mixed = %d, want %d (video=%v)", step, s.mixed, want, s.video)
+		}
+	}
+
+	for _, size := range []image.Point{{64, 64}, {50, 42}, {128, 64}} {
+		t.Run(fmt.Sprintf("%dx%d", size.X, size.Y), func(t *testing.T) {
+			s := newGFXSurface(size.X, size.Y, gfxPixelFormatARGB-1)
+			check(t, s, "initial")
+			full := image.Rect(0, 0, size.X, size.Y)
+
+			ops := []struct {
+				name   string
+				dirty  bool
+				luma   []image.Rectangle
+				chroma []image.Rectangle
+				v2     bool
+			}{
+				{"full-luma", false, []image.Rectangle{full}, nil, false},
+				{"dirty-16x16", true, []image.Rectangle{image.Rect(0, 0, 16, 16)}, nil, false},
+				{"dirty-16x16-repeat", true, []image.Rectangle{image.Rect(0, 0, 16, 16)}, nil, false},
+				{"dirty-32x32-overlap", true, []image.Rectangle{image.Rect(0, 0, 32, 32)}, nil, false},
+				{"dirty-unaligned", true, []image.Rectangle{image.Rect(5, 3, 27, 30)}, nil, false},
+				{"dirty-edge-clipped", true, []image.Rectangle{image.Rect(size.X-16, size.Y-16, size.X+10, size.Y+10)}, nil, false},
+				{"partial-luma-overlap", false, []image.Rectangle{image.Rect(16, 0, 48, 32), image.Rect(10, 10, 38, 38)}, nil, false},
+				{"partial-chroma-v1", false, nil, []image.Rectangle{image.Rect(0, 0, 32, 32)}, false},
+				{"dirty-over-chroma", true, []image.Rectangle{image.Rect(16, 16, 32, 32)}, nil, false},
+				{"dirty-over-chroma-repeat", true, []image.Rectangle{image.Rect(16, 16, 32, 32)}, nil, false},
+				{"chroma-v2-switch", false, nil, []image.Rectangle{image.Rect(32, 0, 64, 32)}, true},
+				{"dirty-64x64", true, []image.Rectangle{image.Rect(0, 0, 64, 64)}, nil, false},
+				{"dirty-full", true, []image.Rectangle{full}, nil, false},
+				{"dirty-full-repeat", true, []image.Rectangle{full}, nil, false},
+				{"full-luma-restore", false, []image.Rectangle{full}, nil, false},
+				{"full-chroma-restore", false, nil, []image.Rectangle{full}, true},
+				{"dirty-partial-edge", true, []image.Rectangle{image.Rect(size.X-10, 0, size.X, 16)}, nil, false},
+				{"dirty-full-after-partial", true, []image.Rectangle{full}, nil, false},
+			}
+			for _, op := range ops {
+				if op.dirty {
+					s.markDirty(op.luma[0])
+				} else {
+					next, mixed := s.markVideo(op.luma, op.chroma, op.v2)
+					s.commitVideo(next, mixed, len(op.chroma) > 0, op.v2)
+				}
+				check(t, s, op.name)
+			}
+		})
+	}
+}
+
+func solidYUV444(w, h int, y, u, v byte) *yuv444 {
+	return &yuv444{
+		w: w,
+		h: h,
+		y: bytes.Repeat([]byte{y}, w*h),
+		u: bytes.Repeat([]byte{u}, w*h),
+		v: bytes.Repeat([]byte{v}, w*h),
+	}
+}
+
+func TestGFXNonH264WholeBlockDoesNotRevertToStaleVideo(t *testing.T) {
+	const w, h = 128, 64
+	srcA := solidYUV444(w, h, 40, 200, 80)   // old window
+	srcC := solidYUV444(w, h, 200, 128, 128) // subsequent partial H.264 update
+	colorB := color.RGBA{0x10, 0x80, 0xF0, 0xFF}
+	wantB := [4]byte{colorB.R, colorB.G, colorB.B, colorB.A}
+	if srcA.want420(0, 0) == wantB || srcC.want420(0, 0) == wantB || srcA.want420(0, 0) == srcC.want420(0, 0) {
+		t.Fatalf("test colors are not distinct")
+	}
+
+	c, vh, _ := newVideoTestClient(t, w, h, srcA, srcC)
+	defer vh.release()
+	s := c.gfx.surfaces[1]
+	full := image.Rect(0, 0, w, h)
+	strip := image.Rect(16, 16, 48, 48)
+	partial := image.Rect(64, 0, 128, 64)
+
+	// 1. Full-screen H.264 frame (color A = old window) enters VideoFrame fast path.
+	mustGFX(t, c, avc420Frame(1, full)...)
+	if vh.calls != 1 || !s.shown || s.mixed != 0 {
+		t.Fatalf("after full video: calls=%d shown=%v mixed=%d", vh.calls, s.shown, s.mixed)
+	}
+
+	// 2. 16-aligned SolidFill (color B = revealed wallpaper strip) must raise mixed > 0.
+	mustGFX(t, c, gfxStartFrame(2), gfxSolidFill(1, colorB, strip), gfxEndFrame(2))
+	wantMixed := bytes.Count(s.video, []byte{blockOther})
+	if s.shown || s.mixed != wantMixed || s.mixed != 4 {
+		t.Fatalf("after SolidFill: shown=%v mixed=%d want=%d (4)", s.shown, s.mixed, wantMixed)
+	}
+	for y := strip.Min.Y; y < strip.Max.Y; y++ {
+		for x := strip.Min.X; x < strip.Max.X; x++ {
+			if got := pixelAt(c.fb, x, y); got != wantB {
+				t.Fatalf("after SolidFill fb(%d,%d) = %v, want %v", x, y, got, wantB)
+			}
+		}
+	}
+
+	// 3. Partial H.264 update elsewhere must stay on RGBA path and preserve color B.
+	mustGFX(t, c, avc420Frame(3, partial)...)
+	if vh.calls != 1 || s.shown {
+		t.Fatalf("partial video after SolidFill wrongly used VideoFrame: calls=%d shown=%v", vh.calls, s.shown)
+	}
+	if s.mixed != 4 || s.mixed != bytes.Count(s.video, []byte{blockOther}) {
+		t.Fatalf("after partial video: mixed=%d, want 4", s.mixed)
+	}
+	for y := strip.Min.Y; y < strip.Max.Y; y++ {
+		for x := strip.Min.X; x < strip.Max.X; x++ {
+			if got := pixelAt(c.fb, x, y); got != wantB {
+				t.Fatalf("strip reverted at (%d,%d) = %v, want %v (stale A=%v)", x, y, got, wantB, srcA.want420(x, y))
+			}
+		}
+	}
+	wantFB(t, c, srcC, partial)
+
+	// 4. Repeated overlapping 16-aligned SolidFills must never drive mixed negative or to 0.
+	for i, r := range []image.Rectangle{strip, strip, image.Rect(16, 16, 32, 32), image.Rect(0, 0, 64, 32)} {
+		mustGFX(t, c, gfxStartFrame(uint32(4+i)), gfxSolidFill(1, colorB, r), gfxEndFrame(uint32(4+i)))
+		want := bytes.Count(s.video, []byte{blockOther})
+		if s.mixed <= 0 || s.mixed != want {
+			t.Fatalf("repeat fill %d %v: mixed=%d, want=%d (> 0)", i, r, s.mixed, want)
+		}
+	}
+
+	// 5. Full-screen H.264 frame restores mixed == 0 and cleanly re-enters VideoFrame.
+	dec := c.gfx.video.(*avcDecoder).surfaces[1].dec.(*fakeH264)
+	dec.pics = append(dec.pics, packMain(srcC))
+	mustGFX(t, c, avc420Frame(10, full)...)
+	if vh.calls != 2 || !s.shown || s.mixed != 0 {
+		t.Fatalf("after full video restore: calls=%d shown=%v mixed=%d", vh.calls, s.shown, s.mixed)
+	}
+}
+
+type scriptedH264Step struct {
+	pic *YUV420
+	ok  bool
+	err error
+}
+
+type scriptedH264 struct {
+	steps []scriptedH264Step
+	idx   int
+}
+
+func (d *scriptedH264) Decode(_ []byte, pic *YUV420) (bool, error) {
+	if d.idx >= len(d.steps) {
+		return false, nil
+	}
+	st := d.steps[d.idx]
+	d.idx++
+	if st.err != nil || !st.ok {
+		return false, st.err
+	}
+	p := st.pic
+	pic.Width, pic.Height, pic.YStride, pic.CStride = p.Width, p.Height, p.YStride, p.CStride
+	pic.Y = append(pic.Y[:0], p.Y...)
+	pic.Cb = append(pic.Cb[:0], p.Cb...)
+	pic.Cr = append(pic.Cr[:0], p.Cr...)
+	return true, nil
+}
+
+func (*scriptedH264) Close() {}
+
+type scriptedBufferH264 struct {
+	*scriptedH264
+	bufs *fakeBuffers
+}
+
+func (d scriptedBufferH264) DecodeBuffer(au []byte) (PixelBuffer, bool, error) {
+	var pic YUV420
+	ok, err := d.Decode(au, &pic)
+	if err != nil || !ok {
+		return PixelBuffer{}, false, err
+	}
+	return d.bufs.alloc(&pic), true, nil
+}
+
+func TestAVCDecoderLC0ChromaFailurePreservesMain(t *testing.T) {
+	const w, h = 32, 32
+	main1 := packMain(solidYUV444(w, h, 30, 128, 128))
+	aux1 := packAuxV2(solidYUV444(w, h, 30, 140, 110))
+	main2 := packMain(solidYUV444(w, h, 90, 128, 128))
+	main3 := packMain(solidYUV444(w, h, 150, 128, 128))
+	errChroma := errors.New("chroma decode failed")
+	frame := gfxAVC444Frame{lc: 0}
+	frame.luma.bitstream = []byte{0, 0, 0, 1, 0x65}
+	frame.chroma.bitstream = []byte{0, 0, 0, 1, 0x65}
+
+	for _, useBuffers := range []bool{false, true} {
+		name := "planes"
+		if useBuffers {
+			name = "buffers"
+		}
+		t.Run(name, func(t *testing.T) {
+			var bufs *fakeBuffers
+			dec := &scriptedH264{
+				steps: []scriptedH264Step{
+					{pic: main1, ok: true},
+					{pic: aux1, ok: true},
+					{pic: main2, ok: true},
+					{err: errChroma},
+					{pic: main3, ok: true},
+					{ok: false},
+				},
+			}
+			d := newAVCDecoder(func() (H264Decoder, error) {
+				if useBuffers {
+					bufs = newFakeBuffers()
+					return scriptedBufferH264{dec, bufs}, nil
+				}
+				return dec, nil
+			})
+
+			ok, err := d.Decode(1, image.Pt(w, h), frame)
+			if !ok || err != nil {
+				t.Fatalf("initial lc=0 decode: ok=%v err=%v", ok, err)
+			}
+			prevMain, prevAux := d.Pictures(1)
+			if prevMain == nil || prevAux == nil {
+				t.Fatalf("initial pictures nil: main=%v aux=%v", prevMain, prevAux)
+			}
+			if useBuffers {
+				bufs.check(t, 2)
+			}
+
+			// Chroma error must preserve previous main and aux without leaking main2.
+			ok, err = d.Decode(1, image.Pt(w, h), frame)
+			if ok || !errors.Is(err, errChroma) {
+				t.Fatalf("chroma error decode: ok=%v err=%v, want false, %v", ok, err, errChroma)
+			}
+			gotMain, gotAux := d.Pictures(1)
+			if gotMain != prevMain || gotAux != prevAux {
+				t.Fatalf("chroma error mutated pictures: got (%p,%p), want (%p,%p)", gotMain, gotAux, prevMain, prevAux)
+			}
+			if !useBuffers && !bytes.Equal(gotMain.yuv.Y, main1.Y) {
+				t.Fatalf("chroma error overwrote main picture planes")
+			}
+			if useBuffers {
+				bufs.check(t, 2)
+			}
+
+			// Chroma returning nil must also preserve previous main and aux without leaking main3.
+			ok, err = d.Decode(1, image.Pt(w, h), frame)
+			if ok || !errors.Is(err, errNoPicture) {
+				t.Fatalf("chroma nil decode: ok=%v err=%v, want false, %v", ok, err, errNoPicture)
+			}
+			gotMain, gotAux = d.Pictures(1)
+			if gotMain != prevMain || gotAux != prevAux {
+				t.Fatalf("chroma nil mutated pictures: got (%p,%p), want (%p,%p)", gotMain, gotAux, prevMain, prevAux)
+			}
+			if !useBuffers && !bytes.Equal(gotMain.yuv.Y, main1.Y) {
+				t.Fatalf("chroma nil overwrote main picture planes")
+			}
+			if useBuffers {
+				bufs.check(t, 2)
+			}
+
+			d.DeleteSurface(1)
+			if useBuffers {
+				bufs.check(t, 0)
+			}
+		})
+	}
+}

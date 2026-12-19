@@ -353,9 +353,6 @@ func clearSubcodecs(pix []byte, width, height int, data []byte) error {
 		}
 		payload, _ := r.bytes(int(n), "clearcodec subcodec bitmapData")
 		x0, y0, w, h := int(hdr[0]), int(hdr[1]), int(hdr[2]), int(hdr[3])
-		if uint64(n) > 3*uint64(w)*uint64(h) {
-			return errMalformed("clearcodec subcodec bitmapData above 3 bytes per pixel")
-		}
 		if x0+w > width || y0+h > height {
 			return errMalformed("clearcodec subcodec outside the bitmap")
 		}
