@@ -24,6 +24,9 @@ func (a *app) openSettings() {
 	a.zoom, a.clipKiB = float64(a.cfg.Zoom), float64(a.cfg.ClipboardKiB)
 	a.wheelLines = float64(a.cfg.WheelLines)
 	a.autoUpdateLoaded = false
+	if a.hd != nil {
+		a.hd.portText = strconv.Itoa(a.cfg.HiddenDesktopPort)
+	}
 	if a.settingsPage == "" {
 		a.settingsPage = "interface"
 	}
@@ -594,7 +597,11 @@ func (a *app) settingsPages() []settingsPage {
 			}))
 		}
 	}}
-	return []settingsPage{interfacePage, videoPage, clipboardPage, inputPage, connectionPage, credentialsPage, windowPage, agentPage, updatesPage, tigerPage}
+	pages := []settingsPage{interfacePage, videoPage, clipboardPage, inputPage, connectionPage, credentialsPage, windowPage}
+	if a.hd != nil && a.hd.supported {
+		pages = append(pages, settingsPage{"hidden", "monitor-play", locales.HiddenDesktop(), a.hiddenDesktopView})
+	}
+	return append(pages, agentPage, updatesPage, tigerPage)
 }
 
 // credentialsView is the settings page of the accounts kept for servers:

@@ -46,78 +46,90 @@ type pendingToast struct {
 // settingsSnapshot captures every scalar persisted field of viewer.Config so
 // syncSettings detects any control change reliably.
 type settingsSnapshot struct {
-	Theme               string
-	Language            string
-	Scaling             string
-	Zoom                int
-	Profile             string
-	Encoding            string
-	Quality             int
-	Compress            int
-	MaxFPS              int
-	MaxKbps             int
-	GOP                 int
-	Orientation         int
-	VideoDecoding       string
-	ARDCodec            string
-	CompanionMode       string
-	CompanionPort       int
-	CompanionFPS        int
-	ClipboardKiB        int
-	AcceptClipboard     bool
-	SendClipboard       bool
-	ViewOnly            bool
-	EmulateMiddleButton bool
-	WheelLines          int
-	Shared              bool
-	Reconnect           bool
-	HighPerformance     bool
-	SecureOnly          bool
-	FullScreen          bool
-	DynamicResolution   bool
-	FullScreenDisplay   string
-	MCPEnabled          bool
-	Remember            bool
-	TwoDisplays         bool
-	Stats               bool
+	Theme                   string
+	Language                string
+	Scaling                 string
+	Zoom                    int
+	Profile                 string
+	Encoding                string
+	Quality                 int
+	Compress                int
+	MaxFPS                  int
+	MaxKbps                 int
+	GOP                     int
+	Orientation             int
+	VideoDecoding           string
+	ARDCodec                string
+	CompanionMode           string
+	CompanionPort           int
+	CompanionFPS            int
+	ClipboardKiB            int
+	AcceptClipboard         bool
+	SendClipboard           bool
+	ViewOnly                bool
+	EmulateMiddleButton     bool
+	WheelLines              int
+	Shared                  bool
+	Reconnect               bool
+	HighPerformance         bool
+	SecureOnly              bool
+	FullScreen              bool
+	DynamicResolution       bool
+	FullScreenDisplay       string
+	MCPEnabled              bool
+	HiddenDesktopEnabled    bool
+	HiddenDesktopApp        string
+	HiddenDesktopCustomCmd  string
+	HiddenDesktopResolution string
+	HiddenDesktopLAN        bool
+	HiddenDesktopPort       int
+	Remember                bool
+	TwoDisplays             bool
+	Stats                   bool
 }
 
 func cfgSnapshot(c viewer.Config) settingsSnapshot {
 	return settingsSnapshot{
-		Theme:               c.Theme,
-		Language:            c.Language,
-		Scaling:             c.Scaling,
-		Zoom:                c.Zoom,
-		Profile:             c.Profile,
-		Encoding:            c.Encoding,
-		Quality:             c.Quality,
-		Compress:            c.Compress,
-		MaxFPS:              c.MaxFPS,
-		MaxKbps:             c.MaxKbps,
-		GOP:                 c.GOP,
-		Orientation:         c.Orientation,
-		VideoDecoding:       c.VideoDecoding,
-		ARDCodec:            c.ARDCodec,
-		CompanionMode:       c.CompanionMode,
-		CompanionPort:       c.CompanionPort,
-		CompanionFPS:        c.CompanionFPS,
-		ClipboardKiB:        c.ClipboardKiB,
-		AcceptClipboard:     c.AcceptClipboard,
-		SendClipboard:       c.SendClipboard,
-		ViewOnly:            c.ViewOnly,
-		EmulateMiddleButton: c.EmulateMiddleButton,
-		WheelLines:          c.WheelLines,
-		Shared:              c.Shared,
-		Reconnect:           c.Reconnect,
-		HighPerformance:     c.HighPerformance,
-		SecureOnly:          c.SecureOnly,
-		FullScreen:          c.FullScreen,
-		DynamicResolution:   c.DynamicResolution,
-		FullScreenDisplay:   c.FullScreenDisplay,
-		MCPEnabled:          c.MCPEnabled,
-		Remember:            c.Remember,
-		TwoDisplays:         c.TwoDisplays,
-		Stats:               c.Stats,
+		Theme:                   c.Theme,
+		Language:                c.Language,
+		Scaling:                 c.Scaling,
+		Zoom:                    c.Zoom,
+		Profile:                 c.Profile,
+		Encoding:                c.Encoding,
+		Quality:                 c.Quality,
+		Compress:                c.Compress,
+		MaxFPS:                  c.MaxFPS,
+		MaxKbps:                 c.MaxKbps,
+		GOP:                     c.GOP,
+		Orientation:             c.Orientation,
+		VideoDecoding:           c.VideoDecoding,
+		ARDCodec:                c.ARDCodec,
+		CompanionMode:           c.CompanionMode,
+		CompanionPort:           c.CompanionPort,
+		CompanionFPS:            c.CompanionFPS,
+		ClipboardKiB:            c.ClipboardKiB,
+		AcceptClipboard:         c.AcceptClipboard,
+		SendClipboard:           c.SendClipboard,
+		ViewOnly:                c.ViewOnly,
+		EmulateMiddleButton:     c.EmulateMiddleButton,
+		WheelLines:              c.WheelLines,
+		Shared:                  c.Shared,
+		Reconnect:               c.Reconnect,
+		HighPerformance:         c.HighPerformance,
+		SecureOnly:              c.SecureOnly,
+		FullScreen:              c.FullScreen,
+		DynamicResolution:       c.DynamicResolution,
+		FullScreenDisplay:       c.FullScreenDisplay,
+		MCPEnabled:              c.MCPEnabled,
+		HiddenDesktopEnabled:    c.HiddenDesktopEnabled,
+		HiddenDesktopApp:        c.HiddenDesktopApp,
+		HiddenDesktopCustomCmd:  c.HiddenDesktopCustomCmd,
+		HiddenDesktopResolution: c.HiddenDesktopResolution,
+		HiddenDesktopLAN:        c.HiddenDesktopLAN,
+		HiddenDesktopPort:       c.HiddenDesktopPort,
+		Remember:                c.Remember,
+		TwoDisplays:             c.TwoDisplays,
+		Stats:                   c.Stats,
 	}
 }
 
@@ -240,6 +252,7 @@ type app struct {
 	setLocale      func(tag string) // "" follows the system
 
 	perf *perfTest // -perftest, else nil
+	hd   *hiddenDesktopCtrl
 
 	touch                                        touchState
 	screenRect, pillRect, hpBannerRect, chipRect ui.Rect // of the last frame, in window DIPs, for touch
@@ -281,6 +294,7 @@ func newApp(dir string) *app {
 			a.proto = t.Scheme // the dialog opens on the protocol last saved
 		}
 	}
+	a.hd = newHiddenDesktopCtrl(runtime.GOOS == "windows", a.cfg.HiddenDesktopPort)
 	a.settingsSnap = cfgSnapshot(a.cfg)
 	return a
 }
@@ -628,6 +642,7 @@ func main() {
 			}
 		})
 		win.OnClosed(func() {
+			a.stopHiddenDesktop()
 			a.flushConfigSave()
 			win32.UnregisterFileDrop()
 			for _, t := range a.tabs {
@@ -771,10 +786,14 @@ func main() {
 				a.connect()
 			}
 		}
+		if a.cfg.HiddenDesktopEnabled {
+			a.startHiddenDesktop()
+		}
 		if perf != nil {
 			a.startPerf(perf)
 		}
 	})
+	defer a.stopHiddenDesktop()
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}

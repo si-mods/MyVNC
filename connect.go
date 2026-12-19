@@ -207,7 +207,7 @@ func (a *app) resizeRefused(t *tab) {
 }
 
 func (a *app) setName(t *tab, name string) {
-	if t.sess != nil && t.server != "" { // "": the computer was removed
+	if t.sess != nil && t.server != "" && !t.localHidden { // "": the computer was removed
 		c := a.cfg.Computers[t.server]
 		c.Name = name
 		a.cfg.Computers[t.server] = c
@@ -407,9 +407,11 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 		a.connectCompanion(t, target, server, target.Addr(), nil, false, again)
 		return
 	}
-	if mode := a.cfg.EffectiveCompanionMode(); mode != "off" {
-		a.probeAndConnect(t, target, server, mode, again)
-		return
+	if !t.localHidden {
+		if mode := a.cfg.EffectiveCompanionMode(); mode != "off" {
+			a.probeAndConnect(t, target, server, mode, again)
+			return
+		}
 	}
 	a.connectRFB(t, target, server, again)
 }
@@ -427,6 +429,7 @@ type rfbConnectParams struct {
 	hasPrevSess bool
 	prevW       int
 	prevH       int
+	localHidden bool
 }
 
 func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool) rfbConnectParams {
@@ -435,6 +438,9 @@ func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool
 	// The computer's own authentication choice outranks the scheme and
 	// loses only to the command line's -SecurityTypes.
 	secTypes := a.cfg.SecurityAllowList(server, a.secTypes, target.Scheme.SecurityTypes())
+	if t.localHidden {
+		secTypes = []uint32{rfb.SecTypeVncAuth, rfb.SecTypeNone}
+	}
 	cfg, user, pass := a.cfg, a.user, t.pass
 	if t.user != "" {
 		user = t.user
@@ -469,11 +475,12 @@ func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool
 		hasPrevSess: hasPrev,
 		prevW:       prevW,
 		prevH:       prevH,
+		localHidden: t.localHidden,
 	}
 }
 
 func (a *app) connectRFB(t *tab, target viewer.Target, server string, again bool) {
-	if !again {
+	if !again && !t.localHidden {
 		a.cfg.AddServer(server)
 		a.cfg.Username = a.user
 		a.saveConfig()
@@ -535,7 +542,7 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 		},
 		Password: func() (string, string, error) {
 			st := secType.Load()
-			if viewer.PasswordUnprotected(st) && !again && !warned && !slices.Contains(cfg.Unencrypted, addr) {
+			if !p.localHidden && viewer.PasswordUnprotected(st) && !again && !warned && !slices.Contains(cfg.Unencrypted, addr) {
 				warned = true
 				if err := a.warnUnencrypted(ctx, t, addr, st); err != nil {
 					return "", "", err
@@ -610,7 +617,7 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 	if s != nil {
 		s.SetFramePoster(a.framePost(), a.bump)
 	}
-	if err == nil && used != "" && cfg.Remember {
+	if err == nil && used != "" && cfg.Remember && !p.localHidden {
 		a.saveCredential(addr, kindOf(s.SecurityType()), credential{User: usedUser, Pass: used})
 	}
 	if ctx.Err() != nil && err != nil {
@@ -808,7 +815,11 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	}
 	t.emb = emulatemb.New(a.cfg.EmulateMiddleButton, func(x, y int, m uint16) { s.Pointer(m, x, y) })
 	t.stats = statsSample{}
-	t.name, t.buttons, t.ptrMove, t.errText, t.errKind = a.cfg.Computers[t.server].DisplayName(), 0, false, "", errKindNone
+	name := a.cfg.Computers[t.server].DisplayName()
+	if t.localHidden {
+		name = locales.HiddenDesktop()
+	}
+	t.name, t.buttons, t.ptrMove, t.errText, t.errKind = name, 0, false, "", errKindNone
 	t.wheelPend = nil
 	t.ungrabbed, t.menuOpen, t.srvLED = false, false, keymap.LEDUnknown
 	t.dyn, t.dynUrgent, t.dynRefused, t.dynHint = viewer.Resizer{}, true, false, false

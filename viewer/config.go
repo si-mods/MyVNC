@@ -40,6 +40,9 @@ var encodingNumbers = map[string]int32{
 // MaxServers is the maximum number of saved servers kept in Config.Servers.
 const MaxServers = 50
 
+// DefaultHiddenDesktopPort is the default TCP port for the Windows hidden-desktop VNC server.
+const DefaultHiddenDesktopPort = 5901
+
 // Config is what MyVNC saves between runs.
 type Config struct {
 	Servers    []string // most recent first
@@ -101,6 +104,14 @@ type Config struct {
 	WheelLines          int    // lines one wheel notch scrolls, 0 follows the system
 	// MCPEnabled lets "MyVNC --mcp" serve agents; off unless set.
 	MCPEnabled bool
+	// HiddenDesktopEnabled starts the Windows hidden-desktop VNC server
+	// in-process when MyVNC runs.
+	HiddenDesktopEnabled    bool
+	HiddenDesktopApp        string // "ego", "none", or "custom"
+	HiddenDesktopCustomCmd  string
+	HiddenDesktopResolution string // "1280x800", "1920x1080", or "2560x1440"
+	HiddenDesktopLAN        bool   // listen on 0.0.0.0 instead of 127.0.0.1
+	HiddenDesktopPort       int    // default 5901
 }
 
 // Computer is what the home view knows of a server.
@@ -275,7 +286,8 @@ func DefaultConfig() Config {
 	return Config{Encoding: "Auto", Profile: "LAN", Quality: 8, Compress: 2, Scaling: "Fit", Zoom: 100,
 		DynamicResolution: true, HighPerformance: true, VideoDecoding: "Auto",
 		CompanionMode: "auto", CompanionPort: companion.DefaultPort, CompanionFPS: 120,
-		Reconnect: true, ClipboardKiB: 256, PillPos: 0.5, AcceptClipboard: true, SendClipboard: true}
+		Reconnect: true, ClipboardKiB: 256, PillPos: 0.5, AcceptClipboard: true, SendClipboard: true,
+		HiddenDesktopApp: "ego", HiddenDesktopResolution: "1920x1080", HiddenDesktopPort: DefaultHiddenDesktopPort}
 }
 
 // LoadConfig reads path; a missing file gives the defaults.
@@ -318,6 +330,17 @@ func LoadConfig(path string) (Config, error) {
 	c.Zoom = min(max(c.Zoom, 50), 200)
 	c.ClipboardKiB = min(max(c.ClipboardKiB, 1), 64*1024)
 	c.PillPos = min(max(c.PillPos, 0), 1)
+	switch c.HiddenDesktopApp {
+	case "ego", "none", "custom":
+	default:
+		c.HiddenDesktopApp = "ego"
+	}
+	if strings.TrimSpace(c.HiddenDesktopResolution) == "" {
+		c.HiddenDesktopResolution = "1920x1080"
+	}
+	if c.HiddenDesktopPort < 1024 || c.HiddenDesktopPort > 65535 {
+		c.HiddenDesktopPort = DefaultHiddenDesktopPort
+	}
 	c.WheelLines = min(max(c.WheelLines, 0), 15)
 	return c, err
 }
