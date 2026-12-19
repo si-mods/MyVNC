@@ -23,6 +23,7 @@ import (
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/companion"
+	"github.com/si-mods/MyVNC/internal/hiddendesktop"
 	"github.com/si-mods/MyVNC/internal/mcpserver"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/internal/win32"
@@ -539,6 +540,10 @@ func main() {
 		attachConsole()
 		os.Exit(mcpserver.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr,
 			mcpserver.ConfigGate(func() (string, error) { return mygo.App.Path(mygo.PathUserData) })))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--serve-hidden" {
+		attachConsole()
+		os.Exit(hiddendesktop.Run(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	perf, args, perfErr := perfArgs(os.Args[1:])
 	if perfErr != nil {
