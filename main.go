@@ -22,6 +22,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/internal/mcpserver"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/internal/win32"
@@ -58,6 +59,9 @@ type settingsSnapshot struct {
 	Orientation         int
 	VideoDecoding       string
 	ARDCodec            string
+	CompanionMode       string
+	CompanionPort       int
+	CompanionFPS        int
 	ClipboardKiB        int
 	AcceptClipboard     bool
 	SendClipboard       bool
@@ -93,6 +97,9 @@ func cfgSnapshot(c viewer.Config) settingsSnapshot {
 		Orientation:         c.Orientation,
 		VideoDecoding:       c.VideoDecoding,
 		ARDCodec:            c.ARDCodec,
+		CompanionMode:       c.CompanionMode,
+		CompanionPort:       c.CompanionPort,
+		CompanionFPS:        c.CompanionFPS,
 		ClipboardKiB:        c.ClipboardKiB,
 		AcceptClipboard:     c.AcceptClipboard,
 		SendClipboard:       c.SendClipboard,
@@ -207,27 +214,29 @@ type app struct {
 	credHas  bool   // a password is stored for credFor
 
 	// Platform hooks; nil in tests but post.
-	post          func(func())
-	postFrame     func(func())
-	win           *mygo.Window
-	kb            *keymap.Keyboard
-	sc            *keymap.Shortcuts
-	winHooked     bool // true when the Win32 keyboard hook is active
-	forcePureRDP  bool // forces pure-Go RDP even on Windows (for tests)
-	rdpDial       func(ctx context.Context, network, addr string) (net.Conn, error)
-	newRDP        func() (*win32.RDP, error)
-	rdpConnect    func(r *win32.RDP, host string, port int, user, pass, domain string) error
-	setFullScreen func(bool)
-	grab          func(on bool) // the keyboard grab of Win, Alt+Tab…
-	beep          func()
-	localLED      func() uint32
-	setLED        func(uint32) error
-	displays      func() []string
-	importFile    func()
-	exportFile    func()
-	importRDP     func()
-	exportRDP     func(server string)
-	setLocale     func(tag string) // "" follows the system
+	post           func(func())
+	postFrame      func(func())
+	win            *mygo.Window
+	kb             *keymap.Keyboard
+	sc             *keymap.Shortcuts
+	winHooked      bool // true when the Win32 keyboard hook is active
+	forcePureRDP   bool // forces pure-Go RDP even on Windows (for tests)
+	rdpDial        func(ctx context.Context, network, addr string) (net.Conn, error)
+	companionProbe func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error)
+	companionDial  func(ctx context.Context, network, addr string) (net.Conn, error)
+	newRDP         func() (*win32.RDP, error)
+	rdpConnect     func(r *win32.RDP, host string, port int, user, pass, domain string) error
+	setFullScreen  func(bool)
+	grab           func(on bool) // the keyboard grab of Win, Alt+Tab…
+	beep           func()
+	localLED       func() uint32
+	setLED         func(uint32) error
+	displays       func() []string
+	importFile     func()
+	exportFile     func()
+	importRDP      func()
+	exportRDP      func(server string)
+	setLocale      func(tag string) // "" follows the system
 
 	perf *perfTest // -perftest, else nil
 

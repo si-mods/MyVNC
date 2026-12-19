@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/internal/win32"
 	"github.com/si-mods/MyVNC/locales"
 	"github.com/si-mods/MyVNC/rfb"
@@ -546,9 +547,21 @@ func (a *app) panel(k *colors, t *tab) {
 			_, _, level := t.levelOf(k)
 			return a.sessionSummaryDetail(t, level)
 		}), true)
-		a.show(live(func() bool { return t.sess.HighPerformance() }), func() {
-			ui.Text(a.str(func() string { return locales.StatsMode(t.mediaMode()) })).Style(s.FontSize(12), s.TextColor(k.textMuted), s.Padding(4, 8, 2, 8))
-			a.show(func() bool { return t.hpFailed }, func() {
+		a.show(live(func() bool { return t.sess.HighPerformance() || t.sess.IsCompanion() }), func() {
+			ui.Text(a.str(func() string {
+				if t.sess == nil {
+					return ""
+				}
+				return locales.StatsMode(t.mediaMode())
+			})).Style(s.FontSize(12), s.TextColor(k.textMuted), s.Padding(4, 8, 2, 8))
+			a.show(live(func() bool {
+				return t.sess.IsCompanion() && t.sess.CompanionCaps()&companion.CapCoreHIDTouch != 0
+			}), func() {
+				ui.Row().Style(s.Gap(6), s.Padding(0, 8, 2, 8), s.Align(s.Center)).Children(func() {
+					pillBadge("", locales.BadgeCoreHIDTouch(), toneGood)
+				})
+			})
+			a.show(live(func() bool { return t.hpFailed && !t.sess.IsCompanion() }), func() {
 				menuItem(k, "refresh-cw", locales.RetryHighPerformance(), k.accent).OnClick(a.on(func() {
 					t.retryMedia()
 					t.menuOpen = false
@@ -589,7 +602,31 @@ func (a *app) panel(k *colors, t *tab) {
 		})
 		fetch := func() bool { return a.cfg.AcceptClipboard && !a.cfg.ViewOnly }
 		files := live(func() bool { return t.sess.FileCopyAvailable() })
-		a.show(func() bool { return fetch() || files() }, func() { panelDivider(k) })
+		gather := live(func() bool {
+			return t.sess.IsCompanion() && t.sess.CompanionCaps()&companion.CapWindowGather != 0
+		})
+		a.show(func() bool { return fetch() || files() || gather() }, func() { panelDivider(k) })
+		a.show(gather, func() {
+			keyed(a, func() bool { return t.sess != nil && t.sess.CompanionGathered() }, func(gathered bool) {
+				label := locales.GatherWindows()
+				if gathered {
+					label = locales.RestoreWindows()
+				}
+				menuItem(k, "app-window", label, s.Color{}).OnClick(a.on(func() {
+					sess := t.sess
+					if sess == nil {
+						return
+					}
+					restore := gathered
+					t.menuOpen = false
+					go func() {
+						if err := sess.GatherWindows(restore); err != nil {
+							a.post(func() { a.notify(locales.GatherFailed(err.Error())) })
+						}
+					}()
+				}))
+			})
+		})
 		a.show(fetch, func() {
 			menuItem(k, "clipboard-paste", locales.FetchClipboard(), s.Color{}).OnClick(a.on(func() {
 				a.requestClipboard()
@@ -1121,12 +1158,14 @@ func (a *app) statsView(t *tab) {
 	})
 }
 
-// mediaLive says High Performance's pictures are the ones on screen.
-func (t *tab) mediaLive() bool { return t.sess.HighPerformance() && t.sess.Media != "" }
+// mediaLive says High Performance's or Mac Companion's pictures are the ones on screen.
+func (t *tab) mediaLive() bool {
+	return t.sess != nil && (t.sess.HighPerformance() || t.sess.IsCompanion()) && t.sess.Media != ""
+}
 
-// statsMode is the HUD's mode line, empty without High Performance.
+// statsMode is the HUD's mode line, empty without High Performance or Mac Companion.
 func (t *tab) statsMode() string {
-	if !t.sess.HighPerformance() {
+	if t.sess == nil || (!t.sess.HighPerformance() && !t.sess.IsCompanion()) {
 		return ""
 	}
 	return locales.StatsMode(t.mediaMode())

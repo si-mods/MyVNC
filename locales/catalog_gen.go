@@ -457,6 +457,18 @@ func (msgs Messages) ProtocolRDP() string {
 	return Catalog.Format(msgs.locale, "protocolRDP", nil)
 }
 
+// ProtocolCompanion says "Mac Companion"
+// in the language the app shows.
+func ProtocolCompanion() string {
+	return i18n.Say(func(l string) string { return In(l).ProtocolCompanion() })
+}
+
+// ProtocolCompanion says "Mac Companion"
+// in the language of msgs.
+func (msgs Messages) ProtocolCompanion() string {
+	return Catalog.Format(msgs.locale, "protocolCompanion", nil)
+}
+
 // Authentication says "Authentication"
 // in the language the app shows.
 //
@@ -2565,6 +2577,326 @@ func (msgs Messages) ArdCodecH264() string {
 	return Catalog.Format(msgs.locale, "ardCodecH264", nil)
 }
 
+// CompanionMode says "Mac Companion"
+// in the language the app shows.
+//
+// Settings: automatic upgrade mode for MyVNC Mac Companion; applies on next
+// connection.
+func CompanionMode() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionMode() })
+}
+
+// CompanionMode says "Mac Companion"
+// in the language of msgs.
+//
+// Settings: automatic upgrade mode for MyVNC Mac Companion; applies on next
+// connection.
+func (msgs Messages) CompanionMode() string {
+	return Catalog.Format(msgs.locale, "companionMode", nil)
+}
+
+// CompanionModeAuto says "Auto"
+// in the language the app shows.
+func CompanionModeAuto() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionModeAuto() })
+}
+
+// CompanionModeAuto says "Auto"
+// in the language of msgs.
+func (msgs Messages) CompanionModeAuto() string {
+	return Catalog.Format(msgs.locale, "companionModeAuto", nil)
+}
+
+// CompanionModeOff says "Off"
+// in the language the app shows.
+func CompanionModeOff() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionModeOff() })
+}
+
+// CompanionModeOff says "Off"
+// in the language of msgs.
+func (msgs Messages) CompanionModeOff() string {
+	return Catalog.Format(msgs.locale, "companionModeOff", nil)
+}
+
+// CompanionModeOnly says "Companion only"
+// in the language the app shows.
+func CompanionModeOnly() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionModeOnly() })
+}
+
+// CompanionModeOnly says "Companion only"
+// in the language of msgs.
+func (msgs Messages) CompanionModeOnly() string {
+	return Catalog.Format(msgs.locale, "companionModeOnly", nil)
+}
+
+// CompanionMaxFPS says "Companion max frame rate"
+// in the language the app shows.
+//
+// Settings: target maximum refresh rate requested from Mac Companion.
+func CompanionMaxFPS() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionMaxFPS() })
+}
+
+// CompanionMaxFPS says "Companion max frame rate"
+// in the language of msgs.
+//
+// Settings: target maximum refresh rate requested from Mac Companion.
+func (msgs Messages) CompanionMaxFPS() string {
+	return Catalog.Format(msgs.locale, "companionMaxFPS", nil)
+}
+
+// CompanionFPS60 says "60 Hz"
+// in the language the app shows.
+func CompanionFPS60() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionFPS60() })
+}
+
+// CompanionFPS60 says "60 Hz"
+// in the language of msgs.
+func (msgs Messages) CompanionFPS60() string {
+	return Catalog.Format(msgs.locale, "companionFPS60", nil)
+}
+
+// CompanionFPS120 says "120 Hz"
+// in the language the app shows.
+func CompanionFPS120() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionFPS120() })
+}
+
+// CompanionFPS120 says "120 Hz"
+// in the language of msgs.
+func (msgs Messages) CompanionFPS120() string {
+	return Catalog.Format(msgs.locale, "companionFPS120", nil)
+}
+
+// CompanionTokenPrompt says "Enter the pairing token shown by MyVNC Host on this Mac."
+// in the language the app shows.
+//
+// Prompt text asking for the Mac Companion pairing token.
+func CompanionTokenPrompt() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionTokenPrompt() })
+}
+
+// CompanionTokenPrompt says "Enter the pairing token shown by MyVNC Host on this Mac."
+// in the language of msgs.
+//
+// Prompt text asking for the Mac Companion pairing token.
+func (msgs Messages) CompanionTokenPrompt() string {
+	return Catalog.Format(msgs.locale, "companionTokenPrompt", nil)
+}
+
+// CompanionTokenRejected says "The pairing token was not accepted. Enter the current token shown by MyVNC Host on this Mac."
+// in the language the app shows.
+//
+// Prompt text shown when a stored Mac Companion pairing token is rejected.
+func CompanionTokenRejected() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionTokenRejected() })
+}
+
+// CompanionTokenRejected says "The pairing token was not accepted. Enter the current token shown by MyVNC Host on this Mac."
+// in the language of msgs.
+//
+// Prompt text shown when a stored Mac Companion pairing token is rejected.
+func (msgs Messages) CompanionTokenRejected() string {
+	return Catalog.Format(msgs.locale, "companionTokenRejected", nil)
+}
+
+// CompanionUnreachable says "Mac Companion is not reachable on this host."
+// in the language the app shows.
+//
+// Error text when Companion only mode cannot reach the Mac Companion port.
+func CompanionUnreachable() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionUnreachable() })
+}
+
+// CompanionUnreachable says "Mac Companion is not reachable on this host."
+// in the language of msgs.
+//
+// Error text when Companion only mode cannot reach the Mac Companion port.
+func (msgs Messages) CompanionUnreachable() string {
+	return Catalog.Format(msgs.locale, "companionUnreachable", nil)
+}
+
+// ModeCompanion says "Companion · {detail}"
+// in the language the app shows.
+//
+// Session mode label for Mac Companion when no refresh rate is reported.
+func ModeCompanion(detail string) string {
+	return i18n.Say(func(l string) string { return In(l).ModeCompanion(detail) })
+}
+
+// ModeCompanion says "Companion · {detail}"
+// in the language of msgs.
+//
+// Session mode label for Mac Companion when no refresh rate is reported.
+func (msgs Messages) ModeCompanion(detail string) string {
+	return Catalog.Format(msgs.locale, "modeCompanion", map[string]any{"detail": detail})
+}
+
+// ModeCompanionHz says "Companion · {hz} Hz · {detail}"
+// in the language the app shows.
+//
+// Session mode label for Mac Companion showing active refresh rate and
+// decoder detail.
+func ModeCompanionHz(hz string, detail string) string {
+	return i18n.Say(func(l string) string { return In(l).ModeCompanionHz(hz, detail) })
+}
+
+// ModeCompanionHz says "Companion · {hz} Hz · {detail}"
+// in the language of msgs.
+//
+// Session mode label for Mac Companion showing active refresh rate and
+// decoder detail.
+func (msgs Messages) ModeCompanionHz(hz string, detail string) string {
+	return Catalog.Format(msgs.locale, "modeCompanionHz", map[string]any{"hz": hz, "detail": detail})
+}
+
+// GatherWindows says "Gather windows"
+// in the language the app shows.
+//
+// Session panel button that gathers Mac windows onto the virtual display.
+func GatherWindows() string {
+	return i18n.Say(func(l string) string { return In(l).GatherWindows() })
+}
+
+// GatherWindows says "Gather windows"
+// in the language of msgs.
+//
+// Session panel button that gathers Mac windows onto the virtual display.
+func (msgs Messages) GatherWindows() string {
+	return Catalog.Format(msgs.locale, "gatherWindows", nil)
+}
+
+// RestoreWindows says "Restore windows"
+// in the language the app shows.
+//
+// Session panel button that restores gathered Mac windows.
+func RestoreWindows() string {
+	return i18n.Say(func(l string) string { return In(l).RestoreWindows() })
+}
+
+// RestoreWindows says "Restore windows"
+// in the language of msgs.
+//
+// Session panel button that restores gathered Mac windows.
+func (msgs Messages) RestoreWindows() string {
+	return Catalog.Format(msgs.locale, "restoreWindows", nil)
+}
+
+// GatherMoved says "Moved {n} windows to the virtual display."
+// in the language the app shows.
+//
+// Toast after gathering windows onto the virtual display.
+func GatherMoved(n int) string {
+	return i18n.Say(func(l string) string { return In(l).GatherMoved(n) })
+}
+
+// GatherMoved says "Moved {n} windows to the virtual display."
+// in the language of msgs.
+//
+// Toast after gathering windows onto the virtual display.
+func (msgs Messages) GatherMoved(n int) string {
+	return Catalog.Format(msgs.locale, "gatherMoved", map[string]any{"n": n})
+}
+
+// GatherRestored says "Restored {n} windows."
+// in the language the app shows.
+//
+// Toast after restoring previously gathered windows.
+func GatherRestored(n int) string {
+	return i18n.Say(func(l string) string { return In(l).GatherRestored(n) })
+}
+
+// GatherRestored says "Restored {n} windows."
+// in the language of msgs.
+//
+// Toast after restoring previously gathered windows.
+func (msgs Messages) GatherRestored(n int) string {
+	return Catalog.Format(msgs.locale, "gatherRestored", map[string]any{"n": n})
+}
+
+// GatherNoWindows says "No windows needed to be moved."
+// in the language the app shows.
+//
+// Toast when Gather windows finds nothing to move.
+func GatherNoWindows() string {
+	return i18n.Say(func(l string) string { return In(l).GatherNoWindows() })
+}
+
+// GatherNoWindows says "No windows needed to be moved."
+// in the language of msgs.
+//
+// Toast when Gather windows finds nothing to move.
+func (msgs Messages) GatherNoWindows() string {
+	return Catalog.Format(msgs.locale, "gatherNoWindows", nil)
+}
+
+// GatherNoPermission says "Accessibility permission is required on the Mac to gather windows."
+// in the language the app shows.
+//
+// Toast when macOS Accessibility permission blocks window gathering.
+func GatherNoPermission() string {
+	return i18n.Say(func(l string) string { return In(l).GatherNoPermission() })
+}
+
+// GatherNoPermission says "Accessibility permission is required on the Mac to gather windows."
+// in the language of msgs.
+//
+// Toast when macOS Accessibility permission blocks window gathering.
+func (msgs Messages) GatherNoPermission() string {
+	return Catalog.Format(msgs.locale, "gatherNoPermission", nil)
+}
+
+// GatherNoVirtualDisplay says "No virtual display is active on the Mac."
+// in the language the app shows.
+//
+// Toast when Gather windows is requested without an active virtual display.
+func GatherNoVirtualDisplay() string {
+	return i18n.Say(func(l string) string { return In(l).GatherNoVirtualDisplay() })
+}
+
+// GatherNoVirtualDisplay says "No virtual display is active on the Mac."
+// in the language of msgs.
+//
+// Toast when Gather windows is requested without an active virtual display.
+func (msgs Messages) GatherNoVirtualDisplay() string {
+	return Catalog.Format(msgs.locale, "gatherNoVirtualDisplay", nil)
+}
+
+// GatherFailed says "Could not gather windows: {reason}"
+// in the language the app shows.
+//
+// Toast when sending the Gather windows request fails.
+func GatherFailed(reason string) string {
+	return i18n.Say(func(l string) string { return In(l).GatherFailed(reason) })
+}
+
+// GatherFailed says "Could not gather windows: {reason}"
+// in the language of msgs.
+//
+// Toast when sending the Gather windows request fails.
+func (msgs Messages) GatherFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "gatherFailed", map[string]any{"reason": reason})
+}
+
+// BadgeCoreHIDTouch says "CoreHID Touch"
+// in the language the app shows.
+//
+// Subtle badge shown in session info when CoreHID multi-touch is supported.
+func BadgeCoreHIDTouch() string {
+	return i18n.Say(func(l string) string { return In(l).BadgeCoreHIDTouch() })
+}
+
+// BadgeCoreHIDTouch says "CoreHID Touch"
+// in the language of msgs.
+//
+// Subtle badge shown in session info when CoreHID multi-touch is supported.
+func (msgs Messages) BadgeCoreHIDTouch() string {
+	return Catalog.Format(msgs.locale, "badgeCoreHIDTouch", nil)
+}
+
 // StatsDecoder says "Decoder {decoder}"
 // in the language the app shows.
 //
@@ -3489,6 +3821,22 @@ func ProtocolBadgeRDP() string {
 // Compact protocol badge for Remote Desktop computers.
 func (msgs Messages) ProtocolBadgeRDP() string {
 	return Catalog.Format(msgs.locale, "protocolBadgeRDP", nil)
+}
+
+// ProtocolBadgeCompanion says "MAC"
+// in the language the app shows.
+//
+// Compact protocol badge for Mac Companion computers.
+func ProtocolBadgeCompanion() string {
+	return i18n.Say(func(l string) string { return In(l).ProtocolBadgeCompanion() })
+}
+
+// ProtocolBadgeCompanion says "MAC"
+// in the language of msgs.
+//
+// Compact protocol badge for Mac Companion computers.
+func (msgs Messages) ProtocolBadgeCompanion() string {
+	return Catalog.Format(msgs.locale, "protocolBadgeCompanion", nil)
 }
 
 // MoreActions says "More actions"

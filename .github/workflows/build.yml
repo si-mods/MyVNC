@@ -145,6 +145,17 @@ jobs:
           go-version-file: go.mod
           cache: ${{ runner.environment == 'github-hosted' }}
 
+      - name: Test & build Mac Companion (Swift)
+        if: hashFiles('companion/macos/Package.swift') != ''
+        working-directory: companion/macos
+        run: |
+          if command -v swift >/dev/null 2>&1; then
+            swift test
+            swift build -c release
+          else
+            echo "swift not installed on runner; skipping Mac Companion build"
+          fi
+
       # Signing is optional: without the secrets the app is ad-hoc signed,
       # which Gatekeeper only accepts on the Mac that built it.
       - name: Enable code signing

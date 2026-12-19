@@ -109,6 +109,13 @@ func (a *app) pointer(t *tab, ev ptrEvent) bool {
 		t.ptrMove = true
 		return true
 	case ptrScroll:
+		if s.IsCompanion() {
+			dx, dy := -ev.DX, -ev.DY
+			if dx != 0 || dy != 0 {
+				s.Scroll(dx, dy, 0)
+			}
+			return true
+		}
 		if s.IsRDP() {
 			x, y := a.toFramebuffer(t, t.screen.Bounds(), ev.X, ev.Y)
 			vert := int(math.Round(-float64(ev.DY) / scrollLineDIP * 120))

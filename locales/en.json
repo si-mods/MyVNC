@@ -50,6 +50,7 @@
   "protocolVNC": "VNC",
   "protocolARD": "Apple Remote Desktop",
   "protocolRDP": "Remote Desktop",
+  "protocolCompanion": "Mac Companion",
   "authentication": "Authentication",
   "@authentication": { "description": "The Add computer and Edit dialogs' row that chooses how a VNC or Apple Remote Desktop computer authenticates." },
   "authAuto": "Follow the server",
@@ -308,6 +309,61 @@
   "ardCodecAuto": "Auto (HEVC)",
   "ardCodecHEVC": "HEVC 4:4:4",
   "ardCodecH264": "H.264 4:2:0",
+  "companionMode": "Mac Companion",
+  "@companionMode": { "description": "Settings: automatic upgrade mode for MyVNC Mac Companion; applies on next connection." },
+  "companionModeAuto": "Auto",
+  "companionModeOff": "Off",
+  "companionModeOnly": "Companion only",
+  "companionMaxFPS": "Companion max frame rate",
+  "@companionMaxFPS": { "description": "Settings: target maximum refresh rate requested from Mac Companion." },
+  "companionFPS60": "60 Hz",
+  "companionFPS120": "120 Hz",
+  "companionTokenPrompt": "Enter the pairing token shown by MyVNC Host on this Mac.",
+  "@companionTokenPrompt": { "description": "Prompt text asking for the Mac Companion pairing token." },
+  "companionTokenRejected": "The pairing token was not accepted. Enter the current token shown by MyVNC Host on this Mac.",
+  "@companionTokenRejected": { "description": "Prompt text shown when a stored Mac Companion pairing token is rejected." },
+  "companionUnreachable": "Mac Companion is not reachable on this host.",
+  "@companionUnreachable": { "description": "Error text when Companion only mode cannot reach the Mac Companion port." },
+  "modeCompanion": "Companion · {detail}",
+  "@modeCompanion": {
+    "description": "Session mode label for Mac Companion when no refresh rate is reported.",
+    "placeholders": { "detail": { "type": "String", "example": "HEVC 4:4:4 1920×1080" } }
+  },
+  "modeCompanionHz": "Companion · {hz} Hz · {detail}",
+  "@modeCompanionHz": {
+    "description": "Session mode label for Mac Companion showing active refresh rate and decoder detail.",
+    "placeholders": {
+      "hz": { "type": "String", "example": "120" },
+      "detail": { "type": "String", "example": "HEVC 4:4:4 1920×1080" }
+    }
+  },
+  "gatherWindows": "Gather windows",
+  "@gatherWindows": { "description": "Session panel button that gathers Mac windows onto the virtual display." },
+  "restoreWindows": "Restore windows",
+  "@restoreWindows": { "description": "Session panel button that restores gathered Mac windows." },
+  "gatherMoved": "Moved {n} windows to the virtual display.",
+  "@gatherMoved": {
+    "description": "Toast after gathering windows onto the virtual display.",
+    "placeholders": { "n": { "type": "int", "example": "4" } }
+  },
+  "gatherRestored": "Restored {n} windows.",
+  "@gatherRestored": {
+    "description": "Toast after restoring previously gathered windows.",
+    "placeholders": { "n": { "type": "int", "example": "4" } }
+  },
+  "gatherNoWindows": "No windows needed to be moved.",
+  "@gatherNoWindows": { "description": "Toast when Gather windows finds nothing to move." },
+  "gatherNoPermission": "Accessibility permission is required on the Mac to gather windows.",
+  "@gatherNoPermission": { "description": "Toast when macOS Accessibility permission blocks window gathering." },
+  "gatherNoVirtualDisplay": "No virtual display is active on the Mac.",
+  "@gatherNoVirtualDisplay": { "description": "Toast when Gather windows is requested without an active virtual display." },
+  "gatherFailed": "Could not gather windows: {reason}",
+  "@gatherFailed": {
+    "description": "Toast when sending the Gather windows request fails.",
+    "placeholders": { "reason": { "type": "String", "example": "connection closed" } }
+  },
+  "badgeCoreHIDTouch": "CoreHID Touch",
+  "@badgeCoreHIDTouch": { "description": "Subtle badge shown in session info when CoreHID multi-touch is supported." },
   "statsDecoder": "Decoder {decoder}",
   "@statsDecoder": { "description": "Stats HUD, for H.264 rectangles.", "placeholders": { "decoder": { "type": "String", "example": "hardware (NVIDIA RTX 2000 Ada Generation)" } } },
   "decoderHardware": "hardware ({gpu})",
@@ -428,6 +484,8 @@
   "@protocolBadgeARD": { "description": "Compact protocol badge for Apple Remote Desktop computers." },
   "protocolBadgeRDP": "RDP",
   "@protocolBadgeRDP": { "description": "Compact protocol badge for Remote Desktop computers." },
+  "protocolBadgeCompanion": "MAC",
+  "@protocolBadgeCompanion": { "description": "Compact protocol badge for Mac Companion computers." },
   "moreActions": "More actions",
   "@moreActions": { "description": "Tooltip and accessible label for the card overflow button." },
   "removedComputer": "Removed {name}",

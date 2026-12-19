@@ -39,11 +39,14 @@ func (s *Session) IsRDP() bool {
 	return s.rdpClient.Load() != nil
 }
 
-// SecurityKind returns a human-readable security/protocol label for RDP sessions,
-// or "" for RFB sessions (which use SecTypeName(SecurityType())).
+// SecurityKind returns a human-readable security/protocol label for RDP or
+// Mac Companion sessions, or "" for RFB sessions (which use SecTypeName(SecurityType())).
 func (s *Session) SecurityKind() string {
 	if rc := s.rdpClient.Load(); rc != nil {
 		return "RDP · " + rc.Protocol().String()
+	}
+	if s.compClient.Load() != nil {
+		return "Companion · TLS 1.3"
 	}
 	return ""
 }

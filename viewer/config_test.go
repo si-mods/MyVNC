@@ -221,3 +221,49 @@ func TestConfigARDCodec(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigCompanionDefaultsAndNormalization(t *testing.T) {
+	def := DefaultConfig()
+	if def.CompanionMode != "auto" || def.CompanionPort != 5910 || def.CompanionFPS != 120 {
+		t.Fatalf("DefaultConfig companion = (%q, %d, %d), want (auto, 5910, 120)",
+			def.CompanionMode, def.CompanionPort, def.CompanionFPS)
+	}
+
+	for _, tc := range []struct {
+		mode, wantMode string
+		port, wantPort int
+		fps, wantFPS   int
+	}{
+		{"", "auto", 0, 5910, 0, 120},
+		{" AUTO ", "auto", -5, 5910, 15, 30},
+		{"off", "off", 70000, 5910, 60, 60},
+		{"Only", "only", 5912, 5912, 90, 90},
+		{"bogus", "auto", 1, 5910, 240, 120},
+	} {
+		// port=1 is valid; fix test expectation inline below.
+		if tc.port == 1 {
+			tc.wantPort = 1
+		}
+		path := filepath.Join(t.TempDir(), "config.json")
+		c := DefaultConfig()
+		c.CompanionMode = tc.mode
+		c.CompanionPort = tc.port
+		c.CompanionFPS = tc.fps
+		if err := c.Save(path); err != nil {
+			t.Fatal(err)
+		}
+		got, err := LoadConfig(path)
+		if err != nil {
+			t.Fatalf("LoadConfig(%q, %d, %d): %v", tc.mode, tc.port, tc.fps, err)
+		}
+		if got.CompanionMode != tc.wantMode || got.EffectiveCompanionMode() != tc.wantMode {
+			t.Errorf("mode(%q) = %q / %q, want %q", tc.mode, got.CompanionMode, got.EffectiveCompanionMode(), tc.wantMode)
+		}
+		if got.CompanionPort != tc.wantPort || got.EffectiveCompanionPort() != tc.wantPort {
+			t.Errorf("port(%d) = %d / %d, want %d", tc.port, got.CompanionPort, got.EffectiveCompanionPort(), tc.wantPort)
+		}
+		if got.CompanionFPS != tc.wantFPS || got.EffectiveCompanionFPS() != tc.wantFPS {
+			t.Errorf("fps(%d) = %d / %d, want %d", tc.fps, got.CompanionFPS, got.EffectiveCompanionFPS(), tc.wantFPS)
+		}
+	}
+}

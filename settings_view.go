@@ -4,6 +4,7 @@
 package main
 
 import (
+	"net"
 	"slices"
 	"strconv"
 	"time"
@@ -513,6 +514,12 @@ func (a *app) settingsPages() []settingsPage {
 					settingRowState(k, locales.ArdCodec(), locales.AppliesNextConnection(), notHP, func() {
 						selectOf(a, &a.cfg.ARDCodec, viewer.ARDCodecs, ardCodecName, nil)
 					})
+					settingRow(k, locales.CompanionMode(), locales.AppliesNextConnection(), func() {
+						selectOf(a, &a.cfg.CompanionMode, viewer.CompanionModes, companionModeName, nil).Label(locales.CompanionMode())
+					})
+					settingRow(k, locales.CompanionMaxFPS(), locales.AppliesNextConnection(), func() {
+						selectOf(a, &a.cfg.CompanionFPS, viewer.CompanionFPSOptions, companionFPSName, nil).Label(locales.CompanionMaxFPS())
+					})
 				})
 			})
 			a.show(func() bool { return !a.videoAdvanced }, func() {
@@ -630,6 +637,9 @@ func (a *app) credentialRow(k *colors, r credRow) {
 		ui.Button(locales.Edit()).OnClick(a.on(func() { a.editCredential(r) }))
 		ui.Button(locales.Forget()).OnClick(a.on(func() {
 			a.forgetAllCredentials(r.addr)
+			if t, err := viewer.ParseURL(r.server); err == nil && t.Scheme != viewer.SchemeCompanion && t.Scheme != viewer.SchemeRDP {
+				a.forgetCredential(net.JoinHostPort(t.Host, strconv.Itoa(a.cfg.EffectiveCompanionPort())), credCompanion)
+			}
 			comp := a.cfg.Computers[r.server]
 			comp.Username = ""
 			a.cfg.Computers[r.server] = comp
@@ -667,6 +677,24 @@ func ardCodecName(s string) string {
 	default:
 		return locales.ArdCodecAuto()
 	}
+}
+
+func companionModeName(s string) string {
+	switch viewer.NormalizeCompanionMode(s) {
+	case "off":
+		return locales.CompanionModeOff()
+	case "only":
+		return locales.CompanionModeOnly()
+	default:
+		return locales.CompanionModeAuto()
+	}
+}
+
+func companionFPSName(fps int) string {
+	if fps <= 60 {
+		return locales.CompanionFPS60()
+	}
+	return locales.CompanionFPS120()
 }
 
 func scalingName(s string) string {

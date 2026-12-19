@@ -68,6 +68,9 @@ func (s *Session) Link() rfb.LinkStats {
 	if c := s.client.Load(); c != nil {
 		return c.LinkStats()
 	}
+	if cc := s.compClient.Load(); cc != nil {
+		return rfb.LinkStats{RTT: cc.RTT()}
+	}
 	return rfb.LinkStats{}
 }
 

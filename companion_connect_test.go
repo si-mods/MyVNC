@@ -1,0 +1,414 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package main
+
+import (
+	"context"
+	"errors"
+	"image"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/companion"
+	"github.com/si-mods/MyVNC/internal/win32"
+	"github.com/si-mods/MyVNC/viewer"
+)
+
+type testCompanionServer struct {
+	addr    string
+	port    int
+	certDER []byte
+	srv     *companion.Server
+	mu      sync.Mutex
+	gathers []companion.GatherWindows
+	touches [][]companion.TouchContact
+}
+
+func (h *testCompanionServer) OnConfigureDisplay(*companion.ServerConn, companion.ConfigureDisplay) {}
+func (h *testCompanionServer) OnGatherWindows(conn *companion.ServerConn, req companion.GatherWindows) {
+	h.mu.Lock()
+	h.gathers = append(h.gathers, req)
+	h.mu.Unlock()
+	if req.Restore {
+		_ = conn.SendGatherResult(companion.GatherResult{Restored: 2, Status: companion.GatherOK})
+	} else {
+		_ = conn.SendGatherResult(companion.GatherResult{Moved: 2, Status: companion.GatherOK})
+	}
+}
+func (h *testCompanionServer) OnPointer(*companion.ServerConn, companion.PointerEvent) {}
+func (h *testCompanionServer) OnScroll(*companion.ServerConn, companion.ScrollEvent)   {}
+func (h *testCompanionServer) OnKey(*companion.ServerConn, companion.KeyEvent)         {}
+func (h *testCompanionServer) OnTouch(_ *companion.ServerConn, c []companion.TouchContact) {
+	h.mu.Lock()
+	h.touches = append(h.touches, c)
+	h.mu.Unlock()
+}
+func (h *testCompanionServer) OnClipboard(*companion.ServerConn, string)            {}
+func (h *testCompanionServer) OnRequestKeyframe(*companion.ServerConn)              {}
+func (h *testCompanionServer) OnFeedback(*companion.ServerConn, companion.Feedback) {}
+func (h *testCompanionServer) OnAudio(*companion.ServerConn, companion.AudioFrame)  {}
+
+func startTestCompanionServer(t *testing.T, token string) *testCompanionServer {
+	t.Helper()
+	cert, _, err := companion.GenerateSelfSignedCert("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &testCompanionServer{certDER: cert.Certificate[0]}
+	srv, err := companion.NewServer(companion.ServerConfig{
+		TLSConfig: companion.ServerTLSConfig(cert),
+		Token:     token,
+		Welcome: companion.Welcome{
+			Caps: companion.CapH264 | companion.CapHEVC | companion.Cap120Hz |
+				companion.CapVirtualDisplay | companion.CapWindowGather | companion.CapCoreHIDTouch,
+			PixelW:    1280,
+			PixelH:    800,
+			RefreshHz: 120,
+			HostName:  "StudioMac",
+		},
+		Handler: h,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.srv = srv
+	h.addr = ln.Addr().String()
+	_, p, _ := net.SplitHostPort(h.addr)
+	h.port, _ = strconv.Atoi(p)
+	go srv.Serve(ln)
+	t.Cleanup(func() { _ = srv.Close() })
+	return h
+}
+
+func TestCompanionAutoUpgradeAndUIActions(t *testing.T) {
+	vncSrv, _ := fakeServer(t, 1, 64, 32)
+	cs := startTestCompanionServer(t, "pair-ok")
+
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = cs.port
+	a.cfg.Remember = true
+	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
+		t.Fatal(err)
+	}
+	a.saveCredential(cs.addr, credCompanion, credential{Pass: "pair-ok"})
+	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+		return &companion.ProbeInfo{Welcome: companion.Welcome{HostName: "StudioMac", RefreshHz: 120}}, nil
+	}
+
+	a.server = vncSrv
+	a.connect()
+	a.until("companion session connected", func() bool { return a.tab() != nil && a.tab().sess != nil })
+	tb := a.tab()
+	if !tb.sess.IsCompanion() {
+		t.Fatal("expected auto-upgrade to Companion session")
+	}
+	if level, kind := tb.security(); level != viewer.LevelSecure || kind != "Companion · TLS 1.3" {
+		t.Errorf("security() = (%q, %q), want (secure, Companion · TLS 1.3)", level, kind)
+	}
+	if !strings.Contains(tb.mediaMode(), "Companion · 120 Hz") {
+		t.Errorf("mediaMode() = %q, want Companion · 120 Hz", tb.mediaMode())
+	}
+
+	// Present a first frame so sessionView replaces connectingView.
+	tb.sess.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 16, 16)))
+	a.tt.Frame()
+
+	// Open session panel: check CoreHID Touch badge and Gather windows button.
+	a.openMenu()
+	a.tt.Frame()
+	if !a.tt.HasText("CoreHID Touch") || !a.tt.HasText("Gather windows") {
+		t.Fatalf("session panel missing Companion controls: %q", a.tt.Texts())
+	}
+	if err := a.tt.Click("Gather windows"); err != nil {
+		t.Fatal(err)
+	}
+	a.until("gather windows acknowledged", func() bool { return tb.sess.CompanionGathered() })
+	a.openMenu()
+	a.tt.Frame()
+	if !a.tt.HasText("Restore windows") {
+		t.Errorf("expected button to switch to Restore windows; texts %q", a.tt.Texts())
+	}
+
+	a.disconnect()
+}
+
+func TestCompanionAutoFallbackOnProbeFailure(t *testing.T) {
+	vncSrv, _ := fakeServer(t, 1, 64, 32)
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "auto"
+	var probed atomic.Int32
+	a.companionProbe = func(context.Context, string, companion.Options) (*companion.ProbeInfo, error) {
+		probed.Add(1)
+		return nil, errors.New("connection refused")
+	}
+
+	a.server = vncSrv
+	a.connect()
+	a.until("fallback RFB first frame", func() bool { return a.tab() != nil && a.tab().sess != nil && a.tab().sess.Screen != nil })
+	if probed.Load() != 1 {
+		t.Errorf("probe calls = %d, want 1", probed.Load())
+	}
+	if a.tab().sess.IsCompanion() {
+		t.Error("expected fallback to RFB session")
+	}
+	a.disconnect()
+}
+
+func TestCompanionAutoFallbackOnTokenCancel(t *testing.T) {
+	vncSrv, _ := fakeServer(t, 1, 64, 32)
+	cs := startTestCompanionServer(t, "pair-ok")
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = cs.port
+	a.companionProbe = func(context.Context, string, companion.Options) (*companion.ProbeInfo, error) {
+		return &companion.ProbeInfo{Welcome: companion.Welcome{HostName: "StudioMac", RefreshHz: 120}}, nil
+	}
+
+	a.server = vncSrv
+	a.connect()
+	a.until("pairing token prompt", func() bool { return a.tab() != nil && a.tab().authOpen })
+	tb := a.tab()
+	if tb.authUserNeeded {
+		t.Error("pairing token prompt should not ask for username")
+	}
+	a.tt.Frame()
+	if !a.tt.HasText("Enter the pairing token shown by MyVNC Host on this Mac.") {
+		t.Errorf("missing companion token prompt text: %q", a.tt.Texts())
+	}
+	if err := a.tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	a.until("fallback RFB after token cancel", func() bool { return tb.sess != nil && tb.sess.Screen != nil })
+	if tb.sess.IsCompanion() {
+		t.Error("expected fallback to RFB after canceling companion token prompt")
+	}
+	a.disconnect()
+}
+
+func TestCompanionOffSkipsProbe(t *testing.T) {
+	vncSrv, _ := fakeServer(t, 1, 64, 32)
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "off"
+	var probed atomic.Int32
+	a.companionProbe = func(context.Context, string, companion.Options) (*companion.ProbeInfo, error) {
+		probed.Add(1)
+		return &companion.ProbeInfo{}, nil
+	}
+
+	a.server = vncSrv
+	a.connect()
+	a.until("RFB first frame", func() bool { return a.tab() != nil && a.tab().sess != nil && a.tab().sess.Screen != nil })
+	if probed.Load() != 0 {
+		t.Errorf("probe called %d times when CompanionMode=off", probed.Load())
+	}
+	a.disconnect()
+}
+
+func TestCompanionOnlyFailsOnProbeFailure(t *testing.T) {
+	vncSrv, _ := fakeServer(t, 1, 64, 32)
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "only"
+	a.companionProbe = func(context.Context, string, companion.Options) (*companion.ProbeInfo, error) {
+		return nil, errors.New("unreachable")
+	}
+
+	a.server = vncSrv
+	a.connect()
+	a.until("companion-only probe failed", func() bool { return a.tab() != nil && a.tab().failed() })
+	if a.tab().sess != nil {
+		t.Fatal("companion-only mode must not fall back to VNC/ARD")
+	}
+	if !strings.Contains(a.tab().errText, "unreachable") {
+		t.Errorf("errText = %q, want unreachable", a.tab().errText)
+	}
+}
+
+func TestCompanionDirectSchemeAndTouchForwarding(t *testing.T) {
+	cs := startTestCompanionServer(t, "direct-tok")
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	a.server = "companion://" + cs.addr
+	a.connect()
+
+	tb := a.active
+	a.until("token prompt", func() bool { return tb.authOpen })
+	a.tt.Frame()
+	if tb.authUserNeeded {
+		t.Error("companion:// token prompt should not request username")
+	}
+	a.typeInto("Password", "direct-tok")
+	if err := a.tt.Click("OK"); err != nil {
+		t.Fatal(err)
+	}
+	a.until("cert prompt", func() bool { return tb.certOpen })
+	a.tt.Frame()
+	if err := a.tt.Click("Always accept"); err != nil {
+		t.Fatal(err)
+	}
+	a.until("direct companion connected", func() bool { return tb.sess != nil })
+	if !tb.sess.IsCompanion() {
+		t.Fatal("expected Companion session")
+	}
+	if rec, ok := a.loadCredential(cs.addr, credCompanion); !ok || rec.Pass != "direct-tok" {
+		t.Errorf("stored companion token = (%+v, %v), want direct-tok", rec, ok)
+	}
+
+	// Verify Home badge renders MAC for companion:// saved server.
+	a.activate(nil)
+	a.tt.Frame()
+	if !a.tt.HasText("MAC") {
+		t.Errorf("home card missing MAC badge for companion:// server: %q", a.tt.Texts())
+	}
+
+	// Switch back and test CoreHID touch forwarding.
+	tb.sess.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 16, 16)))
+	a.activate(tb)
+	a.tt.Frame()
+	a.screenRect = tb.screen.Bounds()
+	if a.screenRect.W <= 0 || a.screenRect.H <= 0 {
+		t.Fatal("screenRect empty")
+	}
+	cx := a.screenRect.X + a.screenRect.W/2
+	cy := a.screenRect.Y + a.screenRect.H/2
+	if !a.touchEvent(win32.Touch{ID: 5, Phase: win32.TouchDown, X: cx, Y: cy}) ||
+		!a.touchEvent(win32.Touch{ID: 5, Phase: win32.TouchMove, X: cx + 10, Y: cy}) ||
+		!a.touchEvent(win32.Touch{ID: 5, Phase: win32.TouchUp, X: cx + 10, Y: cy}) {
+		t.Fatal("CoreHID touch event not consumed")
+	}
+	// SendTouch writes asynchronously via the session writer goroutine, so poll
+	// rather than blocking in a.until (which only wakes on UI posts).
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		cs.mu.Lock()
+		n := len(cs.touches)
+		cs.mu.Unlock()
+		if n == 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for server received touch events; got %d, want 3", n)
+		}
+		select {
+		case f := <-a.posted:
+			f()
+			a.tt.Frame()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	cs.mu.Lock()
+	if cs.touches[0][0].Phase != companion.TouchBegan ||
+		cs.touches[1][0].Phase != companion.TouchMoved ||
+		cs.touches[2][0].Phase != companion.TouchEnded {
+		t.Errorf("unexpected touch phases: %+v", cs.touches)
+	}
+	cs.mu.Unlock()
+	a.disconnect()
+}
+
+func TestCompanionCredentialIsolationAndUsernamePreserved(t *testing.T) {
+	vncSrv, _ := fakeServer(t, 2, 64, 32)
+	cs := startTestCompanionServer(t, "comp-tok")
+
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = cs.port
+	a.cfg.Remember = false
+	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
+		t.Fatal(err)
+	}
+	server := "ard://" + vncSrv
+	a.cfg.AddServer(server)
+	comp := a.cfg.Computers[server]
+	comp.Username = "alice"
+	a.cfg.Computers[server] = comp
+	a.companionProbe = func(context.Context, string, companion.Options) (*companion.ProbeInfo, error) {
+		return &companion.ProbeInfo{Welcome: companion.Welcome{HostName: "StudioMac", RefreshHz: 120}}, nil
+	}
+
+	// openWithUser seeds t.pass with the ARD password; prepareCompanion must NOT leak it.
+	a.openWithUser(server, "alice", "ard-pass")
+	tb := a.active
+	if got := a.prepareCompanion(tb, a.cfg).tokenPref; got != "" {
+		t.Fatalf("prepareCompanion tokenPref = %q, want empty (must not read t.pass)", got)
+	}
+
+	// Because t.pass was not sent as the Companion token, the pairing token prompt opens cleanly.
+	a.until("companion token prompt", func() bool { return tb.authOpen })
+	a.tt.Frame()
+	a.typeInto("Password", "comp-tok")
+	if err := a.tt.Click("OK"); err != nil {
+		t.Fatal(err)
+	}
+	a.until("companion connected", func() bool { return tb.sess != nil && tb.sess.IsCompanion() })
+
+	if tb.user != "alice" {
+		t.Errorf("tb.user = %q, want alice after Companion auto-upgrade", tb.user)
+	}
+	if tb.pass != "ard-pass" {
+		t.Errorf("tb.pass = %q, want ard-pass preserved", tb.pass)
+	}
+	if tb.compToken != "comp-tok" {
+		t.Errorf("tb.compToken = %q, want comp-tok", tb.compToken)
+	}
+	if got := a.cfg.Computers[server].Username; got != "alice" {
+		t.Errorf("config Username = %q, want alice preserved after Companion auto-upgrade", got)
+	}
+
+	// Open panel, then drop session via endSession and render a frame (regression for Finding #1).
+	tb.sess.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 16, 16)))
+	a.tt.Frame()
+	a.openMenu()
+	a.tt.Frame()
+	tb.sess.Close()
+	a.endSession(tb)
+	a.tt.Frame()
+
+	// Falling back to RFB on reconnect must read t.pass, never t.compToken.
+	target, err := viewer.ParseURL(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rfbP := a.prepareRFB(tb, target, server, true); rfbP.pass != "ard-pass" || rfbP.user != "alice" {
+		t.Errorf("prepareRFB after Companion session = (user=%q, pass=%q), want (alice, ard-pass)", rfbP.user, rfbP.pass)
+	}
+	tb.pass = ""
+	if rfbP := a.prepareRFB(tb, target, server, true); rfbP.pass != "" {
+		t.Errorf("prepareRFB leaked compToken %q as RFB password", rfbP.pass)
+	}
+
+	// companion.ErrAuthFailed clears compToken without wiping t.pass.
+	tb.pass = "ard-pass"
+	a.connected(tb, nil, server, cs.addr, "", "", companion.ErrAuthFailed)
+	if tb.compToken != "" || tb.pass != "ard-pass" {
+		t.Errorf("after companion.ErrAuthFailed: compToken=%q pass=%q, want (\"\", \"ard-pass\")", tb.compToken, tb.pass)
+	}
+}
+
+func TestForgetRemovesAutoUpgradedCompanionToken(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.CompanionPort = 5919
+	server := "ard://127.0.0.1:5900"
+	a.cfg.AddServer(server)
+	compAddr := net.JoinHostPort("127.0.0.1", "5919")
+	a.saveCredential("127.0.0.1:5900", credAccount, credential{User: "alice", Pass: "ard-pass"})
+	a.saveCredential(compAddr, credCompanion, credential{Pass: "comp-tok"})
+
+	a.forgetAllPasswords()
+	if _, ok := a.loadCredential("127.0.0.1:5900", credAccount); ok {
+		t.Error("expected ARD credential to be forgotten")
+	}
+	if _, ok := a.loadCredential(compAddr, credCompanion); ok {
+		t.Error("expected auto-upgraded Companion token to be forgotten")
+	}
+}

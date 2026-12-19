@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/rfb"
 	"github.com/si-mods/MyVNC/rfb/ard/media"
@@ -74,6 +75,14 @@ type Config struct {
 	// ARDCodec selects the ARD High Performance codec preference: ""
 	// (Automatic), "hevc" (HEVC 4:4:4), or "h264" (H.264 4:2:0).
 	ARDCodec string
+	// CompanionMode controls automatic Mac Companion upgrade: "auto" (probe
+	// and upgrade, falling back to VNC/ARD), "off", or "only" (require it).
+	CompanionMode string
+	// CompanionPort is the TCP port probed for Mac Companion (default 5910).
+	CompanionPort int
+	// CompanionFPS is the target max refresh rate requested from Mac Companion
+	// (60 or 120, clamped to 30..120; default 120).
+	CompanionFPS int
 	// SecureOnly refuses the security types that send credentials or
 	// the session unprotected (SecTypesSecure).
 	SecureOnly bool
@@ -191,6 +200,48 @@ func (c *Config) OfferCodecs() []media.Codec {
 	}
 }
 
+// CompanionModes are the choices for CompanionMode: "auto", "off", and "only".
+var CompanionModes = []string{"auto", "off", "only"}
+
+// CompanionFPSOptions are the frame rate presets exposed in Settings.
+var CompanionFPSOptions = []int{60, 120}
+
+// NormalizeCompanionMode canonicalizes s to one of CompanionModes, defaulting
+// empty or unknown values to "auto".
+func NormalizeCompanionMode(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "off":
+		return "off"
+	case "only":
+		return "only"
+	default:
+		return "auto"
+	}
+}
+
+// EffectiveCompanionMode returns the normalized Mac Companion mode.
+func (c *Config) EffectiveCompanionMode() string {
+	return NormalizeCompanionMode(c.CompanionMode)
+}
+
+// EffectiveCompanionPort returns the Mac Companion TCP port, defaulting to
+// companion.DefaultPort (5910) when unset or out of range.
+func (c *Config) EffectiveCompanionPort() int {
+	if c.CompanionPort >= 1 && c.CompanionPort <= 65535 {
+		return c.CompanionPort
+	}
+	return companion.DefaultPort
+}
+
+// EffectiveCompanionFPS returns the Mac Companion target max frame rate,
+// defaulting to 120 when unset and clamping explicit values to 30..120.
+func (c *Config) EffectiveCompanionFPS() int {
+	if c.CompanionFPS <= 0 {
+		return 120
+	}
+	return min(max(c.CompanionFPS, 30), 120)
+}
+
 // Scalings are the ways the remote screen fits the window.
 var Scalings = []string{"Fit", "1:1", "Zoom"}
 
@@ -222,7 +273,9 @@ func (c *Config) ApplyProfile(profile string) {
 // DefaultConfig has TigerVNC's defaults.
 func DefaultConfig() Config {
 	return Config{Encoding: "Auto", Profile: "LAN", Quality: 8, Compress: 2, Scaling: "Fit", Zoom: 100,
-		DynamicResolution: true, HighPerformance: true, VideoDecoding: "Auto", Reconnect: true, ClipboardKiB: 256, PillPos: 0.5, AcceptClipboard: true, SendClipboard: true}
+		DynamicResolution: true, HighPerformance: true, VideoDecoding: "Auto",
+		CompanionMode: "auto", CompanionPort: companion.DefaultPort, CompanionFPS: 120,
+		Reconnect: true, ClipboardKiB: 256, PillPos: 0.5, AcceptClipboard: true, SendClipboard: true}
 }
 
 // LoadConfig reads path; a missing file gives the defaults.
@@ -253,6 +306,9 @@ func LoadConfig(path string) (Config, error) {
 		c.VideoDecoding = "Auto"
 	}
 	c.ARDCodec = NormalizeARDCodec(c.ARDCodec)
+	c.CompanionMode = NormalizeCompanionMode(c.CompanionMode)
+	c.CompanionPort = c.EffectiveCompanionPort()
+	c.CompanionFPS = c.EffectiveCompanionFPS()
 	if c.Theme != "" && c.Theme != "light" && c.Theme != "dark" {
 		c.Theme = ""
 	}

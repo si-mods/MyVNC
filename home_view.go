@@ -170,6 +170,8 @@ func (a *app) computerCard(k *colors, ci cardInfo) {
 		case viewer.SchemeRDP:
 			protoLabel, protoTone = locales.ProtocolBadgeRDP(), toneAccent
 			isRDP = true
+		case viewer.SchemeCompanion:
+			protoLabel, protoTone = locales.ProtocolBadgeCompanion(), toneAccent
 		}
 	}
 	connect := a.on(func() {
@@ -373,10 +375,13 @@ func (a *app) addView(k *colors) {
 	// there reads as if the server wanted a name.
 	hideUser := func() bool {
 		target, terr := viewer.ParseURL(addAddress(a.proto, a.server))
-		return terr == nil && target.Scheme != viewer.SchemeRDP && authKind(a.auth) == credVNC
+		return terr == nil && (target.Scheme == viewer.SchemeCompanion || target.Scheme != viewer.SchemeRDP && authKind(a.auth) == credVNC)
 	}
 	showAuth := func() bool {
 		target, terr := viewer.ParseURL(addAddress(a.proto, a.server))
+		if terr == nil && target.Scheme == viewer.SchemeCompanion {
+			return false
+		}
 		return hideUser() || terr != nil || target.Scheme != viewer.SchemeRDP
 	}
 	submit := a.on(func() {
@@ -403,7 +408,7 @@ func (a *app) addView(k *colors) {
 		a.addOpen, a.pass = false, ""
 		// Keep the authentication choice with the computer, so
 		// opening its card again uses the same one.
-		if t, err := viewer.ParseURL(server); err == nil && t.Scheme != viewer.SchemeRDP && a.auth != viewer.AuthAuto {
+		if t, err := viewer.ParseURL(server); err == nil && t.Scheme != viewer.SchemeRDP && t.Scheme != viewer.SchemeCompanion && a.auth != viewer.AuthAuto {
 			if a.cfg.Computers == nil {
 				a.cfg.Computers = map[string]viewer.Computer{}
 			}
@@ -466,7 +471,7 @@ func (a *app) addView(k *colors) {
 }
 
 // addProtocols are the protocols the Add computer dialog offers, in order.
-var addProtocols = []viewer.Scheme{viewer.SchemeVNC, viewer.SchemeARD, viewer.SchemeRDP}
+var addProtocols = []viewer.Scheme{viewer.SchemeVNC, viewer.SchemeARD, viewer.SchemeRDP, viewer.SchemeCompanion}
 
 // protocolName names a protocol for people.
 func protocolName(s viewer.Scheme) string {
@@ -475,6 +480,8 @@ func protocolName(s viewer.Scheme) string {
 		return locales.ProtocolARD()
 	case viewer.SchemeRDP:
 		return locales.ProtocolRDP()
+	case viewer.SchemeCompanion:
+		return locales.ProtocolCompanion()
 	}
 	return locales.ProtocolVNC()
 }

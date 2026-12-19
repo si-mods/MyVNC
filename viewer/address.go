@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/rfb"
 )
 
@@ -16,9 +17,10 @@ import (
 type Scheme string
 
 const (
-	SchemeVNC Scheme = "vnc" // RFB; Apple ARD is detected from the server
-	SchemeARD Scheme = "ard" // Apple Remote Desktop, RFB 003.889
-	SchemeRDP Scheme = "rdp" // Microsoft Remote Desktop
+	SchemeVNC       Scheme = "vnc"       // RFB; Apple ARD is detected from the server
+	SchemeARD       Scheme = "ard"       // Apple Remote Desktop, RFB 003.889
+	SchemeRDP       Scheme = "rdp"       // Microsoft Remote Desktop
+	SchemeCompanion Scheme = "companion" // MyVNC Mac Companion, MYC1 v1 over TLS 1.3
 )
 
 // Target is a connection address that ParseURL accepted: the protocol, the
@@ -54,6 +56,7 @@ func (s Scheme) SecurityTypes() []uint32 {
 //	vnc://host[:display]     the same, spelled out (rfb:// too)
 //	ard://host[:port]        Apple Remote Desktop, port 5900 by default
 //	rdp://host[:port]        Remote Desktop, port 3389 by default
+//	companion://host[:port]  Mac Companion, port 5910 by default
 //
 // An empty address is TigerVNC's localhost:5900. A number after the colon of
 // a bare address is a display, not a port, as TigerVNC reads it.
@@ -71,8 +74,10 @@ func ParseURL(server string) (Target, error) {
 			scheme = SchemeARD
 		case "rdp":
 			scheme = SchemeRDP
+		case "companion":
+			scheme = SchemeCompanion
 		default:
-			return Target{}, fmt.Errorf("unsupported scheme %q: use vnc://, ard:// or rdp://", s[:i])
+			return Target{}, fmt.Errorf("unsupported scheme %q: use vnc://, ard://, rdp:// or companion://", s[:i])
 		}
 		rest = strings.TrimSpace(s[i+3:])
 		if rest == "" {
@@ -84,9 +89,12 @@ func ParseURL(server string) (Target, error) {
 		port int
 		err  error
 	)
-	if scheme == SchemeRDP {
-		host, port, err = rdpHostPort(rest)
-	} else {
+	switch scheme {
+	case SchemeRDP:
+		host, port, err = explicitHostPort(rest, 3389)
+	case SchemeCompanion:
+		host, port, err = explicitHostPort(rest, companion.DefaultPort)
+	default:
 		host, port, err = ParseHostPort(rest)
 	}
 	if err != nil {
@@ -101,9 +109,9 @@ func ParseURL(server string) (Target, error) {
 	return Target{Scheme: scheme, Host: host, Port: port}, nil
 }
 
-// rdpHostPort splits rdp://'s host[:port]: an explicit port, 3389 by default.
-// Unlike a TigerVNC address a number there is a port, not a display.
-func rdpHostPort(s string) (string, int, error) {
+// explicitHostPort splits a scheme's host[:port]: an explicit port, defaultPort
+// by default. Unlike a TigerVNC address a number there is a port, not a display.
+func explicitHostPort(s string, defaultPort int) (string, int, error) {
 	if strings.HasPrefix(s, "[") {
 		end := strings.IndexByte(s, ']')
 		if end < 0 {
@@ -112,24 +120,24 @@ func rdpHostPort(s string) (string, int, error) {
 		host, tail := s[1:end], strings.TrimSpace(s[end+1:])
 		switch {
 		case tail == "":
-			return host, 3389, nil
+			return host, defaultPort, nil
 		case tail[0] != ':':
 			return "", 0, errors.New("invalid port specified")
 		}
-		port, err := rdpPort(tail[1:])
+		port, err := explicitPort(tail[1:])
 		return host, port, err
 	}
 	if i := strings.LastIndexByte(s, ':'); i >= 0 && strings.IndexByte(s, ':') == i {
-		port, err := rdpPort(s[i+1:])
+		port, err := explicitPort(s[i+1:])
 		if err != nil {
 			return "", 0, err
 		}
 		return s[:i], port, nil
 	}
-	return s, 3389, nil // no port, or a bare IPv6 address
+	return s, defaultPort, nil // no port, or a bare IPv6 address
 }
 
-func rdpPort(digits string) (int, error) {
+func explicitPort(digits string) (int, error) {
 	port, err := strconv.Atoi(strings.TrimSpace(digits))
 	if err != nil || port < 1 || port > 65535 {
 		return 0, fmt.Errorf("invalid port %q", digits)
