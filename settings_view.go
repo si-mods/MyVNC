@@ -27,6 +27,9 @@ func (a *app) openSettings() {
 	if a.hd != nil {
 		a.hd.portText = strconv.Itoa(a.cfg.HiddenDesktopPort)
 	}
+	if a.mh != nil {
+		a.mh.portText = strconv.Itoa(a.cfg.MacHostPort)
+	}
 	if a.settingsPage == "" {
 		a.settingsPage = "interface"
 	}
@@ -600,6 +603,9 @@ func (a *app) settingsPages() []settingsPage {
 	pages := []settingsPage{interfacePage, videoPage, clipboardPage, inputPage, connectionPage, credentialsPage, windowPage}
 	if a.hd != nil && a.hd.supported {
 		pages = append(pages, settingsPage{"hidden", "monitor-play", locales.HiddenDesktop(), a.hiddenDesktopView})
+	}
+	if a.mh != nil && a.mh.supported {
+		pages = append(pages, settingsPage{"machost", "monitor-play", locales.MacHost(), a.macHostView})
 	}
 	return append(pages, agentPage, updatesPage, tigerPage)
 }

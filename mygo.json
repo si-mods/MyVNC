@@ -9,5 +9,12 @@
   "updates": {
     "publicKey": "9wWMa0q+yNdjDXqipomMP9FiEbz+jdh7Q29ym77qEW0=",
     "github": "si-mods/MyVNC"
+  },
+  "macos": {
+    "infoPlist": {
+      "NSLocalNetworkUsageDescription": "MyVNC advertises and serves the Mac Companion host over your local network.",
+      "NSBonjourServices": ["_myvnc-host._tcp"],
+      "NSScreenCaptureUsageDescription": "MyVNC captures your Mac display so you can view and control it from another device."
+    }
   }
 }

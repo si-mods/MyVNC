@@ -152,6 +152,9 @@ jobs:
           if command -v swift >/dev/null 2>&1; then
             swift test
             swift build -c release
+            mkdir -p ../../resources/darwin-arm64
+            cp .build/release/myvnc-host ../../resources/darwin-arm64/myvnc-host
+            chmod 755 ../../resources/darwin-arm64/myvnc-host
           else
             echo "swift not installed on runner; skipping Mac Companion build"
           fi
@@ -206,6 +209,8 @@ jobs:
         if: steps.sign.outputs.signed == 'true'
         run: |
           app=$(ls -d build/darwin-arm64/*.app | head -1)
+          test -x "$app/Contents/Resources/myvnc-host"
+          codesign --verify --strict --verbose=2 "$app/Contents/Resources/myvnc-host"
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dvvv "$app" 2>&1 | grep -E "Signature|TeamIdentifier"
           # On tags the disk image is notarized; stapler must find its ticket.

@@ -112,6 +112,14 @@ type Config struct {
 	HiddenDesktopResolution string // "1280x800", "1920x1080", or "2560x1440"
 	HiddenDesktopLAN        bool   // listen on 0.0.0.0 instead of 127.0.0.1
 	HiddenDesktopPort       int    // default 5901
+	// MacHostEnabled starts the bundled macOS Companion Host (myvnc-host)
+	// when MyVNC runs on macOS.
+	MacHostEnabled        bool
+	MacHostPort           int    // default 5910
+	MacHostCodec          string // "hevc" or "h264"
+	MacHostFPS            int    // 60 or 120
+	MacHostVirtualDisplay bool   // create virtual display (default true)
+	MacHostAudio          bool   // stream system audio (default true)
 }
 
 // Computer is what the home view knows of a server.
@@ -253,6 +261,24 @@ func (c *Config) EffectiveCompanionFPS() int {
 	return min(max(c.CompanionFPS, 30), 120)
 }
 
+// EffectiveMacHostCodec returns the normalized macOS Companion Host codec
+// ("hevc" or "h264", defaulting to "hevc").
+func (c *Config) EffectiveMacHostCodec() string {
+	if strings.EqualFold(strings.TrimSpace(c.MacHostCodec), "h264") {
+		return "h264"
+	}
+	return "hevc"
+}
+
+// EffectiveMacHostFPS returns the normalized macOS Companion Host frame rate
+// cap (60 or 120, defaulting to 60).
+func (c *Config) EffectiveMacHostFPS() int {
+	if c.MacHostFPS >= 120 {
+		return 120
+	}
+	return 60
+}
+
 // Scalings are the ways the remote screen fits the window.
 var Scalings = []string{"Fit", "1:1", "Zoom"}
 
@@ -287,7 +313,9 @@ func DefaultConfig() Config {
 		DynamicResolution: true, HighPerformance: true, VideoDecoding: "Auto",
 		CompanionMode: "auto", CompanionPort: companion.DefaultPort, CompanionFPS: 120,
 		Reconnect: true, ClipboardKiB: 256, PillPos: 0.5, AcceptClipboard: true, SendClipboard: true,
-		HiddenDesktopApp: "ego", HiddenDesktopResolution: "1920x1080", HiddenDesktopPort: DefaultHiddenDesktopPort}
+		HiddenDesktopApp: "ego", HiddenDesktopResolution: "1920x1080", HiddenDesktopPort: DefaultHiddenDesktopPort,
+		MacHostPort: companion.DefaultPort, MacHostCodec: "hevc", MacHostFPS: 60,
+		MacHostVirtualDisplay: true, MacHostAudio: true}
 }
 
 // LoadConfig reads path; a missing file gives the defaults.
@@ -341,6 +369,11 @@ func LoadConfig(path string) (Config, error) {
 	if c.HiddenDesktopPort < 1024 || c.HiddenDesktopPort > 65535 {
 		c.HiddenDesktopPort = DefaultHiddenDesktopPort
 	}
+	if c.MacHostPort < 1024 || c.MacHostPort > 65535 {
+		c.MacHostPort = companion.DefaultPort
+	}
+	c.MacHostCodec = c.EffectiveMacHostCodec()
+	c.MacHostFPS = c.EffectiveMacHostFPS()
 	c.WheelLines = min(max(c.WheelLines, 0), 15)
 	return c, err
 }

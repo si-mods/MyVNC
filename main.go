@@ -83,6 +83,12 @@ type settingsSnapshot struct {
 	HiddenDesktopResolution string
 	HiddenDesktopLAN        bool
 	HiddenDesktopPort       int
+	MacHostEnabled          bool
+	MacHostPort             int
+	MacHostCodec            string
+	MacHostFPS              int
+	MacHostVirtualDisplay   bool
+	MacHostAudio            bool
 	Remember                bool
 	TwoDisplays             bool
 	Stats                   bool
@@ -127,6 +133,12 @@ func cfgSnapshot(c viewer.Config) settingsSnapshot {
 		HiddenDesktopResolution: c.HiddenDesktopResolution,
 		HiddenDesktopLAN:        c.HiddenDesktopLAN,
 		HiddenDesktopPort:       c.HiddenDesktopPort,
+		MacHostEnabled:          c.MacHostEnabled,
+		MacHostPort:             c.MacHostPort,
+		MacHostCodec:            c.MacHostCodec,
+		MacHostFPS:              c.MacHostFPS,
+		MacHostVirtualDisplay:   c.MacHostVirtualDisplay,
+		MacHostAudio:            c.MacHostAudio,
 		Remember:                c.Remember,
 		TwoDisplays:             c.TwoDisplays,
 		Stats:                   c.Stats,
@@ -253,6 +265,7 @@ type app struct {
 
 	perf *perfTest // -perftest, else nil
 	hd   *hiddenDesktopCtrl
+	mh   *macHostCtrl
 
 	touch                                        touchState
 	screenRect, pillRect, hpBannerRect, chipRect ui.Rect // of the last frame, in window DIPs, for touch
@@ -295,6 +308,7 @@ func newApp(dir string) *app {
 		}
 	}
 	a.hd = newHiddenDesktopCtrl(runtime.GOOS == "windows", a.cfg.HiddenDesktopPort)
+	a.mh = newMacHostCtrl(runtime.GOOS == "darwin", a.cfg.MacHostPort)
 	a.settingsSnap = cfgSnapshot(a.cfg)
 	return a
 }
@@ -643,6 +657,7 @@ func main() {
 		})
 		win.OnClosed(func() {
 			a.stopHiddenDesktop()
+			a.stopMacHost()
 			a.flushConfigSave()
 			win32.UnregisterFileDrop()
 			for _, t := range a.tabs {
@@ -789,11 +804,15 @@ func main() {
 		if a.cfg.HiddenDesktopEnabled {
 			a.startHiddenDesktop()
 		}
+		if a.cfg.MacHostEnabled {
+			a.startMacHost()
+		}
 		if perf != nil {
 			a.startPerf(perf)
 		}
 	})
 	defer a.stopHiddenDesktop()
+	defer a.stopMacHost()
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}

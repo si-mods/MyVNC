@@ -2,3 +2,5 @@
 /.mygo/
 mygo_windows_*.syso
 /myvnc.exe
+/resources/darwin-*/myvnc-host
+/companion/macos/.build/
