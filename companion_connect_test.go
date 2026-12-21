@@ -561,3 +561,38 @@ func TestExistingARDSessionPromptsAndUpgradesToMDP(t *testing.T) {
 		t.Fatalf("after upgrade security() = (%q, %q), want (secure, MDP · TLS 1.3)", level, kind)
 	}
 }
+
+func TestWireGuardLatencyMDPUpgradeOfferUsesGenerousProbeTimeout(t *testing.T) {
+	vncAddr, _ := fakeServer(t, 1, 64, 32)
+	cs := startTestCompanionServer(t, "wg-tok")
+
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = cs.port
+	a.companionOfferInterval = 50 * time.Millisecond
+
+	var calls atomic.Int32
+	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+		n := calls.Add(1)
+		if n == 1 {
+			// Initial probe fails (e.g. host not started yet); session connects over ARD.
+			return nil, errors.New("initial probe unavailable")
+		}
+		// Simulate a 350ms WireGuard/VPN TLS handshake that previously blew past the 250ms timeout.
+		select {
+		case <-time.After(350 * time.Millisecond):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return companion.Probe(ctx, addr, opt)
+	}
+
+	a.open(vncAddr)
+	a.until("initial ARD session connected", func() bool {
+		return a.active != nil && a.active.sess != nil && !a.active.sess.IsCompanion()
+	})
+	a.until("in-session MDP upgrade offer appears despite 350ms VPN probe latency", func() bool {
+		return a.active != nil && a.active.mdpOfferAddr == cs.addr
+	})
+}

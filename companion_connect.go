@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	companionProbeTimeout       = 250 * time.Millisecond
+	companionProbeTimeout       = 750 * time.Millisecond
 	companionDirectProbeTimeout = 1500 * time.Millisecond
 	companionUnlockPollInterval = 2 * time.Second
+	companionOfferInitialDelay  = 1 * time.Second
 	companionOfferPollInterval  = 8 * time.Second
 )
 
@@ -250,7 +251,7 @@ func (a *app) watchCompanionUnlock(ctx context.Context, t *tab, target viewer.Ta
 				return
 			}
 
-			pctx, pcancel := context.WithTimeout(ctx, companionProbeTimeout)
+			pctx, pcancel := context.WithTimeout(ctx, companionDirectProbeTimeout)
 			info, err := p.probeFn(pctx, compAddr, companion.Options{
 				ClientName:    p.clientName,
 				LogicalWidth:  p.logicalW,
@@ -301,14 +302,15 @@ func (a *app) watchMDPUpgradeOffer(ctx context.Context, t *tab, target viewer.Ta
 	if interval <= 0 {
 		interval = companionOfferPollInterval
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	initialDelay := min(companionOfferInitialDelay, interval)
+	timer := time.NewTimer(initialDelay)
+	defer timer.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			checkCh := make(chan bool, 1)
 			a.post(func() {
 				checkCh <- a.has(t) && t.sess != nil && !t.sess.IsCompanion() && !t.sess.IsRDP() && t.mdpOfferAddr == ""
@@ -322,7 +324,7 @@ func (a *app) watchMDPUpgradeOffer(ctx context.Context, t *tab, target viewer.Ta
 				return
 			}
 
-			pctx, pcancel := context.WithTimeout(ctx, companionProbeTimeout)
+			pctx, pcancel := context.WithTimeout(ctx, companionDirectProbeTimeout)
 			info, err := p.probeFn(pctx, compAddr, companion.Options{
 				ClientName:    p.clientName,
 				LogicalWidth:  p.logicalW,
@@ -333,6 +335,7 @@ func (a *app) watchMDPUpgradeOffer(ctx context.Context, t *tab, target viewer.Ta
 			})
 			pcancel()
 			if err != nil || info == nil || info.Welcome.Caps&companion.CapScreenLocked != 0 {
+				timer.Reset(interval)
 				continue
 			}
 

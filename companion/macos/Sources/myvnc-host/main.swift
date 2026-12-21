@@ -137,6 +137,9 @@ private func currentPermissions() -> (screenRecording: Bool, accessibility: Bool
     return (screen, access)
 }
 
+// Never show modal macOS Keychain dialogs from this background helper process.
+SecKeychainSetUserInteractionAllowed(false)
+
 private let options: CLIOptions
 do {
     options = try parseArgs(CommandLine.arguments)
