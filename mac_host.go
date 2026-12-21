@@ -499,7 +499,7 @@ func (a *app) macHostDisplayAddr() string {
 	if port <= 0 {
 		port = companion.DefaultPort
 	}
-	return fmt.Sprintf("companion://%s:%d", preferredLANIP(), port)
+	return fmt.Sprintf("mdp://%s:%d", preferredLANIP(), port)
 }
 
 func (a *app) startMacHost() {

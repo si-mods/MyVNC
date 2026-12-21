@@ -136,7 +136,7 @@ func TestSettingsMacHostLifecycleAndPermissions(t *testing.T) {
 		t.Fatalf("click Copy Address: %v", err)
 	}
 	a.tt.Frame()
-	if got := a.svc.ReadClipboard(); !strings.HasPrefix(got, "companion://") || !strings.HasSuffix(got, ":5910") {
+	if got := a.svc.ReadClipboard(); !strings.HasPrefix(got, "mdp://") || !strings.HasSuffix(got, ":5910") {
 		t.Fatalf("copied address = %q", got)
 	}
 	if err := a.tt.Click("Copy Pairing Code"); err != nil {

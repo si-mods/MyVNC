@@ -35,7 +35,7 @@
   "protocolVNC": "VNC",
   "protocolARD": "Apple 远程桌面",
   "protocolRDP": "远程桌面",
-  "protocolCompanion": "Mac 伴侣端",
+  "protocolCompanion": "MDP（自研高速协议）",
   "authentication": "认证方式",
   "@authentication": { "description": "添加计算机和编辑对话框里，选择 VNC/Apple 远程桌面认证方式的一行。" },
   "authAuto": "跟随服务器",
@@ -287,7 +287,7 @@
   "protocolBadgeVNC": "VNC",
   "protocolBadgeARD": "ARD",
   "protocolBadgeRDP": "RDP",
-  "protocolBadgeCompanion": "MAC",
+  "protocolBadgeCompanion": "MDP",
   "moreActions": "更多操作",
   "removedComputer": "已移除 {name}",
   "undo": "撤销",
@@ -422,7 +422,11 @@
   "macHostAudioHint": "随画面同步传输 48 kHz 立体声系统音频。",
   "macHostPort": "端口",
   "macHostPortHint": "1024 到 65535 之间的 TCP 端口（默认 5910）。",
-  "companionLockedFallback": "Mac 处于锁屏状态，已先通过屏幕共享连接以便输入密码解锁，解锁后将自动切回自研高速协议。",
-  "companionUnlockedUpgrading": "Mac 已解锁，正在自动切换为自研高速协议…",
-  "companionScreenLockedNoARD": "目标 Mac 当前已锁屏。macOS 系统禁止用户态录屏捕获锁屏界面，请在 Mac 本机解锁，或开启系统“屏幕共享”后自动桥接解锁。"
+  "companionLockedFallback": "Mac 处于锁屏状态，已先通过屏幕共享连接以便输入密码解锁，解锁后将自动切回 MDP 高速协议。",
+  "companionUnlockedUpgrading": "Mac 已解锁，正在自动切换为 MDP 高速协议…",
+  "companionScreenLockedNoARD": "目标 Mac 当前已锁屏。macOS 系统禁止用户态录屏捕获锁屏界面，请在 Mac 本机解锁，或开启系统“屏幕共享”后自动桥接解锁。",
+  "mdpUpgradeAvailableTitle": "发现可用的 MDP 高速协议",
+  "mdpUpgradeAvailableDetail": "可将当前会话升级为 MDP（TLS 1.3 · 最高 {fps} Hz），获得更低延迟、虚拟显示器与系统音频。",
+  "mdpUpgradeNow": "升级到 MDP",
+  "mdpUpgradeLater": "暂不"
 }

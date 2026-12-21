@@ -418,6 +418,7 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 }
 
 type rfbConnectParams struct {
+	target       viewer.Target
 	addr         string
 	secTypes     []uint32
 	cfg          viewer.Config
@@ -432,6 +433,7 @@ type rfbConnectParams struct {
 	prevH        int
 	localHidden  bool
 	lockedBridge bool
+	compParams   companionConnectParams
 }
 
 func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool) rfbConnectParams {
@@ -464,7 +466,12 @@ func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool
 		hasPrev = true
 		prevW, prevH = t.sess.Size()
 	}
+	var compParams companionConnectParams
+	if !t.localHidden && target.Host != "" && cfg.EffectiveCompanionMode() != "off" {
+		compParams = a.prepareCompanion(t, cfg)
+	}
 	return rfbConnectParams{
+		target:      target,
 		addr:        target.Addr(),
 		secTypes:    secTypes,
 		cfg:         cfg,
@@ -478,6 +485,7 @@ func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool
 		prevW:       prevW,
 		prevH:       prevH,
 		localHidden: t.localHidden,
+		compParams:  compParams,
 	}
 }
 
@@ -639,6 +647,10 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 		return
 	}
 	lg.Info("connected", "security", viewer.SecTypeName(s.SecurityType()), "encrypted", s.Encrypted())
+	if !p.localHidden && !p.lockedBridge && p.target.Host != "" && cfg.EffectiveCompanionMode() != "off" {
+		compAddr := net.JoinHostPort(p.target.Host, strconv.Itoa(cfg.EffectiveCompanionPort()))
+		go a.watchMDPUpgradeOffer(ctx, t, p.target, server, compAddr, p.compParams)
+	}
 	err = s.Run()
 	lg.Info("session ended", "err", err)
 	a.post(func() { a.disconnected(t, s, err) })
@@ -839,6 +851,10 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		t.openSize, t.openDensity = image.Point{}, 0
 	}
 	t.hpNote, t.hpFailed = "", false
+	t.mdpOfferAddr, t.mdpOfferInfo = "", nil
+	if s.IsCompanion() {
+		t.mdpOfferDismiss = false
+	}
 	a.setTitle(t, s.Encrypted())
 	s.OnName = func(name string) { a.setName(t, name) }
 	s.OnEncrypted = func(encrypted bool) {
@@ -1125,6 +1141,7 @@ func (a *app) endSession(t *tab) {
 		a.sc.Reset() // the server is gone: nothing to release
 	}
 	t.menuOpen = false
+	t.mdpOfferAddr, t.mdpOfferInfo = "", nil
 	a.setTitle(t, false)
 	a.updateGrab()
 }
@@ -1306,7 +1323,7 @@ func (a *app) parseArgs(args []string) (server string, err error) {
 
 func usage() string {
 	var b strings.Builder
-	b.WriteString("usage: MyVNC [parameters] [vnc://][host][:displayNum] | ard://host[:port] | rdp://host[:port] | companion://host[:port] | [parameters] file.tigervnc | file.rdp\n\nParameters:\n")
+	b.WriteString("usage: MyVNC [parameters] [vnc://][host][:displayNum] | ard://host[:port] | rdp://host[:port] | mdp://host[:port] | [parameters] file.tigervnc | file.rdp\n\nParameters:\n")
 	for _, p := range tigerParams(&viewer.Config{}).Params() {
 		fmt.Fprintf(&b, "  %s - %s (default=%s)\n", p.Name(), p.Description(), p.DefaultStr())
 	}

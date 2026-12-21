@@ -46,7 +46,7 @@ func (s *Session) SecurityKind() string {
 		return "RDP · " + rc.Protocol().String()
 	}
 	if s.compClient.Load() != nil {
-		return "Companion · TLS 1.3"
+		return "MDP · TLS 1.3"
 	}
 	return ""
 }

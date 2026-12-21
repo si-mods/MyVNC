@@ -241,7 +241,7 @@ func TestCompanionSessionEndToEnd(t *testing.T) {
 	runDone := make(chan error, 1)
 	go func() { runDone <- s.Run() }()
 
-	if !s.IsCompanion() || !s.Encrypted() || s.SecurityKind() != "Companion · TLS 1.3" {
+	if !s.IsCompanion() || !s.Encrypted() || s.SecurityKind() != "MDP · TLS 1.3" {
 		t.Fatalf("session flags: companion=%v encrypted=%v kind=%q", s.IsCompanion(), s.Encrypted(), s.SecurityKind())
 	}
 	if s.CompanionRefreshHz() != 120 || !s.CompanionVirtual() || !s.DisplayConfigurationAvailable() {

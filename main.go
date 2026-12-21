@@ -251,6 +251,7 @@ type app struct {
 	companionDial           func(ctx context.Context, network, addr string) (net.Conn, error)
 	companionARDPort        int           // override port 5900 for lock-screen ARD unlock bridge (tests)
 	companionUnlockInterval time.Duration // override poll interval for lock-screen unlock watcher (tests)
+	companionOfferInterval  time.Duration // override poll interval for in-session ARD->MDP upgrade offer (tests)
 	newRDP                  func() (*win32.RDP, error)
 	rdpConnect              func(r *win32.RDP, host string, port int, user, pass, domain string) error
 	setFullScreen           func(bool)
