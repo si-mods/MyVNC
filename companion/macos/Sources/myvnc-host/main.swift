@@ -14,6 +14,10 @@ private struct CLIOptions {
     var enableVirtualDisplay = true
     var enableAudio = true
     var enableBonjour = true
+    var enableCurtain = false
+    var lockOnDisconnect = false
+    var enableLidAwake = false
+    var enableAdaptiveFPS = true
     var jsonStatus = false
     var stdinEOF = false
     var checkPermissions = false
@@ -33,8 +37,12 @@ private func printUsage() {
       --no-virtual-display    Capture the physical main display instead of creating a virtual one
       --no-audio              Disable ScreenCaptureKit system audio streaming
       --no-bonjour            Disable Bonjour (_myvnc-host._tcp) advertisement
-      --json-status           Emit a single JSON ready line on stdout once listening
-      --stdin-eof             Shut down cleanly when stdin reaches EOF (for parent GUI supervision)
+      --curtain               Cover physical displays with a black privacy curtain during sessions
+      --lock-on-disconnect    Lock this Mac automatically when a remote session disconnects
+      --lid-awake             Keep clamshell MacBook awake during active remote sessions
+      --no-adaptive-fps       Disable adaptive idle frame pacing and crisp settled keyframes
+      --json-status           Emit newline-delimited JSON status events on stdout
+      --stdin-eof             Read JSON control commands on stdin and shut down cleanly on EOF
       --check-permissions     Print JSON Screen Recording & Accessibility permission status and exit
       -h, --help              Show this help message
     """
@@ -93,6 +101,14 @@ private func parseArgs(_ args: [String]) throws -> CLIOptions {
             opts.enableAudio = false
         case "--no-bonjour":
             opts.enableBonjour = false
+        case "--curtain":
+            opts.enableCurtain = true
+        case "--lock-on-disconnect":
+            opts.lockOnDisconnect = true
+        case "--lid-awake":
+            opts.enableLidAwake = true
+        case "--no-adaptive-fps":
+            opts.enableAdaptiveFPS = false
         case "--json-status":
             opts.jsonStatus = true
         case "--stdin-eof":
@@ -123,12 +139,36 @@ private func writeStderr(_ message: String) {
     }
 }
 
+private let stdoutQueue = DispatchQueue(label: "com.myvnc.host.stdout")
+
 private func emitJSON(_ object: [String: Any]) {
-    if let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
-       let line = String(data: data, encoding: .utf8) {
-        print(line)
-        fflush(stdout)
+    stdoutQueue.sync {
+        if let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+           let line = String(data: data, encoding: .utf8) {
+            print(line)
+            fflush(stdout)
+        }
     }
+}
+
+private func emitPairingStatus(_ status: PairingManager.PairingStatus) {
+    var payload: [String: Any] = [
+        "event": "pairing_status",
+        "hasPersistentToken": status.hasPersistentToken,
+        "activeCodeRemainingSeconds": status.activeCodeRemainingSeconds,
+        "enteredDigitsCount": status.enteredDigitsCount,
+        "consecutiveFailures": status.consecutiveFailures,
+        "isInCooldown": status.isInCooldown,
+        "cooldownRemainingSeconds": status.cooldownRemainingSeconds,
+        "isLockedOut": status.isLockedOut,
+    ]
+    if let code = status.activeCode {
+        payload["activeCode"] = code
+    }
+    if let expiresAt = status.activeCodeExpiresAt {
+        payload["activeCodeExpiresAt"] = Int64(expiresAt.timeIntervalSince1970)
+    }
+    emitJSON(payload)
 }
 
 private func currentPermissions() -> (screenRecording: Bool, accessibility: Bool) {
@@ -182,7 +222,11 @@ let config = CompanionConfig(
     codec: options.codec,
     enableVirtualDisplay: options.enableVirtualDisplay,
     enableAudio: options.enableAudio,
-    enableBonjour: options.enableBonjour
+    enableBonjour: options.enableBonjour,
+    enableCurtain: options.enableCurtain,
+    lockOnDisconnect: options.lockOnDisconnect,
+    enableLidAwake: options.enableLidAwake,
+    enableAdaptiveFPS: options.enableAdaptiveFPS
 )
 
 let identityDirURL = options.identityDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -217,6 +261,10 @@ server.onListenerState = { result in
                     "touch": server.isTouchAvailable,
                     "screenRecording": perms.screenRecording,
                     "accessibility": perms.accessibility,
+                    "ardConflict": server.isARDConflictActive,
+                    "lidAwake": config.enableLidAwake,
+                    "curtain": config.enableCurtain,
+                    "adaptiveFPS": config.enableAdaptiveFPS,
                 ])
             } else {
                 let codecName = config.codec == .hevc ? "HEVC" : "H.264"
@@ -272,12 +320,51 @@ sigTermSource.setEventHandler(handler: shutdown)
 sigIntSource.resume()
 sigTermSource.resume()
 
+private func handleStdinControlLine(_ lineData: Data) {
+    guard !lineData.isEmpty else { return }
+    guard let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+          let cmd = obj["cmd"] as? String else {
+        return
+    }
+    switch cmd {
+    case "generate_code":
+        let otc = server.generateOneTimeCode()
+        emitJSON([
+            "event": "one_time_code",
+            "code": otc.code,
+            "expiresAt": Int64(otc.expiresAt.timeIntervalSince1970),
+            "remainingSeconds": otc.remainingSeconds(at: Date()),
+        ])
+    case "reset_lockout":
+        server.resetPairingLockout()
+        emitPairingStatus(server.pairingStatus())
+    case "pairing_status":
+        emitPairingStatus(server.pairingStatus())
+    default:
+        break
+    }
+}
+
 if options.stdinEOF {
     DispatchQueue.global(qos: .utility).async {
-        var buf = [UInt8](repeating: 0, count: 64)
+        var buf = [UInt8](repeating: 0, count: 1024)
+        var pending = Data()
         while true {
             let n = read(STDIN_FILENO, &buf, buf.count)
-            if n == 0 || (n < 0 && errno != EINTR) {
+            if n > 0 {
+                pending.append(buf, count: n)
+                while let nl = pending.firstIndex(of: 0x0A) {
+                    let line = Data(pending[..<nl])
+                    pending.removeSubrange(...nl)
+                    handleStdinControlLine(line)
+                }
+                if pending.count > 64 * 1024 {
+                    pending.removeAll(keepingCapacity: false)
+                }
+            } else if n == 0 || (n < 0 && errno != EINTR) {
+                if !pending.isEmpty {
+                    handleStdinControlLine(pending)
+                }
                 signalQueue.async(execute: shutdown)
                 return
             }

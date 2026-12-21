@@ -89,6 +89,11 @@ type settingsSnapshot struct {
 	MacHostFPS              int
 	MacHostVirtualDisplay   bool
 	MacHostAudio            bool
+	MacHostCurtain          bool
+	MacHostLockOnDisconnect bool
+	MacHostLidAwake         bool
+	MacHostLaunchAtLogin    bool
+	MacHostAdaptiveFPS      bool
 	Remember                bool
 	TwoDisplays             bool
 	Stats                   bool
@@ -139,6 +144,11 @@ func cfgSnapshot(c viewer.Config) settingsSnapshot {
 		MacHostFPS:              c.MacHostFPS,
 		MacHostVirtualDisplay:   c.MacHostVirtualDisplay,
 		MacHostAudio:            c.MacHostAudio,
+		MacHostCurtain:          c.MacHostCurtain,
+		MacHostLockOnDisconnect: c.MacHostLockOnDisconnect,
+		MacHostLidAwake:         c.MacHostLidAwake,
+		MacHostLaunchAtLogin:    c.MacHostLaunchAtLogin,
+		MacHostAdaptiveFPS:      c.EffectiveMacHostAdaptiveFPS(),
 		Remember:                c.Remember,
 		TwoDisplays:             c.TwoDisplays,
 		Stats:                   c.Stats,
@@ -312,6 +322,7 @@ func newApp(dir string) *app {
 	}
 	a.hd = newHiddenDesktopCtrl(runtime.GOOS == "windows", a.cfg.HiddenDesktopPort)
 	a.mh = newMacHostCtrl(runtime.GOOS == "darwin", a.cfg.MacHostPort)
+	a.mh.adaptiveFPS = a.cfg.EffectiveMacHostAdaptiveFPS()
 	a.settingsSnap = cfgSnapshot(a.cfg)
 	return a
 }
@@ -519,6 +530,20 @@ func takeShotArg(args []string) (rest []string, path string) {
 	return rest, path
 }
 
+// takeBackgroundHostArg strips --background-host (passed by the macOS login
+// LaunchAgent) so the app starts cleanly without a CLI error.
+func takeBackgroundHostArg(args []string) (rest []string, backgroundHost bool) {
+	rest = make([]string, 0, len(args))
+	for _, s := range args {
+		if s == macHostLaunchAgentBackgroundFlag {
+			backgroundHost = true
+			continue
+		}
+		rest = append(rest, s)
+	}
+	return rest, backgroundHost
+}
+
 // takeShot is --shot=path: with a server on the command line, wait for
 // the session to settle and capture the window; without one, capture
 // the home view. Either way the app exits when the file is written.
@@ -581,6 +606,7 @@ func main() {
 		log.Fatal(perfErr)
 	}
 	args, shotPath := takeShotArg(args)
+	args, backgroundHost := takeBackgroundHostArg(args)
 	dir, err := mygo.App.Path(mygo.PathUserData)
 	if perf != nil {
 		dir, err = os.MkdirTemp("", "myvnc-perftest") // the user's settings stay as they are
@@ -807,7 +833,7 @@ func main() {
 		if a.cfg.HiddenDesktopEnabled {
 			a.startHiddenDesktop()
 		}
-		if a.cfg.MacHostEnabled {
+		if a.cfg.MacHostEnabled || (backgroundHost && a.mh != nil && a.mh.supported) {
 			a.startMacHost()
 		}
 		if perf != nil {

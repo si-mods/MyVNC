@@ -195,7 +195,11 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     private var height: Int
     private var fps: Int
     private var bitrateKbps: Int
+    private var maxBitrateKbps: Int = 40_000
+    private var crispBitrateRestorePending = false
     private var captureAudio: Bool
+    private var activeDisplayID: CGDirectDisplayID = 0
+    private var _excludedWindowIDs: Set<CGWindowID> = []
     private var forceNextKeyframe = false
     private var isStopping = false
     private var generation: UInt64 = 0
@@ -204,6 +208,18 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     public var onVideoFrame: ((VideoFrame) -> Void)?
     public var onAudioFrame: ((AudioFrame) -> Void)?
     public var onStreamError: ((Error) -> Void)?
+    public var onFrameActivity: ((Bool) -> Void)?
+
+    public var excludedWindowIDs: Set<CGWindowID> {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _excludedWindowIDs
+        }
+        set {
+            updateExcludedWindowIDs(newValue)
+        }
+    }
 
     public init(
         codec: VideoCodec,
@@ -276,15 +292,19 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         // than silently falling back to a transient/dying display (such as an ARD
         // virtual display about to be torn down).
         var matchedDisplay: SCDisplay?
+        var matchedContent: SCShareableContent?
         var fallbackDisplay: SCDisplay?
+        var fallbackContent: SCShareableContent?
         for attempt in 0..<10 {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard isActiveGeneration(myGen) else { return }
             if let exact = content.displays.first(where: { $0.displayID == displayID }) {
                 matchedDisplay = exact
+                matchedContent = content
                 break
             }
             fallbackDisplay = content.displays.first
+            fallbackContent = content
             if attempt < 9 {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 guard isActiveGeneration(myGen) else { return }
@@ -294,20 +314,22 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             throw EncoderError.noDisplayAvailable
         }
 
-        let filter = SCContentFilter(display: display, excludingWindows: [])
-        let streamConfig = SCStreamConfiguration()
-        streamConfig.width = currentConfig.width
-        streamConfig.height = currentConfig.height
-        streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, currentConfig.fps)))
-        streamConfig.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-        streamConfig.showsCursor = true
-        streamConfig.queueDepth = 4
-        streamConfig.capturesAudio = currentConfig.captureAudio
-        if currentConfig.captureAudio {
-            streamConfig.sampleRate = 48_000
-            streamConfig.channelCount = 2
-            streamConfig.excludesCurrentProcessAudio = true
+        let contentForFilter = matchedDisplay != nil ? matchedContent : fallbackContent
+        let excludedIDs = excludedWindowIDs
+        let excludedWindows: [SCWindow]
+        if let contentForFilter, !excludedIDs.isEmpty {
+            excludedWindows = contentForFilter.windows.filter { excludedIDs.contains($0.windowID) }
+        } else {
+            excludedWindows = []
         }
+
+        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
+        let streamConfig = makeStreamConfiguration(
+            width: currentConfig.width,
+            height: currentConfig.height,
+            fps: currentConfig.fps,
+            captureAudio: currentConfig.captureAudio
+        )
 
         let newSession = try Self.createCompressionSession(
             owner: self,
@@ -326,9 +348,11 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             }
             return
         }
+        activeDisplayID = display.displayID
         compressionSession = newSession
         sessionGeneration = myGen
         forceNextKeyframe = true
+        crispBitrateRestorePending = false
         lock.unlock()
 
         do {
@@ -434,6 +458,109 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         )
     }
 
+    public func updateExcludedWindowIDs(_ ids: Set<CGWindowID>) {
+        lock.lock()
+        let changed = _excludedWindowIDs != ids
+        _excludedWindowIDs = ids
+        let activeStream = stream
+        let displayID = activeDisplayID
+        let myGen = generation
+        let stopping = isStopping
+        lock.unlock()
+
+        guard changed, !stopping, let activeStream, displayID != 0 else { return }
+        Task { [weak self] in
+            guard let self, self.isActiveGeneration(myGen) else { return }
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else {
+                return
+            }
+            guard self.isActiveGeneration(myGen) else { return }
+            guard let display = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
+                return
+            }
+            let currentIDs = self.excludedWindowIDs
+            let excludedWindows = currentIDs.isEmpty ? [] : content.windows.filter { currentIDs.contains($0.windowID) }
+            let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
+            try? await activeStream.updateContentFilter(filter)
+        }
+    }
+
+    public func setTargetFPS(_ targetFPS: Int) {
+        let clamped = min(max(targetFPS, 1), DisplayBounds.maxRefreshHz)
+        lock.lock()
+        guard clamped != fps else {
+            lock.unlock()
+            return
+        }
+        fps = clamped
+        let activeStream = stream
+        let currentWidth = width
+        let currentHeight = height
+        let currentAudio = captureAudio
+        let myGen = generation
+        let stopping = isStopping
+        lock.unlock()
+
+        guard !stopping else { return }
+
+        if let activeStream {
+            let updatedConfig = makeStreamConfiguration(
+                width: currentWidth,
+                height: currentHeight,
+                fps: clamped,
+                captureAudio: currentAudio
+            )
+            Task { [weak self] in
+                guard let self, self.isActiveGeneration(myGen) else { return }
+                try? await activeStream.updateConfiguration(updatedConfig)
+            }
+        }
+
+        captureQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            guard let session = self.compressionSession, !self.isStopping else {
+                self.lock.unlock()
+                return
+            }
+            let currentFPS = self.fps
+            self.lock.unlock()
+            VTSessionSetProperty(
+                session,
+                key: kVTCompressionPropertyKey_ExpectedFrameRate,
+                value: NSNumber(value: currentFPS)
+            )
+        }
+    }
+
+    public func requestCrispKeyframe(bitrateMultiplier: Double = 1.5) {
+        let safeMultiplier = max(1.0, bitrateMultiplier)
+        captureQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            guard !self.isStopping else {
+                self.lock.unlock()
+                return
+            }
+            let base = self.bitrateKbps
+            let boosted = min(max(Int((Double(base) * safeMultiplier).rounded()), 500), self.maxBitrateKbps)
+            self.forceNextKeyframe = true
+            let session = self.compressionSession
+            if boosted > base {
+                self.crispBitrateRestorePending = true
+            }
+            self.lock.unlock()
+
+            if let session, boosted > base {
+                VTSessionSetProperty(
+                    session,
+                    key: kVTCompressionPropertyKey_AverageBitRate,
+                    value: NSNumber(value: boosted * 1000)
+                )
+            }
+        }
+    }
+
     public func forceKeyframe() {
         captureQueue.async { [weak self] in
             guard let self else { return }
@@ -448,9 +575,10 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     }
 
     public func updateBitrate(kbps: Int) {
-        let clamped = max(500, kbps)
+        let clamped = min(max(500, kbps), maxBitrateKbps)
         lock.lock()
         bitrateKbps = clamped
+        crispBitrateRestorePending = false
         guard !isStopping else {
             lock.unlock()
             return
@@ -474,18 +602,54 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
     }
 
+    private func makeStreamConfiguration(
+        width: Int,
+        height: Int,
+        fps: Int,
+        captureAudio: Bool
+    ) -> SCStreamConfiguration {
+        let streamConfig = SCStreamConfiguration()
+        streamConfig.width = width
+        streamConfig.height = height
+        streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
+        streamConfig.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        streamConfig.showsCursor = true
+        streamConfig.queueDepth = 4
+        streamConfig.capturesAudio = captureAudio
+        if captureAudio {
+            streamConfig.sampleRate = 48_000
+            streamConfig.channelCount = 2
+            streamConfig.excludesCurrentProcessAudio = true
+        }
+        return streamConfig
+    }
+
     // MARK: - SCStreamOutput / SCStreamDelegate
 
     public func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
         switch type {
         case .screen:
-            encodeVideoSampleBuffer(sampleBuffer)
+            let changed = sampleBufferHasScreenActivity(sampleBuffer)
+            onFrameActivity?(changed)
+            if changed {
+                encodeVideoSampleBuffer(sampleBuffer)
+            }
         case .audio:
             handleAudioSampleBuffer(sampleBuffer)
         @unknown default:
             break
         }
+    }
+
+    private func sampleBufferHasScreenActivity(_ sampleBuffer: CMSampleBuffer) -> Bool {
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+           let first = attachments.first,
+           let statusRaw = first[.status] as? Int,
+           let status = SCFrameStatus(rawValue: statusRaw) {
+            return status == .complete
+        }
+        return CMSampleBufferGetImageBuffer(sampleBuffer) != nil
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -582,6 +746,11 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
         let wantKeyframe = forceNextKeyframe
         forceNextKeyframe = false
+        let restoreBitrateAfterEncode = wantKeyframe && crispBitrateRestorePending
+        if restoreBitrateAfterEncode {
+            crispBitrateRestorePending = false
+        }
+        let normalBitrateKbps = bitrateKbps
         lock.unlock()
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
@@ -600,6 +769,14 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             sourceFrameRefcon: nil,
             infoFlagsOut: nil
         )
+
+        if restoreBitrateAfterEncode {
+            VTSessionSetProperty(
+                session,
+                key: kVTCompressionPropertyKey_AverageBitRate,
+                value: NSNumber(value: normalBitrateKbps * 1000)
+            )
+        }
     }
 
     private static let vtOutputCallback: VTCompressionOutputCallback = { refcon, _, status, _, sampleBuffer in

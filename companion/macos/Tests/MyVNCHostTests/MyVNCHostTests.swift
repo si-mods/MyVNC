@@ -1,6 +1,8 @@
 import CoreGraphics
 import Foundation
 import MyVNCHostCore
+import Network
+import Security
 import XCTest
 
 final class MyVNCHostTests: XCTestCase {
@@ -547,5 +549,268 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertEqual(report[10], 9)
         XCTAssertEqual(report[report.count - 1], 2) // contact count
         XCTAssertFalse(VirtualTouchController.touchReportDescriptor.isEmpty)
+    }
+
+    // MARK: - Yosei Parity Wire & Multi-Device Takeover
+
+    func testSessionTakenOverWireRoundTripAndNewCapsBits() throws {
+        XCTAssertEqual(Caps.curtain.rawValue, 1 << 10)
+        XCTAssertEqual(Caps.sessionTakeover.rawValue, 1 << 11)
+        XCTAssertEqual(Caps.directUnlock.rawValue, 1 << 12)
+        XCTAssertEqual(Caps.ardConflict.rawValue, 1 << 13)
+        XCTAssertEqual(MessageType.sessionTakenOver.rawValue, 0x14)
+
+        let msg = SessionTakenOver(byClientName: "MacBook-Air")
+        let payload = try msg.encodePayload()
+        // Big-endian uint16 length (0x00, 0x0B) + UTF-8 bytes of "MacBook-Air".
+        XCTAssertEqual(payload.prefix(2), Data([0x00, 0x0B]))
+        XCTAssertEqual(String(data: payload.dropFirst(2), encoding: .utf8), "MacBook-Air")
+
+        let frameBytes = try msg.encodeFrame()
+        let fb = FrameBuffer()
+        fb.append(frameBytes)
+        let frame = try XCTUnwrap(try fb.nextFrame())
+        XCTAssertEqual(frame.type, MessageType.sessionTakenOver.rawValue)
+        XCTAssertEqual(try SessionTakenOver.decodePayload(frame.payload), msg)
+
+        // Empty client name round-trips cleanly.
+        let empty = SessionTakenOver(byClientName: "")
+        XCTAssertEqual(try SessionTakenOver.decodePayload(try empty.encodePayload()), empty)
+    }
+
+    func testCompanionServerAuthenticatedMultiDeviceTakeover() throws {
+        final class NoopCurtainBackend: CurtainWindowBackend {
+            func activeDisplays() -> [CurtainDisplayDescriptor] { [] }
+            func makeCurtainWindow(
+                for display: CurtainDisplayDescriptor,
+                message: String,
+                onEscapeUnlock: (() -> Void)?
+            ) -> CurtainWindowHandle? { nil }
+        }
+
+        let lockQueue = DispatchQueue(label: "test.lock.counter")
+        var lockCallCount = 0
+        let curtain = CurtainManager(
+            backend: NoopCurtainBackend(),
+            lockScreenHandler: {
+                lockQueue.sync { lockCallCount += 1 }
+                return true
+            }
+        )
+
+        let server = try CompanionServer(
+            config: CompanionConfig(
+                port: 0,
+                token: "TAKEOVER99",
+                enableVirtualDisplay: false,
+                enableAudio: false,
+                enableBonjour: false,
+                enableCurtain: false,
+                lockOnDisconnect: true,
+                enableLidAwake: false,
+                enableAdaptiveFPS: true
+            ),
+            curtainManager: curtain
+        )
+        server.screenLockedProvider = { false }
+        server.enableCapturePipeline = false
+        defer { server.stop() }
+
+        let readyExp = expectation(description: "server ready")
+        var boundPort: UInt16 = 0
+        server.onListenerState = { result in
+            if case .success(let port) = result {
+                boundPort = port
+                readyExp.fulfill()
+            }
+        }
+        try server.start()
+        wait(for: [readyExp], timeout: 5.0)
+        XCTAssertGreaterThan(boundPort, 0)
+
+        // Helper TLS 1.3 client over Network.framework accepting the self-signed test cert.
+        final class TestMYCClient {
+            let conn: NWConnection
+            let queue = DispatchQueue(label: "test.myc.client.\(UUID().uuidString)")
+            let buffer = FrameBuffer()
+            private let lock = NSLock()
+            private var frames: [Frame] = []
+            private var waiters: [CheckedContinuation<Frame, Error>] = []
+
+            init(port: UInt16) throws {
+                let tls = NWProtocolTLS.Options()
+                sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
+                sec_protocol_options_set_verify_block(
+                    tls.securityProtocolOptions,
+                    { _, _, complete in complete(true) },
+                    queue
+                )
+                let tcp = NWProtocolTCP.Options()
+                tcp.noDelay = true
+                let params = NWParameters(tls: tls, tcp: tcp)
+                guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+                    throw CompanionServerError.invalidPort(port)
+                }
+                self.conn = NWConnection(host: .ipv4(.loopback), port: nwPort, using: params)
+            }
+
+            func connect(timeout: TimeInterval = 5.0) throws {
+                let sem = DispatchSemaphore(value: 0)
+                var connectErr: Error?
+                conn.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready:
+                        sem.signal()
+                    case .failed(let err):
+                        connectErr = err
+                        sem.signal()
+                    default:
+                        break
+                    }
+                }
+                conn.start(queue: queue)
+                if sem.wait(timeout: .now() + timeout) == .timedOut {
+                    throw NSError(domain: "TestMYCClient", code: 1, userInfo: [NSLocalizedDescriptionKey: "connect timeout"])
+                }
+                if let connectErr { throw connectErr }
+                startReceiving()
+            }
+
+            private func startReceiving() {
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+                    guard let self else { return }
+                    if let data, !data.isEmpty {
+                        self.buffer.append(data)
+                        while let frame = try? self.buffer.nextFrame() {
+                            self.enqueue(frame)
+                        }
+                    }
+                    if !isComplete && error == nil {
+                        self.startReceiving()
+                    }
+                }
+            }
+
+            private func enqueue(_ frame: Frame) {
+                lock.lock()
+                if !waiters.isEmpty {
+                    let cont = waiters.removeFirst()
+                    lock.unlock()
+                    cont.resume(returning: frame)
+                } else {
+                    frames.append(frame)
+                    lock.unlock()
+                }
+            }
+
+            func send<M: WireMessage>(_ msg: M) throws {
+                let data = try msg.encodeFrame()
+                let sem = DispatchSemaphore(value: 0)
+                var sendErr: Error?
+                conn.send(content: data, completion: .contentProcessed { err in
+                    sendErr = err
+                    sem.signal()
+                })
+                _ = sem.wait(timeout: .now() + 5.0)
+                if let sendErr { throw sendErr }
+            }
+
+            func nextFrame(timeout: TimeInterval = 5.0) throws -> Frame {
+                let deadline = Date().addingTimeInterval(timeout)
+                while Date() < deadline {
+                    lock.lock()
+                    if !frames.isEmpty {
+                        let f = frames.removeFirst()
+                        lock.unlock()
+                        return f
+                    }
+                    lock.unlock()
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+                throw NSError(domain: "TestMYCClient", code: 2, userInfo: [NSLocalizedDescriptionKey: "read frame timeout"])
+            }
+
+            func handshake(clientName: String, token: String) throws -> (Welcome, AuthResult) {
+                try send(Hello(
+                    caps: [.h264, .hevc],
+                    logicalW: 1280,
+                    logicalH: 720,
+                    scaleMilli: 1000,
+                    maxFPS: 60,
+                    clientName: clientName
+                ))
+                let welcomeFrame = try nextFrame()
+                XCTAssertEqual(welcomeFrame.type, MessageType.welcome.rawValue)
+                let welcome = try Welcome.decodePayload(welcomeFrame.payload)
+
+                let clientNonce = Data(repeating: 0x22, count: WireConstants.nonceSize)
+                let proof = try computeClientProof(token: token, serverNonce: welcome.serverNonce, clientNonce: clientNonce)
+                try send(Auth(clientNonce: clientNonce, clientProof: proof))
+
+                let authFrame = try nextFrame()
+                XCTAssertEqual(authFrame.type, MessageType.authResult.rawValue)
+                let authResult = try AuthResult.decodePayload(authFrame.payload)
+                return (welcome, authResult)
+            }
+
+            func close() {
+                conn.cancel()
+            }
+        }
+
+        // 1. Client A connects and authenticates.
+        let clientA = try TestMYCClient(port: boundPort)
+        defer { clientA.close() }
+        try clientA.connect()
+        let (welcomeA, authA) = try clientA.handshake(clientName: "iPad-Pro", token: "TAKEOVER99")
+        XCTAssertTrue(welcomeA.caps.contains(.sessionTakeover))
+        XCTAssertTrue(welcomeA.caps.contains(.curtain))
+        XCTAssertTrue(authA.ok)
+        let dcA = try clientA.nextFrame()
+        XCTAssertEqual(dcA.type, MessageType.displayChanged.rawValue)
+
+        // 2. Unauthenticated Client B (wrong token) MUST fail auth WITHOUT displacing Client A.
+        let clientB = try TestMYCClient(port: boundPort)
+        defer { clientB.close() }
+        try clientB.connect()
+        let (_, authB) = try clientB.handshake(clientName: "Intruder", token: "WRONG-TOKEN")
+        XCTAssertFalse(authB.ok)
+        XCTAssertEqual(authB.reason, "invalid token")
+
+        // Verify Client A is still alive by exchanging Ping -> Pong.
+        try clientA.send(Ping(timestampNs: 777))
+        let pongA = try clientA.nextFrame()
+        XCTAssertEqual(pongA.type, MessageType.pong.rawValue)
+        XCTAssertEqual(try Pong.decodePayload(pongA.payload).timestampNs, 777)
+
+        // 3. Authenticated Client C connects using a fresh 6-digit one-time pairing code and takes over.
+        let otc = server.generateOneTimeCode()
+        XCTAssertEqual(otc.code.count, 6)
+
+        let clientC = try TestMYCClient(port: boundPort)
+        defer { clientC.close() }
+        try clientC.connect()
+        let (_, authC) = try clientC.handshake(clientName: "MacBook-Air", token: otc.code)
+        XCTAssertTrue(authC.ok)
+        let dcC = try clientC.nextFrame()
+        XCTAssertEqual(dcC.type, MessageType.displayChanged.rawValue)
+
+        // Client A must receive SessionTakenOver(byClientName: "MacBook-Air").
+        let takenOverFrame = try clientA.nextFrame()
+        XCTAssertEqual(takenOverFrame.type, MessageType.sessionTakenOver.rawValue)
+        let takenOver = try SessionTakenOver.decodePayload(takenOverFrame.payload)
+        XCTAssertEqual(takenOver.byClientName, "MacBook-Air")
+
+        // Takeover must NOT have triggered lockOnDisconnect!
+        Thread.sleep(forTimeInterval: 0.15)
+        XCTAssertEqual(lockQueue.sync { lockCallCount }, 0)
+
+        // 4. Final disconnect of Client C MUST trigger lockOnDisconnect once.
+        clientC.close()
+        let lockDeadline = Date().addingTimeInterval(3.0)
+        while Date() < lockDeadline && lockQueue.sync(execute: { lockCallCount }) == 0 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(lockQueue.sync { lockCallCount }, 1)
     }
 }

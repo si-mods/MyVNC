@@ -79,6 +79,8 @@ type tab struct {
 	mdpOfferInfo         *companion.ProbeInfo // probe metadata for mdpOfferAddr
 	mdpOfferTarget       viewer.Target        // parsed target of this tab for upgrading
 	mdpOfferDismiss      bool                 // user dismissed the in-session MDP upgrade prompt
+	takenOverBy          string               // non-empty when another authenticated device took over this MDP session
+	ardConflictNote      string               // non-empty when host reports Apple High Performance Screen Sharing conflict
 
 	// An embedded Remote Desktop session, if one runs.
 	rdp        *win32.RDP
@@ -235,6 +237,8 @@ func (a *app) leave(t *tab) {
 func (a *app) retry(t *tab) {
 	t.errText = ""
 	t.errKind = errKindNone
+	t.takenOverBy = ""
+	t.ardConflictNote = ""
 	a.connectTo(t, t.target, t.addr != "")
 }
 

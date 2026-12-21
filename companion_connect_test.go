@@ -3,7 +3,10 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"image"
 	"net"
@@ -674,5 +677,238 @@ func TestBridgeLockedToARDDisablesHighPerformanceVirtualDisplayAndGuardsBounce(t
 	})
 	if tabRef.sess == nil || tabRef.sess.IsCompanion() {
 		t.Fatal("expected tab to stay calmly on ARD while auto-upgrade is paused")
+	}
+}
+
+func TestCompanionTakenOverShowsUseHereWithoutAutoReconnect(t *testing.T) {
+	cert, _, err := companion.GenerateSelfSignedCert("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &testCompanionServer{certDER: cert.Certificate[0]}
+	srv, err := companion.NewServer(companion.ServerConfig{
+		TLSConfig:     companion.ServerTLSConfig(cert),
+		Token:         "takeover-tok",
+		SingleSession: true,
+		Welcome: companion.Welcome{
+			Caps:      companion.CapH264 | companion.CapHEVC | companion.CapSessionTakeover,
+			PixelW:    1280,
+			PixelH:    800,
+			RefreshHz: 120,
+			HostName:  "StudioMac",
+		},
+		Handler: h,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	go srv.Serve(ln)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	a.cfg.Reconnect = true
+	if err := a.known.AddCert(addr, cert.Certificate[0]); err != nil {
+		t.Fatal(err)
+	}
+	a.saveCredential(addr, credCompanion, credential{Pass: "takeover-tok"})
+
+	a.open("mdp://" + addr)
+	a.until("initial companion connected", func() bool {
+		return a.active != nil && a.active.sess != nil && a.active.sess.IsCompanion()
+	})
+	tb := a.active
+	tb.sess.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 16, 16)))
+	a.tt.Frame()
+
+	// Another authenticated device connects and takes over the session.
+	other, err := companion.Dial(context.Background(), addr, companion.Options{
+		ClientName: "MacBook-Pro",
+		Token:      "takeover-tok",
+		VerifyCertificate: func([]*x509.Certificate, error) error {
+			return nil
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("second device dial: %v", err)
+	}
+	defer other.Close()
+
+	a.until("session taken over state shown", func() bool {
+		return tb.sess == nil && tb.takenOverBy == "MacBook-Pro"
+	})
+	if tb.rc.active {
+		t.Fatal("taken-over session must NOT start auto-reconnect")
+	}
+	a.tt.Frame()
+	texts := strings.Join(a.tt.Texts(), "|")
+	if !strings.Contains(texts, "Taken over by MacBook-Pro") || !strings.Contains(texts, "Use Here") {
+		t.Fatalf("missing taken-over overlay copy; texts=%q", texts)
+	}
+
+	// Clicking "Use Here" takes control back without auto-reconnect interference.
+	if err := a.tt.Click("Use Here"); err != nil {
+		t.Fatalf("click Use Here: %v", err)
+	}
+	a.tt.Frame()
+	a.until("reclaimed session via Use Here", func() bool {
+		return tb.sess != nil && tb.sess.IsCompanion() && tb.takenOverBy == ""
+	})
+	a.disconnect()
+}
+
+func TestCompanionARDConflictNoticeShown(t *testing.T) {
+	cert, _, err := companion.GenerateSelfSignedCert("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &testCompanionServer{certDER: cert.Certificate[0]}
+	srv, err := companion.NewServer(companion.ServerConfig{
+		TLSConfig: companion.ServerTLSConfig(cert),
+		Token:     "conflict-tok",
+		Welcome: companion.Welcome{
+			Caps:      companion.CapH264 | companion.CapHEVC | companion.CapARDConflict,
+			PixelW:    1280,
+			PixelH:    800,
+			RefreshHz: 60,
+			HostName:  "StudioMac",
+		},
+		Handler: h,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	go srv.Serve(ln)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	if err := a.known.AddCert(addr, cert.Certificate[0]); err != nil {
+		t.Fatal(err)
+	}
+	a.saveCredential(addr, credCompanion, credential{Pass: "conflict-tok"})
+
+	a.open("mdp://" + addr)
+	a.until("companion connected with ARD conflict cap", func() bool {
+		return a.active != nil && a.active.sess != nil && a.active.sess.IsCompanion()
+	})
+	tb := a.active
+	if tb.ardConflictNote != locales.MdpArdConflictNotice() {
+		t.Fatalf("ardConflictNote = %q, want %q", tb.ardConflictNote, locales.MdpArdConflictNotice())
+	}
+
+	tb.sess.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 16, 16)))
+	a.tt.Frame()
+	if !strings.Contains(strings.Join(a.tt.Texts(), "|"), locales.MdpArdConflictNotice()) {
+		t.Fatalf("session view missing ARD conflict notice; texts=%q", a.tt.Texts())
+	}
+	if err := a.tt.Click("Dismiss"); err != nil {
+		t.Fatalf("click Dismiss: %v", err)
+	}
+	a.tt.Frame()
+	if tb.ardConflictNote != "" {
+		t.Fatalf("expected ardConflictNote cleared after Dismiss, got %q", tb.ardConflictNote)
+	}
+	a.disconnect()
+}
+
+func TestCompanionPairingCooldownAndLockoutError(t *testing.T) {
+	startRejectingServer := func(reason string) (string, []byte) {
+		cert, _, err := companion.GenerateSelfSignedCert("127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tlsCfg := companion.ServerTLSConfig(cert)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+
+		go func() {
+			for {
+				raw, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(c net.Conn) {
+					defer c.Close()
+					tc := tls.Server(c, tlsCfg)
+					if err := tc.Handshake(); err != nil {
+						return
+					}
+					br := bufio.NewReader(tc)
+					if _, err := companion.ReadFrame(br); err != nil {
+						return
+					}
+					wp, _ := companion.MarshalWelcome(companion.Welcome{
+						Version:  companion.ProtocolVersion,
+						HostName: "StudioMac",
+					})
+					_ = companion.WriteFrame(tc, companion.MsgWelcome, 0, wp)
+					if _, err := companion.ReadFrame(br); err != nil {
+						return
+					}
+					rp, _ := companion.MarshalAuthResult(companion.AuthResult{
+						OK:     false,
+						Reason: reason,
+					})
+					_ = companion.WriteFrame(tc, companion.MsgAuthResult, 0, rp)
+				}(raw)
+			}
+		}()
+		return ln.Addr().String(), cert.Certificate[0]
+	}
+
+	// 1. Pairing cooldown surfaces localized cooldown message without re-prompting.
+	cdAddr, cdCert := startRejectingServer("pairing_cooldown: retry in 30s")
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	if err := a.known.AddCert(cdAddr, cdCert); err != nil {
+		t.Fatal(err)
+	}
+	a.saveCredential(cdAddr, credCompanion, credential{Pass: "wrong-code"})
+	a.open("mdp://" + cdAddr)
+	a.until("pairing cooldown error shown", func() bool {
+		return a.active != nil && a.active.failed() && a.active.errText != ""
+	})
+	if a.active.authOpen {
+		t.Fatal("pairing cooldown must not re-open password prompt")
+	}
+	if a.active.errKind != errKindAuth {
+		t.Errorf("cooldown errKind = %v, want errKindAuth", a.active.errKind)
+	}
+	if !strings.Contains(a.active.errText, "retry in 30s") {
+		t.Errorf("cooldown errText = %q, want detail 'retry in 30s'", a.active.errText)
+	}
+
+	// 2. Pairing lockout surfaces localized lockout message without re-prompting.
+	lkAddr, lkCert := startRejectingServer("pairing_locked: too many failed attempts")
+	if err := a.known.AddCert(lkAddr, lkCert); err != nil {
+		t.Fatal(err)
+	}
+	a.saveCredential(lkAddr, credCompanion, credential{Pass: "wrong-code"})
+	a.open("mdp://" + lkAddr)
+	a.until("pairing lockout error shown", func() bool {
+		return a.active != nil && a.active.failed() && a.active.errText != ""
+	})
+	if a.active.authOpen {
+		t.Fatal("pairing lockout must not re-open password prompt")
+	}
+	if a.active.errKind != errKindAuth {
+		t.Errorf("lockout errKind = %v, want errKindAuth", a.active.errKind)
+	}
+	if a.active.errText != locales.CompanionPairingLocked() {
+		t.Errorf("lockout errText = %q, want %q", a.active.errText, locales.CompanionPairingLocked())
 	}
 }

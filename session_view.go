@@ -201,11 +201,34 @@ func (a *app) failedView(t *tab) {
 			type shown struct {
 				kind        connErrorKind
 				text        string
+				takenOverBy string
 				retry, edit bool
 			}
 			keyed(a, func() shown {
-				return shown{t.errKind, t.errText, t.target != "", t.server != "" && slices.Contains(a.cfg.Servers, t.server)}
+				return shown{t.errKind, t.errText, t.takenOverBy, t.target != "", t.server != "" && slices.Contains(a.cfg.Servers, t.server)}
 			}, func(sh shown) {
+				if sh.takenOverBy != "" {
+					var actions []noticeAction
+					if sh.retry {
+						actions = append(actions, noticeAction{
+							Label:   locales.SessionUseHere(),
+							Primary: true,
+							OnClick: a.on(func() { a.retry(t) }),
+						})
+					}
+					actions = append(actions, noticeAction{
+						Label:   locales.Close(),
+						OnClick: a.on(func() { a.closeTab(t) }),
+					})
+					calmNoticeCard(
+						toneAccent,
+						"monitor-play",
+						locales.SessionTakenOverTitle(sh.takenOverBy),
+						locales.SessionTakenOverDetail(),
+						actions...,
+					).Style(s.Width(func() float32 { return min(440, size.Get().Width-32) }))
+					return
+				}
 				glyph, title, hint := errorCopy(sh.kind)
 				detail := hint + " " + locales.ErrReassurance()
 				if sh.text != "" {
@@ -279,7 +302,20 @@ func (a *app) sessionView(t *tab) {
 							banner(k, k.warn, a.str(func() string { return t.hpNote }), locales.Dismiss(), a.on(func() { t.hpNote = "" }))
 						})
 					})
-					a.show(func() bool { return t.hpNote == "" && t.mdpOfferAddr != "" && !t.mdpOfferDismiss }, func() {
+					a.show(func() bool { return t.hpNote == "" && t.ardConflictNote != "" }, func() {
+						top := float32(8)
+						if full {
+							top += pillH
+						}
+						var el ui.Element
+						ui.Box().Style(s.Position(s.Absolute), s.Top(top), s.Left(16), s.Width(func() float32 { return max(size.Get().Width-32, 0) })).
+							Ref(&el).Draw(trackRect(&el, &a.hpBannerRect, func() { c.Post(a.bump) })).Children(func() {
+							banner(k, k.warn, a.str(func() string { return t.ardConflictNote }), locales.Dismiss(), a.on(func() { t.ardConflictNote = "" }))
+						})
+					})
+					a.show(func() bool {
+						return t.hpNote == "" && t.ardConflictNote == "" && t.mdpOfferAddr != "" && !t.mdpOfferDismiss
+					}, func() {
 						top := float32(8)
 						if full {
 							top += pillH

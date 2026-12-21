@@ -6126,3 +6126,523 @@ func MdpUpgradeLater() string {
 func (msgs Messages) MdpUpgradeLater() string {
 	return Catalog.Format(msgs.locale, "mdpUpgradeLater", nil)
 }
+
+// SessionTakenOverTitle says "Taken over by {device}"
+// in the language the app shows.
+//
+// Calm notice title when another authenticated device takes over the active
+// MDP session.
+func SessionTakenOverTitle(device string) string {
+	return i18n.Say(func(l string) string { return In(l).SessionTakenOverTitle(device) })
+}
+
+// SessionTakenOverTitle says "Taken over by {device}"
+// in the language of msgs.
+//
+// Calm notice title when another authenticated device takes over the active
+// MDP session.
+func (msgs Messages) SessionTakenOverTitle(device string) string {
+	return Catalog.Format(msgs.locale, "sessionTakenOverTitle", map[string]any{"device": device})
+}
+
+// SessionTakenOverDetail says "Another device connected to this Mac. Click Use Here to take control back."
+// in the language the app shows.
+//
+// Calm notice detail explaining session takeover and how to reclaim
+// control.
+func SessionTakenOverDetail() string {
+	return i18n.Say(func(l string) string { return In(l).SessionTakenOverDetail() })
+}
+
+// SessionTakenOverDetail says "Another device connected to this Mac. Click Use Here to take control back."
+// in the language of msgs.
+//
+// Calm notice detail explaining session takeover and how to reclaim
+// control.
+func (msgs Messages) SessionTakenOverDetail() string {
+	return Catalog.Format(msgs.locale, "sessionTakenOverDetail", nil)
+}
+
+// SessionUseHere says "Use Here"
+// in the language the app shows.
+//
+// Primary button on the session takeover notice to reconnect and reclaim
+// the Mac.
+func SessionUseHere() string {
+	return i18n.Say(func(l string) string { return In(l).SessionUseHere() })
+}
+
+// SessionUseHere says "Use Here"
+// in the language of msgs.
+//
+// Primary button on the session takeover notice to reconnect and reclaim
+// the Mac.
+func (msgs Messages) SessionUseHere() string {
+	return Catalog.Format(msgs.locale, "sessionUseHere", nil)
+}
+
+// TakenOverAnotherDevice says "another device"
+// in the language the app shows.
+//
+// Fallback device name when the taking-over client did not advertise a
+// name.
+func TakenOverAnotherDevice() string {
+	return i18n.Say(func(l string) string { return In(l).TakenOverAnotherDevice() })
+}
+
+// TakenOverAnotherDevice says "another device"
+// in the language of msgs.
+//
+// Fallback device name when the taking-over client did not advertise a
+// name.
+func (msgs Messages) TakenOverAnotherDevice() string {
+	return Catalog.Format(msgs.locale, "takenOverAnotherDevice", nil)
+}
+
+// MdpArdConflictNotice says "Apple High Performance Screen Sharing is currently active on this Mac and may hold its displays. End that Screen Shar…"
+// in the language the app shows.
+//
+// Calm notice shown when the Mac Companion host detects an Apple High
+// Performance Screen Sharing virtual display conflict.
+func MdpArdConflictNotice() string {
+	return i18n.Say(func(l string) string { return In(l).MdpArdConflictNotice() })
+}
+
+// MdpArdConflictNotice says "Apple High Performance Screen Sharing is currently active on this Mac and may hold its displays. End that Screen Shar…"
+// in the language of msgs.
+//
+// Calm notice shown when the Mac Companion host detects an Apple High
+// Performance Screen Sharing virtual display conflict.
+func (msgs Messages) MdpArdConflictNotice() string {
+	return Catalog.Format(msgs.locale, "mdpArdConflictNotice", nil)
+}
+
+// CompanionPairingCooldown says "Too many failed pairing attempts. Wait a moment and try again."
+// in the language the app shows.
+//
+// Error shown when the Mac host temporarily throttles pairing attempts.
+func CompanionPairingCooldown() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionPairingCooldown() })
+}
+
+// CompanionPairingCooldown says "Too many failed pairing attempts. Wait a moment and try again."
+// in the language of msgs.
+//
+// Error shown when the Mac host temporarily throttles pairing attempts.
+func (msgs Messages) CompanionPairingCooldown() string {
+	return Catalog.Format(msgs.locale, "companionPairingCooldown", nil)
+}
+
+// CompanionPairingCooldownDetail says "Pairing temporarily paused: {detail}"
+// in the language the app shows.
+//
+// Error shown with host detail when pairing is in cooldown.
+func CompanionPairingCooldownDetail(detail string) string {
+	return i18n.Say(func(l string) string { return In(l).CompanionPairingCooldownDetail(detail) })
+}
+
+// CompanionPairingCooldownDetail says "Pairing temporarily paused: {detail}"
+// in the language of msgs.
+//
+// Error shown with host detail when pairing is in cooldown.
+func (msgs Messages) CompanionPairingCooldownDetail(detail string) string {
+	return Catalog.Format(msgs.locale, "companionPairingCooldownDetail", map[string]any{"detail": detail})
+}
+
+// CompanionPairingLocked says "Pairing is locked on this Mac after too many failed attempts. Open Settings → Share This Mac on the host Mac and cl…"
+// in the language the app shows.
+//
+// Error shown when the Mac host locked pairing after repeated wrong
+// attempts.
+func CompanionPairingLocked() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionPairingLocked() })
+}
+
+// CompanionPairingLocked says "Pairing is locked on this Mac after too many failed attempts. Open Settings → Share This Mac on the host Mac and cl…"
+// in the language of msgs.
+//
+// Error shown when the Mac host locked pairing after repeated wrong
+// attempts.
+func (msgs Messages) CompanionPairingLocked() string {
+	return Catalog.Format(msgs.locale, "companionPairingLocked", nil)
+}
+
+// MacHostArdConflictTitle says "Apple Screen Sharing conflict detected"
+// in the language the app shows.
+//
+// Status warning headline in Share This Mac settings when Apple Screen
+// Sharing High Performance is active.
+func MacHostArdConflictTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostArdConflictTitle() })
+}
+
+// MacHostArdConflictTitle says "Apple Screen Sharing conflict detected"
+// in the language of msgs.
+//
+// Status warning headline in Share This Mac settings when Apple Screen
+// Sharing High Performance is active.
+func (msgs Messages) MacHostArdConflictTitle() string {
+	return Catalog.Format(msgs.locale, "macHostArdConflictTitle", nil)
+}
+
+// MacHostPermissionsReady says "Permissions ready"
+// in the language the app shows.
+//
+// Status card headline in Share This Mac when Screen Recording and
+// Accessibility are both granted.
+func MacHostPermissionsReady() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPermissionsReady() })
+}
+
+// MacHostPermissionsReady says "Permissions ready"
+// in the language of msgs.
+//
+// Status card headline in Share This Mac when Screen Recording and
+// Accessibility are both granted.
+func (msgs Messages) MacHostPermissionsReady() string {
+	return Catalog.Format(msgs.locale, "macHostPermissionsReady", nil)
+}
+
+// MacHostPermScreenRecording says "Screen Recording"
+// in the language the app shows.
+//
+// Permission checklist label for macOS Screen Recording.
+func MacHostPermScreenRecording() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPermScreenRecording() })
+}
+
+// MacHostPermScreenRecording says "Screen Recording"
+// in the language of msgs.
+//
+// Permission checklist label for macOS Screen Recording.
+func (msgs Messages) MacHostPermScreenRecording() string {
+	return Catalog.Format(msgs.locale, "macHostPermScreenRecording", nil)
+}
+
+// MacHostPermAccessibility says "Accessibility"
+// in the language the app shows.
+//
+// Permission checklist label for macOS Accessibility.
+func MacHostPermAccessibility() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPermAccessibility() })
+}
+
+// MacHostPermAccessibility says "Accessibility"
+// in the language of msgs.
+//
+// Permission checklist label for macOS Accessibility.
+func (msgs Messages) MacHostPermAccessibility() string {
+	return Catalog.Format(msgs.locale, "macHostPermAccessibility", nil)
+}
+
+// MacHostPermGranted says "Granted"
+// in the language the app shows.
+//
+// Permission checklist status badge when granted.
+func MacHostPermGranted() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPermGranted() })
+}
+
+// MacHostPermGranted says "Granted"
+// in the language of msgs.
+//
+// Permission checklist status badge when granted.
+func (msgs Messages) MacHostPermGranted() string {
+	return Catalog.Format(msgs.locale, "macHostPermGranted", nil)
+}
+
+// MacHostPermMissing says "Required"
+// in the language the app shows.
+//
+// Permission checklist status badge when missing.
+func MacHostPermMissing() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPermMissing() })
+}
+
+// MacHostPermMissing says "Required"
+// in the language of msgs.
+//
+// Permission checklist status badge when missing.
+func (msgs Messages) MacHostPermMissing() string {
+	return Catalog.Format(msgs.locale, "macHostPermMissing", nil)
+}
+
+// MacHostLaunchAtLogin says "Launch at login & keep running"
+// in the language the app shows.
+//
+// Toggle to register a macOS LaunchAgent so MyVNC host starts at login and
+// restarts after a crash.
+func MacHostLaunchAtLogin() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostLaunchAtLogin() })
+}
+
+// MacHostLaunchAtLogin says "Launch at login & keep running"
+// in the language of msgs.
+//
+// Toggle to register a macOS LaunchAgent so MyVNC host starts at login and
+// restarts after a crash.
+func (msgs Messages) MacHostLaunchAtLogin() string {
+	return Catalog.Format(msgs.locale, "macHostLaunchAtLogin", nil)
+}
+
+// MacHostLaunchAtLoginHint says "Register a macOS LaunchAgent so this Mac stays reachable after sign-in and restarts automatically after a crash."
+// in the language the app shows.
+//
+// Hint under the Launch at login toggle.
+func MacHostLaunchAtLoginHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostLaunchAtLoginHint() })
+}
+
+// MacHostLaunchAtLoginHint says "Register a macOS LaunchAgent so this Mac stays reachable after sign-in and restarts automatically after a crash."
+// in the language of msgs.
+//
+// Hint under the Launch at login toggle.
+func (msgs Messages) MacHostLaunchAtLoginHint() string {
+	return Catalog.Format(msgs.locale, "macHostLaunchAtLoginHint", nil)
+}
+
+// MacHostLidAwake says "Keep awake with lid closed"
+// in the language the app shows.
+//
+// Toggle to keep clamshell MacBooks awake during active MDP sessions.
+func MacHostLidAwake() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostLidAwake() })
+}
+
+// MacHostLidAwake says "Keep awake with lid closed"
+// in the language of msgs.
+//
+// Toggle to keep clamshell MacBooks awake during active MDP sessions.
+func (msgs Messages) MacHostLidAwake() string {
+	return Catalog.Format(msgs.locale, "macHostLidAwake", nil)
+}
+
+// MacHostLidAwakeHint says "Prevent clamshell MacBooks from sleeping while a remote MDP session is active."
+// in the language the app shows.
+//
+// Hint under the Keep awake with lid closed toggle.
+func MacHostLidAwakeHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostLidAwakeHint() })
+}
+
+// MacHostLidAwakeHint says "Prevent clamshell MacBooks from sleeping while a remote MDP session is active."
+// in the language of msgs.
+//
+// Hint under the Keep awake with lid closed toggle.
+func (msgs Messages) MacHostLidAwakeHint() string {
+	return Catalog.Format(msgs.locale, "macHostLidAwakeHint", nil)
+}
+
+// MacHostCurtain says "Privacy curtain"
+// in the language the app shows.
+//
+// Toggle to cover physical Mac displays with a black curtain during remote
+// MDP sessions.
+func MacHostCurtain() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostCurtain() })
+}
+
+// MacHostCurtain says "Privacy curtain"
+// in the language of msgs.
+//
+// Toggle to cover physical Mac displays with a black curtain during remote
+// MDP sessions.
+func (msgs Messages) MacHostCurtain() string {
+	return Catalog.Format(msgs.locale, "macHostCurtain", nil)
+}
+
+// MacHostCurtainHint says "Cover physical displays with a black curtain during remote sessions while keeping capture clear."
+// in the language the app shows.
+//
+// Hint under the Privacy curtain toggle.
+func MacHostCurtainHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostCurtainHint() })
+}
+
+// MacHostCurtainHint says "Cover physical displays with a black curtain during remote sessions while keeping capture clear."
+// in the language of msgs.
+//
+// Hint under the Privacy curtain toggle.
+func (msgs Messages) MacHostCurtainHint() string {
+	return Catalog.Format(msgs.locale, "macHostCurtainHint", nil)
+}
+
+// MacHostLockOnDisconnect says "Lock Mac on disconnect"
+// in the language the app shows.
+//
+// Toggle to lock the Mac screen automatically when the final remote MDP
+// session disconnects.
+func MacHostLockOnDisconnect() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostLockOnDisconnect() })
+}
+
+// MacHostLockOnDisconnect says "Lock Mac on disconnect"
+// in the language of msgs.
+//
+// Toggle to lock the Mac screen automatically when the final remote MDP
+// session disconnects.
+func (msgs Messages) MacHostLockOnDisconnect() string {
+	return Catalog.Format(msgs.locale, "macHostLockOnDisconnect", nil)
+}
+
+// MacHostLockOnDisconnectHint says "Lock this Mac automatically when the final remote session disconnects (skipped during device takeover)."
+// in the language the app shows.
+//
+// Hint under the Lock Mac on disconnect toggle.
+func MacHostLockOnDisconnectHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostLockOnDisconnectHint() })
+}
+
+// MacHostLockOnDisconnectHint says "Lock this Mac automatically when the final remote session disconnects (skipped during device takeover)."
+// in the language of msgs.
+//
+// Hint under the Lock Mac on disconnect toggle.
+func (msgs Messages) MacHostLockOnDisconnectHint() string {
+	return Catalog.Format(msgs.locale, "macHostLockOnDisconnectHint", nil)
+}
+
+// MacHostAdaptiveFPS says "Adaptive FPS & crisp still frame"
+// in the language the app shows.
+//
+// Toggle for adaptive idle frame rate pacing and crisp settled keyframes.
+func MacHostAdaptiveFPS() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostAdaptiveFPS() })
+}
+
+// MacHostAdaptiveFPS says "Adaptive FPS & crisp still frame"
+// in the language of msgs.
+//
+// Toggle for adaptive idle frame rate pacing and crisp settled keyframes.
+func (msgs Messages) MacHostAdaptiveFPS() string {
+	return Catalog.Format(msgs.locale, "macHostAdaptiveFPS", nil)
+}
+
+// MacHostAdaptiveFPSHint says "Step down to 30 fps when idle and send a sharp bitrate-boosted keyframe once motion settles."
+// in the language the app shows.
+//
+// Hint under the Adaptive FPS toggle.
+func MacHostAdaptiveFPSHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostAdaptiveFPSHint() })
+}
+
+// MacHostAdaptiveFPSHint says "Step down to 30 fps when idle and send a sharp bitrate-boosted keyframe once motion settles."
+// in the language of msgs.
+//
+// Hint under the Adaptive FPS toggle.
+func (msgs Messages) MacHostAdaptiveFPSHint() string {
+	return Catalog.Format(msgs.locale, "macHostAdaptiveFPSHint", nil)
+}
+
+// MacHostOneTimeCode says "One-time pairing code"
+// in the language the app shows.
+//
+// Label for the 6-digit single-use pairing code section.
+func MacHostOneTimeCode() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostOneTimeCode() })
+}
+
+// MacHostOneTimeCode says "One-time pairing code"
+// in the language of msgs.
+//
+// Label for the 6-digit single-use pairing code section.
+func (msgs Messages) MacHostOneTimeCode() string {
+	return Catalog.Format(msgs.locale, "macHostOneTimeCode", nil)
+}
+
+// MacHostOneTimeCodeHint says "Single-use 6-digit code valid for 2 minutes alongside your persistent pairing code."
+// in the language the app shows.
+//
+// Hint under the One-time pairing code section.
+func MacHostOneTimeCodeHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostOneTimeCodeHint() })
+}
+
+// MacHostOneTimeCodeHint says "Single-use 6-digit code valid for 2 minutes alongside your persistent pairing code."
+// in the language of msgs.
+//
+// Hint under the One-time pairing code section.
+func (msgs Messages) MacHostOneTimeCodeHint() string {
+	return Catalog.Format(msgs.locale, "macHostOneTimeCodeHint", nil)
+}
+
+// MacHostGenerateCode says "Generate 6-Digit Code"
+// in the language the app shows.
+//
+// Button to generate a fresh 6-digit one-time pairing code.
+func MacHostGenerateCode() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostGenerateCode() })
+}
+
+// MacHostGenerateCode says "Generate 6-Digit Code"
+// in the language of msgs.
+//
+// Button to generate a fresh 6-digit one-time pairing code.
+func (msgs Messages) MacHostGenerateCode() string {
+	return Catalog.Format(msgs.locale, "macHostGenerateCode", nil)
+}
+
+// MacHostCodeValidHint says "Valid for 2 minutes · single use"
+// in the language the app shows.
+//
+// Hint displayed beneath an active 6-digit one-time pairing code.
+func MacHostCodeValidHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostCodeValidHint() })
+}
+
+// MacHostCodeValidHint says "Valid for 2 minutes · single use"
+// in the language of msgs.
+//
+// Hint displayed beneath an active 6-digit one-time pairing code.
+func (msgs Messages) MacHostCodeValidHint() string {
+	return Catalog.Format(msgs.locale, "macHostCodeValidHint", nil)
+}
+
+// MacHostPairingLockedTitle says "Pairing is locked"
+// in the language the app shows.
+//
+// Warning headline when brute-force protection has locked pairing on this
+// Mac.
+func MacHostPairingLockedTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPairingLockedTitle() })
+}
+
+// MacHostPairingLockedTitle says "Pairing is locked"
+// in the language of msgs.
+//
+// Warning headline when brute-force protection has locked pairing on this
+// Mac.
+func (msgs Messages) MacHostPairingLockedTitle() string {
+	return Catalog.Format(msgs.locale, "macHostPairingLockedTitle", nil)
+}
+
+// MacHostPairingLockedDetail says "Too many incorrect pairing attempts were received. Reset lockout to allow new devices to pair."
+// in the language the app shows.
+//
+// Warning detail explaining how to reset pairing lockout.
+func MacHostPairingLockedDetail() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPairingLockedDetail() })
+}
+
+// MacHostPairingLockedDetail says "Too many incorrect pairing attempts were received. Reset lockout to allow new devices to pair."
+// in the language of msgs.
+//
+// Warning detail explaining how to reset pairing lockout.
+func (msgs Messages) MacHostPairingLockedDetail() string {
+	return Catalog.Format(msgs.locale, "macHostPairingLockedDetail", nil)
+}
+
+// MacHostResetLockout says "Reset Lockout"
+// in the language the app shows.
+//
+// Button to clear pairing brute-force lockout on the host Mac.
+func MacHostResetLockout() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostResetLockout() })
+}
+
+// MacHostResetLockout says "Reset Lockout"
+// in the language of msgs.
+//
+// Button to clear pairing brute-force lockout on the host Mac.
+func (msgs Messages) MacHostResetLockout() string {
+	return Catalog.Format(msgs.locale, "macHostResetLockout", nil)
+}

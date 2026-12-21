@@ -24,6 +24,8 @@ type fakeMacHostHandle struct {
 	stopped  chan struct{}
 	stopOnce sync.Once
 	wasStop  bool
+	onCmd    func(cmd string) error
+	cmds     []string
 	mu       sync.Mutex
 }
 
@@ -36,6 +38,16 @@ func newFakeMacHostHandle(r macHostReady) *fakeMacHostHandle {
 
 func (h *fakeMacHostHandle) Ready() macHostReady { return h.ready }
 func (h *fakeMacHostHandle) Wait() error         { <-h.stopped; return nil }
+func (h *fakeMacHostHandle) SendCommand(cmd string) error {
+	h.mu.Lock()
+	h.cmds = append(h.cmds, cmd)
+	fn := h.onCmd
+	h.mu.Unlock()
+	if fn != nil {
+		return fn(cmd)
+	}
+	return nil
+}
 func (h *fakeMacHostHandle) Stop() error {
 	h.stopOnce.Do(func() {
 		h.mu.Lock()
@@ -318,4 +330,192 @@ func TestMacHostRealBinaryHandshake(t *testing.T) {
 	if r2.Fingerprint != r1.Fingerprint {
 		t.Fatalf("fingerprint changed across restart: %q -> %q", r1.Fingerprint, r2.Fingerprint)
 	}
+}
+
+func TestSettingsMacHostYoseiControls(t *testing.T) {
+	a := newTestApp(t)
+	a.mh.supported = true
+
+	var (
+		mu             sync.Mutex
+		reqs           []macHostStartReq
+		installCount   int
+		uninstallCount int
+		activeOnEvent  func(macHostEvent)
+		lastHandle     *fakeMacHostHandle
+	)
+	a.mh.installAgent = func(string) error {
+		mu.Lock()
+		installCount++
+		mu.Unlock()
+		return nil
+	}
+	a.mh.uninstallAgent = func() error {
+		mu.Lock()
+		uninstallCount++
+		mu.Unlock()
+		return nil
+	}
+	a.mh.runner = func(ctx context.Context, req macHostStartReq) (macHostHandle, error) {
+		mu.Lock()
+		reqs = append(reqs, req)
+		activeOnEvent = req.OnEvent
+		h := newFakeMacHostHandle(macHostReady{
+			Event:           "ready",
+			Port:            req.Port,
+			Fingerprint:     "11:22:33:44:55:66:77:88",
+			VirtualDisplay:  req.VirtualDisplay,
+			Audio:           req.Audio,
+			ScreenRecording: true,
+			Accessibility:   true,
+			ARDConflict:     true,
+			LidAwake:        req.LidAwake,
+			Curtain:         req.Curtain,
+			AdaptiveFPS:     req.AdaptiveFPS,
+		})
+		h.onCmd = func(cmd string) error {
+			switch cmd {
+			case "generate_code":
+				if req.OnEvent != nil {
+					req.OnEvent(macHostEvent{
+						Event:            "one_time_code",
+						Code:             "482916",
+						ExpiresAt:        time.Now().Add(2 * time.Minute).Unix(),
+						RemainingSeconds: 120,
+					})
+				}
+			case "reset_lockout":
+				if req.OnEvent != nil {
+					req.OnEvent(macHostEvent{
+						Event:       "pairing_status",
+						IsLockedOut: false,
+					})
+				}
+			}
+			return nil
+		}
+		lastHandle = h
+		mu.Unlock()
+		return h, nil
+	}
+	t.Cleanup(func() { a.stopMacHost() })
+
+	// Tall test viewport so all Share This Mac cards are clickable without scrolling.
+	a.tt.Resize(1040, 1800)
+	a.tt.Frame()
+
+	for _, step := range []string{"Settings", "Share This Mac"} {
+		if err := a.tt.Click(step); err != nil {
+			t.Fatalf("click %q: %v; texts=%q", step, err, a.tt.Texts())
+		}
+		a.tt.Frame()
+	}
+
+	clickSwitch := func(label string) {
+		t.Helper()
+		r, ok := a.tt.Find(label)
+		if !ok {
+			t.Fatalf("missing switch %q; texts=%q", label, a.tt.Texts())
+		}
+		a.tt.ClickAt(ui.Point{X: r.X + r.W + 20, Y: r.Y + r.H/2})
+		a.tt.Frame()
+	}
+
+	// Enable host and verify ARD conflict notice + ready permissions checklist appear.
+	clickSwitch("Enable Mac Companion Host")
+	a.until("mac host running", func() bool { return a.mh.running })
+	a.tt.Frame()
+	texts := strings.Join(a.tt.Texts(), "|")
+	if !strings.Contains(texts, "Apple Screen Sharing conflict detected") {
+		t.Fatalf("expected ARD conflict badge/notice; texts=%q", texts)
+	}
+	if !strings.Contains(texts, "Permissions ready") {
+		t.Fatalf("expected guided permissions ready checklist; texts=%q", texts)
+	}
+
+	// Generate 6-digit one-time pairing code via stdin command and verify UI display.
+	if err := a.tt.Click("Generate 6-Digit Code"); err != nil {
+		t.Fatalf("click Generate 6-Digit Code: %v", err)
+	}
+	a.until("one-time code shown", func() bool { return a.mh.oneTimeCode == "482916" })
+	a.tt.Frame()
+	texts = strings.Join(a.tt.Texts(), "|")
+	if !strings.Contains(texts, "482916") || !strings.Contains(texts, "Valid for 2 minutes") {
+		t.Fatalf("one-time code display missing; texts=%q", texts)
+	}
+
+	// Simulate lockout event from helper, then click Reset Lockout.
+	mu.Lock()
+	evFn := activeOnEvent
+	mu.Unlock()
+	evFn(macHostEvent{Event: "pairing_status", IsLockedOut: true, ConsecutiveFailures: 10})
+	a.until("pairing lockout displayed", func() bool { return a.mh.pairingLockedOut })
+	a.tt.Frame()
+	if err := a.tt.Click("Reset Lockout"); err != nil {
+		t.Fatalf("click Reset Lockout: %v; texts=%q", err, a.tt.Texts())
+	}
+	a.until("pairing lockout cleared", func() bool { return !a.mh.pairingLockedOut })
+
+	// Toggle Launch at login ON then OFF -> invokes LaunchAgent install/uninstall hooks.
+	clickSwitch("Launch at login & keep running")
+	if !a.cfg.MacHostLaunchAtLogin {
+		t.Fatal("expected MacHostLaunchAtLogin=true")
+	}
+	clickSwitch("Launch at login & keep running")
+	if a.cfg.MacHostLaunchAtLogin {
+		t.Fatal("expected MacHostLaunchAtLogin=false")
+	}
+	mu.Lock()
+	gotInst, gotUninst := installCount, uninstallCount
+	mu.Unlock()
+	if gotInst != 1 || gotUninst != 1 {
+		t.Fatalf("LaunchAgent hooks: install=%d uninstall=%d, want 1/1", gotInst, gotUninst)
+	}
+
+	// Toggle LidAwake, Privacy Curtain, Lock on Disconnect, and Adaptive FPS (off).
+	clickSwitch("Keep awake with lid closed")
+	a.until("restarted with lid awake", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(reqs) > 0 && reqs[len(reqs)-1].LidAwake
+	})
+	clickSwitch("Privacy curtain")
+	a.until("restarted with curtain", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(reqs) > 0 && reqs[len(reqs)-1].Curtain
+	})
+	clickSwitch("Lock Mac on disconnect")
+	a.until("restarted with lock on disconnect", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(reqs) > 0 && reqs[len(reqs)-1].LockOnDisconnect
+	})
+	clickSwitch("Adaptive FPS & crisp still frame")
+	a.until("restarted with adaptive FPS disabled", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(reqs) > 0 && !reqs[len(reqs)-1].AdaptiveFPS
+	})
+
+	// Verify config persisted cleanly to disk.
+	saved, err := viewer.LoadConfig(filepath.Join(a.dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !saved.MacHostLidAwake || !saved.MacHostCurtain || !saved.MacHostLockOnDisconnect || saved.EffectiveMacHostAdaptiveFPS() {
+		t.Fatalf("saved config mismatch: lid=%v curtain=%v lock=%v adaptive=%v",
+			saved.MacHostLidAwake, saved.MacHostCurtain, saved.MacHostLockOnDisconnect, saved.EffectiveMacHostAdaptiveFPS())
+	}
+
+	// Verify --background-host flag is accepted cleanly by CLI parsing.
+	rest, bg := takeBackgroundHostArg([]string{"--background-host", "-verbose"})
+	if !bg || len(rest) != 1 || rest[0] != "-verbose" {
+		t.Fatalf("takeBackgroundHostArg = (%v, %v), want ([-verbose], true)", rest, bg)
+	}
+	if srv, err := a.parseArgs([]string{"--background-host"}); err != nil || srv != "" {
+		t.Fatalf("parseArgs(--background-host) = (%q, %v), want (\"\", nil)", srv, err)
+	}
+
+	_ = lastHandle
 }
