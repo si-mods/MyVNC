@@ -3,6 +3,16 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.10.0
+
+- Yosei-parity macOS MDP host & multi-device takeover UX upgrades (#150):
+  - **Clamshell lid-awake power helper (`myvnc-power-helper`)**: optional `SMAppService.daemon` helper (`simods.myvnc.power`) with crash-safe `pmset disablesleep` marker recovery and graceful fallback to IOKit `IOPMAssertion` when not installed.
+  - **Physical display privacy curtain & lock-on-disconnect**: borderless full-screen privacy curtains on physical displays excluded from `ScreenCaptureKit` capture (`CapCurtain`, `--curtain`), plus optional automatic Mac lock when disconnecting (`--lock-on-disconnect`).
+  - **macOS LaunchAgent auto-start**: start the Mac host automatically at login (`MacHostLaunchAtLogin`) using headless `--background-host` mode.
+  - **Apple Screen Sharing High Performance conflict detection**: detects when `screensharingd` High Performance virtual displays are holding screens (`CapARDConflict`), surfacing a calm guidance notice in both **Settings → Share This Mac** and active sessions.
+  - **Adaptive frame pacing & crisp settled keyframes**: dynamically scales capture FPS across active (up to 120 fps), idle (30 fps), and deep-idle (15 fps), restores max FPS immediately on input, and emits a single bitrate-boosted crisp keyframe after 350 ms of stillness (`--no-adaptive-fps` opt-out).
+  - **6-digit one-time pairing codes, brute-force lockout & seamless multi-device takeover**: on-demand single-use 6-digit pairing codes (2-minute expiry) alongside persistent tokens, 3-failure 30 s cooldown (`pairing_cooldown:`) and 10-failure lockout (`pairing_locked:`) with one-click reset, and authenticated multi-device takeover (`CapSessionTakeover`, `MsgSessionTakenOver`) showing **Taken over by \<device\>** with a **Use Here** action and no auto-reconnect loop.
+
 ## 0.9.3
 
 - First-principles fix for ARD ↔ MDP lock-bounce loop on clamshell & locked Macs (#148):
