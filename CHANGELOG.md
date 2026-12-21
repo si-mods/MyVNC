@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.9.1
+
+- MDP (`mdp://`) custom protocol & in-session ARD upgrade prompt: renamed the custom high-speed protocol URL scheme from `companion://` to `mdp://` (MyVNC Display Protocol, Home badge `MDP`, security label `MDP · TLS 1.3`, removing the legacy `companion://` scheme). Active VNC/ARD sessions now probe for an unlocked MDP host in the background and display a calm in-session upgrade banner and session menu action (**Upgrade to MDP**) to switch seamlessly (#142).
+- macOS Lock Screen detection & automatic ARD unlock bridge: `myvnc-host` now advertises `CapScreenLocked` when `CGSSessionScreenIsLocked` is active and tears down cleanly if `ScreenCaptureKit` is interrupted by locking mid-session. Connecting to a locked Mac via `mdp://` or automatic upgrade now bridges automatically to macOS Screen Sharing (port `5900`) so the macOS login password input box appears immediately, then switches back to MDP automatically once unlocked (or explains clearly if Screen Sharing is disabled). Also persists the host name on MDP computer cards, clears stale `Never` status after connecting, and forwards `myvnc-host` logs into `myvnc.log` (#141).
+
 ## 0.9.0
 
 - Out-of-the-box macOS Companion Host (`MyVNC.app` custom protocol): `myvnc-host` is now bundled and Developer-ID signed inside `MyVNC.app/Contents/Resources/myvnc-host` with Local Network, Bonjour (`_myvnc-host._tcp`), and Screen Capture metadata. Added **Settings → Share This Mac** and a Home quick-access status card to start/stop the native `MYC1` TLS 1.3 host with zero CLI, persistent self-signed TLS identity (stable TOFU SHA-256 fingerprint across restarts), Keychain-backed pairing code (Show / Copy / Regenerate), codec/FPS/virtual-display/audio/port controls, macOS Screen Recording & Accessibility permission guidance, and automatic helper teardown on app exit (#139).
