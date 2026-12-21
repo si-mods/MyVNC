@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.9.2
+
+- macOS `myvnc-host` ephemeral keychain fix: disabled macOS's default 5-minute idle and sleep auto-lock on the helper's ephemeral TLS keychain (`SecKeychainSetSettings`), disabled headless keychain UI prompts (`SecKeychainSetUserInteractionAllowed(false)`), and added silent keep-unlocked recovery so incoming MDP TLS 1.3 handshakes no longer stall with a modal keychain password prompt or fail with `-9858` after 5 minutes (#145).
+- WireGuard / VPN MDP probe timeout fix: widened initial auto-upgrade probe timeout from `250ms` to `750ms`, switched background unlock and in-session MDP upgrade offer watchers to `1500ms`, and added a 1-second initial upgrade offer probe so active ARD/VNC sessions over VPN reliably display the **Upgrade to MDP** banner (#145).
+
 ## 0.9.1
 
 - MDP (`mdp://`) custom protocol & in-session ARD upgrade prompt: renamed the custom high-speed protocol URL scheme from `companion://` to `mdp://` (MyVNC Display Protocol, Home badge `MDP`, security label `MDP · TLS 1.3`, removing the legacy `companion://` scheme). Active VNC/ARD sessions now probe for an unlocked MDP host in the background and display a calm in-session upgrade banner and session menu action (**Upgrade to MDP**) to switch seamlessly (#142).
