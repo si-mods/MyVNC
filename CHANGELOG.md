@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.9.0
+
+- Out-of-the-box macOS Companion Host (`MyVNC.app` custom protocol): `myvnc-host` is now bundled and Developer-ID signed inside `MyVNC.app/Contents/Resources/myvnc-host` with Local Network, Bonjour (`_myvnc-host._tcp`), and Screen Capture metadata. Added **Settings → Share This Mac** and a Home quick-access status card to start/stop the native `MYC1` TLS 1.3 host with zero CLI, persistent self-signed TLS identity (stable TOFU SHA-256 fingerprint across restarts), Keychain-backed pairing code (Show / Copy / Regenerate), codec/FPS/virtual-display/audio/port controls, macOS Screen Recording & Accessibility permission guidance, and automatic helper teardown on app exit (#139).
+- Windows Hidden Desktop VNC server & zero-CLI GUI: added a pure-Go Windows `CreateDesktopW` isolated hidden-desktop RFB 3.8 server (`--serve-hidden` + `internal/hiddendesktop`) with `PrintWindow(PW_RENDERFULLCONTENT)` capture, `PostMessage` pointer/keyboard forwarding, and `ego(lite)` browser launch, plus **Settings → Hidden Desktop**, Home quick-access status card, Keychain/Credential Manager auto-generated password, and one-click local loopback preview (#137, #138).
+
 ## 0.8.1
 
 - Pure-Go RDP graphics ghosting fix (macOS & cross-platform): fixed a `16×16` mixed-block accounting bug in `MS-RDPEGFX` where whole-block non-H.264 draws (`SolidFill`, `SurfaceToSurface`, `CacheToSurface`, `ClearCodec`, `Planar`, `Uncompressed`, `RemoteFX Progressive`) decremented instead of incremented the mixed-block counter, preventing subsequent H.264 updates from reverting window edges, icons, and taskbar strips to stale frames; also removed an over-strict 3 BPP cap that dropped tiny valid `ClearCodec` compressed subcodecs and preserved the prior luma picture when an `AVC444` chroma subframe fails to decode (#135).
