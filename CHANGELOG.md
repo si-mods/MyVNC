@@ -3,6 +3,14 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.9.3
+
+- First-principles fix for ARD ↔ MDP lock-bounce loop on clamshell & locked Macs (#148):
+  - Lock-screen unlock bridge (`bridgeLockedToARD`) now forces Standard RFB (`HighPerformance=false`, `DynamicResolution=false`, no ARD Virtual Display, `followWindow` suppressed) so Apple `screensharingd` no longer locks the Mac 15 seconds after handing off to MDP.
+  - Added IOKit `PowerAssertionManager` (`PreventUserIdleDisplaySleep`, `PreventUserIdleSystemSleep`, and `IOPMAssertionDeclareUserActivity`) in `myvnc-host`, refreshed on remote input and 30s heartbeats so clamshell/idle Macs stay awake throughout MDP sessions.
+  - Added `SCShareableContent` display-ID match polling (up to 1s) so freshly created `CGVirtualDisplay` instances are never missed in favor of a transient display, plus automatic in-place `SCStream` recovery (up to 3 retries) for transient unlocked display reconfigurations.
+  - Widened initial MDP probe timeout to `1200ms` for VPN/WireGuard cold wakes, required 2 consecutive unlocked probes before auto-upgrading, and added a 45-second anti-thrash bounce guard so any unexpected post-upgrade re-lock stays calmly on ARD instead of looping.
+
 ## 0.9.2
 
 - macOS `myvnc-host` ephemeral keychain fix: disabled macOS's default 5-minute idle and sleep auto-lock on the helper's ephemeral TLS keychain (`SecKeychainSetSettings`), disabled headless keychain UI prompts (`SecKeychainSetUserInteractionAllowed(false)`), and added silent keep-unlocked recovery so incoming MDP TLS 1.3 handshakes no longer stall with a modal keychain password prompt or fail with `-9858` after 5 minutes (#145).
