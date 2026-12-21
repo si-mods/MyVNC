@@ -7,6 +7,7 @@ from it and fails when the file exists but has no section for the version in `my
 
 - macOS `myvnc-host` ephemeral keychain fix: disabled macOS's default 5-minute idle and sleep auto-lock on the helper's ephemeral TLS keychain (`SecKeychainSetSettings`), disabled headless keychain UI prompts (`SecKeychainSetUserInteractionAllowed(false)`), and added silent keep-unlocked recovery so incoming MDP TLS 1.3 handshakes no longer stall with a modal keychain password prompt or fail with `-9858` after 5 minutes (#145).
 - WireGuard / VPN MDP probe timeout fix: widened initial auto-upgrade probe timeout from `250ms` to `750ms`, switched background unlock and in-session MDP upgrade offer watchers to `1500ms`, and added a 1-second initial upgrade offer probe so active ARD/VNC sessions over VPN reliably display the **Upgrade to MDP** banner (#145).
+- Apple Screen Sharing scrolling: a Mac that advertises Apple's `0x17` wheel event now gets one native scroll event with the full distance (horizontal and vertical fields in the right order) instead of a queue of per-pixel button clicks, so long pages scroll at full speed, reversing direction responds immediately, and **Wheel scroll lines** applies on Macs too (#144, originally #131 by @mtyf9).
 
 ## 0.9.1
 
