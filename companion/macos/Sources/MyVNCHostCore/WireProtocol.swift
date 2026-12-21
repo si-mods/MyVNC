@@ -48,8 +48,12 @@ public struct Caps: OptionSet, Equatable, Sendable {
     public static let audioPCM       = Caps(rawValue: 1 << 5)
     public static let windowGather   = Caps(rawValue: 1 << 6)
     public static let coreHIDTouch   = Caps(rawValue: 1 << 7)
-    public static let clipboard      = Caps(rawValue: 1 << 8)
-    public static let screenLocked   = Caps(rawValue: 1 << 9)
+    public static let clipboard       = Caps(rawValue: 1 << 8)
+    public static let screenLocked    = Caps(rawValue: 1 << 9)
+    public static let curtain         = Caps(rawValue: 1 << 10)
+    public static let sessionTakeover = Caps(rawValue: 1 << 11)
+    public static let directUnlock    = Caps(rawValue: 1 << 12)
+    public static let ardConflict     = Caps(rawValue: 1 << 13)
 }
 
 // MARK: - Message Types
@@ -62,6 +66,7 @@ public enum MessageType: UInt8, Sendable {
 
     case videoFrame       = 0x10
     case audioFrame       = 0x11
+    case sessionTakenOver = 0x14
 
     case configureDisplay = 0x20
     case displayChanged   = 0x21
@@ -1240,5 +1245,28 @@ public struct Pong: WireMessage {
         let ts = try r.readUInt64()
         try r.ensureEmpty()
         return Pong(timestampNs: ts)
+    }
+}
+
+public struct SessionTakenOver: WireMessage {
+    public static let messageType: MessageType = .sessionTakenOver
+
+    public var byClientName: String
+
+    public init(byClientName: String) {
+        self.byClientName = byClientName
+    }
+
+    public func encodePayload() throws -> Data {
+        var w = ByteWriter(capacity: 2 + byClientName.utf8.count)
+        try w.writeString16(byClientName)
+        return w.data
+    }
+
+    public static func decodePayload(_ data: Data) throws -> SessionTakenOver {
+        var r = ByteReader(data)
+        let byClientName = try r.readString16()
+        try r.ensureEmpty()
+        return SessionTakenOver(byClientName: byClientName)
     }
 }

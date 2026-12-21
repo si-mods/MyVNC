@@ -524,7 +524,8 @@ func (a *app) runCompanion(ctx context.Context, t *tab, server, compAddr string,
 	if errors.Is(err, companion.ErrScreenLocked) && bridgeLocked {
 		return companionOutcomeScreenLocked
 	}
-	if errors.Is(err, companion.ErrAuthFailed) && fromStore && !typed {
+	isPairingThrottled := errors.Is(err, companion.ErrPairingCooldown) || errors.Is(err, companion.ErrPairingLocked)
+	if errors.Is(err, companion.ErrAuthFailed) && !isPairingThrottled && fromStore && !typed {
 		lg.Info("stored companion token rejected; asking")
 		tok, perr := promptToken(true)
 		if errors.Is(perr, errAuthCanceled) && fallbackToARD {

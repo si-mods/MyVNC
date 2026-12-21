@@ -29,6 +29,7 @@ func (a *app) openSettings() {
 	}
 	if a.mh != nil {
 		a.mh.portText = strconv.Itoa(a.cfg.MacHostPort)
+		a.mh.adaptiveFPS = a.cfg.EffectiveMacHostAdaptiveFPS()
 	}
 	if a.settingsPage == "" {
 		a.settingsPage = "interface"

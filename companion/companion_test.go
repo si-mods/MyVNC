@@ -1204,3 +1204,260 @@ func TestPreAuthFrameLimitAndNoUpfrontAlloc(t *testing.T) {
 		t.Fatal("expected server to close connection after oversized pre-auth frame")
 	}
 }
+
+func TestCapsBitsAndSessionTakenOverWire(t *testing.T) {
+	if CapCurtain != 1<<10 || CapSessionTakeover != 1<<11 || CapDirectUnlock != 1<<12 || CapARDConflict != 1<<13 {
+		t.Fatalf("unexpected new cap bit positions: curtain=%#x takeover=%#x unlock=%#x ard=%#x",
+			CapCurtain, CapSessionTakeover, CapDirectUnlock, CapARDConflict)
+	}
+	if MsgSessionTakenOver != 0x14 {
+		t.Fatalf("MsgSessionTakenOver = %#x, want 0x14", MsgSessionTakenOver)
+	}
+
+	// Verify new Caps survive Welcome round-trip cleanly alongside legacy Caps.
+	caps := CapHEVC | Cap120Hz | CapCurtain | CapSessionTakeover | CapDirectUnlock | CapARDConflict
+	wb, err := MarshalWelcome(Welcome{
+		Version:     ProtocolVersion,
+		Caps:        caps,
+		PixelW:      2560,
+		PixelH:      1600,
+		ScaleMilli:  2000,
+		RefreshHz:   120,
+		ServerNonce: fixedNonce(0x09),
+		HostName:    "StudioMac",
+		OSVersion:   "macOS 15.4",
+	})
+	if err != nil {
+		t.Fatalf("MarshalWelcome: %v", err)
+	}
+	gotW, err := UnmarshalWelcome(wb)
+	if err != nil {
+		t.Fatalf("UnmarshalWelcome: %v", err)
+	}
+	if gotW.Caps != caps {
+		t.Fatalf("Welcome.Caps = %#x, want %#x", gotW.Caps, caps)
+	}
+
+	// Round-trip SessionTakenOver payloads (empty, ASCII, UTF-8).
+	for _, by := range []string{"", "iPad Pro", "工作台 MacBook"} {
+		raw, err := EncodeSessionTakenOver(SessionTakenOver{By: by})
+		if err != nil {
+			t.Fatalf("EncodeSessionTakenOver(%q): %v", by, err)
+		}
+		if len(raw) != 2+len(by) {
+			t.Fatalf("encoded len(%q) = %d, want %d", by, len(raw), 2+len(by))
+		}
+		if gotLen := int(binary.BigEndian.Uint16(raw[0:2])); gotLen != len(by) {
+			t.Fatalf("big-endian len prefix = %d, want %d", gotLen, len(by))
+		}
+		got, err := DecodeSessionTakenOver(raw)
+		if err != nil || got.By != by {
+			t.Fatalf("DecodeSessionTakenOver(%q) = (%+v, %v)", by, got, err)
+		}
+	}
+
+	// Malformed SessionTakenOver payloads.
+	if _, err := EncodeSessionTakenOver(SessionTakenOver{By: string([]byte{0xff, 0xfe})}); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("invalid utf8 encode err = %v, want ErrMalformed", err)
+	}
+	if _, err := DecodeSessionTakenOver([]byte{0x00}); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("truncated length err = %v, want ErrMalformed", err)
+	}
+	if _, err := DecodeSessionTakenOver([]byte{0x00, 0x04, 'a', 'b'}); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("truncated body err = %v, want ErrMalformed", err)
+	}
+	if _, err := DecodeSessionTakenOver([]byte{0x00, 0x01, 'a', 'x'}); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("trailing byte err = %v, want ErrMalformed", err)
+	}
+	if _, err := DecodeSessionTakenOver([]byte{0x00, 0x02, 0xff, 0xfe}); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("invalid utf8 decode err = %v, want ErrMalformed", err)
+	}
+}
+
+func TestClientRunSessionTakenOver(t *testing.T) {
+	const token = "takeover-token"
+	cert, fp, err := GenerateSelfSignedCert("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := NewServer(ServerConfig{
+		TLSConfig:     ServerTLSConfig(cert),
+		Token:         token,
+		SingleSession: true,
+		Welcome: Welcome{
+			Caps:      CapHEVC | CapSessionTakeover,
+			HostName:  "TakeoverMac",
+			OSVersion: "macOS 15.4",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- srv.Serve(ln) }()
+	t.Cleanup(func() {
+		_ = srv.Close()
+		<-serveDone
+	})
+
+	tofu := func(certs []*x509.Certificate, _ error) error {
+		if CertFingerprint(certs[0]) != fp {
+			return errors.New("fingerprint mismatch")
+		}
+		return nil
+	}
+
+	c1, err := Dial(context.Background(), ln.Addr().String(), Options{
+		ClientName:        "MacBook-Air",
+		Token:             token,
+		VerifyCertificate: tofu,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Dial c1: %v", err)
+	}
+	defer func() { _ = c1.Close() }()
+
+	c1ErrCh := make(chan error, 1)
+	go func() {
+		c1ErrCh <- c1.Run()
+	}()
+
+	// Second authenticated client triggers seamless session takeover.
+	c2, err := Dial(context.Background(), ln.Addr().String(), Options{
+		ClientName:        "iPad Pro",
+		Token:             token,
+		VerifyCertificate: tofu,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Dial c2: %v", err)
+	}
+	defer func() { _ = c2.Close() }()
+
+	select {
+	case err := <-c1ErrCh:
+		if !errors.Is(err, ErrTakenOver) {
+			t.Fatalf("c1.Run() err = %v, want ErrTakenOver", err)
+		}
+		var toe *TakenOverError
+		if !errors.As(err, &toe) {
+			t.Fatalf("expected *TakenOverError, got %T", err)
+		}
+		if toe.By != "iPad Pro" {
+			t.Fatalf("TakenOverError.By = %q, want %q", toe.By, "iPad Pro")
+		}
+		if got := toe.Error(); got != "companion: session taken over by iPad Pro" {
+			t.Fatalf("TakenOverError.Error() = %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for c1.Run() to exit with TakenOverError")
+	}
+
+	if got := (&TakenOverError{}).Error(); got != ErrTakenOver.Error() {
+		t.Fatalf("empty TakenOverError.Error() = %q, want %q", got, ErrTakenOver.Error())
+	}
+}
+
+func TestPairingCooldownAndLockedAuthErrors(t *testing.T) {
+	cases := []struct {
+		name     string
+		reason   string
+		wantSent error
+		wantMsg  string
+	}{
+		{
+			name:     "cooldown_with_message",
+			reason:   "pairing_cooldown: Too many attempts, retry in 30s",
+			wantSent: ErrPairingCooldown,
+			wantMsg:  "Too many attempts, retry in 30s",
+		},
+		{
+			name:     "cooldown_empty_message",
+			reason:   "pairing_cooldown:",
+			wantSent: ErrPairingCooldown,
+			wantMsg:  "",
+		},
+		{
+			name:     "locked_with_message",
+			reason:   "pairing_locked: Pairing locked after 10 failed attempts; reset on Mac",
+			wantSent: ErrPairingLocked,
+			wantMsg:  "Pairing locked after 10 failed attempts; reset on Mac",
+		},
+		{
+			name:     "locked_empty_message",
+			reason:   "pairing_locked:",
+			wantSent: ErrPairingLocked,
+			wantMsg:  "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cert, fp, err := GenerateSelfSignedCert("127.0.0.1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ln, err := tls.Listen("tcp", "127.0.0.1:0", ServerTLSConfig(cert))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ln.Close() }()
+
+			srvDone := make(chan struct{})
+			go func() {
+				defer close(srvDone)
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				if _, err := ReadFrame(conn); err != nil {
+					return
+				}
+				wb, _ := MarshalWelcome(Welcome{
+					Version:     ProtocolVersion,
+					ServerNonce: fixedNonce(0x33),
+					HostName:    "LockedMac",
+				})
+				_ = WriteFrame(conn, MsgWelcome, 0, wb)
+				if _, err := ReadFrame(conn); err != nil {
+					return
+				}
+				rb, _ := MarshalAuthResult(AuthResult{OK: false, Reason: tc.reason})
+				_ = WriteFrame(conn, MsgAuthResult, 0, rb)
+			}()
+
+			_, err = Dial(context.Background(), ln.Addr().String(), Options{
+				Token: "123456",
+				VerifyCertificate: func(certs []*x509.Certificate, _ error) error {
+					if CertFingerprint(certs[0]) != fp {
+						return errors.New("fp mismatch")
+					}
+					return nil
+				},
+			}, nil)
+			<-srvDone
+
+			if !errors.Is(err, tc.wantSent) {
+				t.Fatalf("Dial err = %v, want errors.Is(_, %v)", err, tc.wantSent)
+			}
+			if !errors.Is(err, ErrAuthFailed) {
+				t.Fatalf("Dial err = %v, want backwards-compatible errors.Is(_, ErrAuthFailed)", err)
+			}
+			var pe *PairingError
+			if !errors.As(err, &pe) {
+				t.Fatalf("expected *PairingError, got %T", err)
+			}
+			if pe.Message != tc.wantMsg {
+				t.Fatalf("PairingError.Message = %q, want %q", pe.Message, tc.wantMsg)
+			}
+			var ae *AuthError
+			if !errors.As(err, &ae) || ae.Reason != tc.reason {
+				t.Fatalf("expected wrapped *AuthError with Reason=%q, got %+v", tc.reason, ae)
+			}
+		})
+	}
+}

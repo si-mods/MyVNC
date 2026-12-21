@@ -10,6 +10,7 @@ let package = Package(
     products: [
         .library(name: "MyVNCHostCore", targets: ["MyVNCHostCore"]),
         .executable(name: "myvnc-host", targets: ["myvnc-host"]),
+        .executable(name: "myvnc-power-helper", targets: ["myvnc-power-helper"]),
     ],
     targets: [
         .target(
@@ -35,11 +36,16 @@ let package = Package(
                 .linkedFramework("CryptoKit"),
                 .linkedFramework("AppKit"),
                 .linkedFramework("IOKit"),
+                .linkedFramework("ServiceManagement"),
             ]
         ),
         .executableTarget(
             name: "myvnc-host",
             dependencies: ["MyVNCHostCore"]
+        ),
+        .executableTarget(
+            name: "myvnc-power-helper",
+            dependencies: []
         ),
         .testTarget(
             name: "MyVNCHostTests",

@@ -62,16 +62,20 @@ var frameMagic = [4]byte{0x4d, 0x59, 0x43, 0x31} // "MYC1"
 type Caps uint32
 
 const (
-	CapH264           Caps = 1 << 0
-	CapHEVC           Caps = 1 << 1
-	CapChroma444      Caps = 1 << 2
-	Cap120Hz          Caps = 1 << 3
-	CapVirtualDisplay Caps = 1 << 4
-	CapAudioPCM       Caps = 1 << 5
-	CapWindowGather   Caps = 1 << 6
-	CapCoreHIDTouch   Caps = 1 << 7
-	CapClipboard      Caps = 1 << 8
-	CapScreenLocked   Caps = 1 << 9
+	CapH264            Caps = 1 << 0
+	CapHEVC            Caps = 1 << 1
+	CapChroma444       Caps = 1 << 2
+	Cap120Hz           Caps = 1 << 3
+	CapVirtualDisplay  Caps = 1 << 4
+	CapAudioPCM        Caps = 1 << 5
+	CapWindowGather    Caps = 1 << 6
+	CapCoreHIDTouch    Caps = 1 << 7
+	CapClipboard       Caps = 1 << 8
+	CapScreenLocked    Caps = 1 << 9
+	CapCurtain         Caps = 1 << 10 // host supports physical-display privacy curtain
+	CapSessionTakeover Caps = 1 << 11 // host supports seamless multi-device session takeover
+	CapDirectUnlock    Caps = 1 << 12 // host supports direct lock-screen unlock / dark-screen handoff
+	CapARDConflict     Caps = 1 << 13 // Apple Screen Sharing High Performance is currently holding host displays
 )
 
 // Message types carried in the MYC1 frame header Type field.
@@ -82,6 +86,7 @@ const (
 	MsgAuthResult       uint8 = 0x04
 	MsgVideoFrame       uint8 = 0x10
 	MsgAudioFrame       uint8 = 0x11
+	MsgSessionTakenOver uint8 = 0x14 // Server -> Client: session was taken over by another authenticated device
 	MsgConfigureDisplay uint8 = 0x20
 	MsgDisplayChanged   uint8 = 0x21
 	MsgGatherWindows    uint8 = 0x22
@@ -311,6 +316,12 @@ type Feedback struct {
 	MaxFPS            uint16
 	QueueDepth        uint16
 	LossPermille      uint16
+}
+
+// SessionTakenOver is sent by the server when another authenticated device
+// takes over the active session.
+type SessionTakenOver struct {
+	By string
 }
 
 // ComputeClientProof computes HMAC-SHA256(token, "myvnc-companion-v1:" || serverNonce || clientNonce).
@@ -1049,4 +1060,27 @@ func UnmarshalPong(b []byte) (uint64, error) {
 		return 0, fmt.Errorf("%w: pong length %d (want %d)", ErrMalformed, len(b), pingPongSize)
 	}
 	return binary.BigEndian.Uint64(b[0:8]), nil
+}
+
+// EncodeSessionTakenOver encodes a MsgSessionTakenOver payload.
+func EncodeSessionTakenOver(m SessionTakenOver) ([]byte, error) {
+	if err := checkUTF8String("client name", m.By); err != nil {
+		return nil, err
+	}
+	b := make([]byte, 2+len(m.By))
+	binary.BigEndian.PutUint16(b[0:2], uint16(len(m.By)))
+	copy(b[2:], m.By)
+	return b, nil
+}
+
+// DecodeSessionTakenOver decodes a MsgSessionTakenOver payload.
+func DecodeSessionTakenOver(b []byte) (SessionTakenOver, error) {
+	by, off, err := readLenString(b, 0, "client name")
+	if err != nil {
+		return SessionTakenOver{}, err
+	}
+	if off != len(b) {
+		return SessionTakenOver{}, fmt.Errorf("%w: session taken over has %d trailing bytes", ErrMalformed, len(b)-off)
+	}
+	return SessionTakenOver{By: by}, nil
 }

@@ -324,6 +324,18 @@ func errorCopy(kind connErrorKind) (glyph, title, hint string) {
 
 // errorText is err for the user.
 func errorText(err error) string {
+	var pe *companion.PairingError
+	if errors.As(err, &pe) {
+		switch {
+		case errors.Is(err, companion.ErrPairingLocked):
+			return locales.CompanionPairingLocked()
+		case errors.Is(err, companion.ErrPairingCooldown):
+			if pe.Message != "" {
+				return locales.CompanionPairingCooldownDetail(pe.Message)
+			}
+			return locales.CompanionPairingCooldown()
+		}
+	}
 	for _, e := range []struct {
 		err error
 		say func() string
@@ -334,6 +346,8 @@ func errorText(err error) string {
 		{errCertRejected, locales.ErrCertRejected},
 		{rfb.ErrSessionSelectionCanceled, locales.ErrSessionCanceled},
 		{companion.ErrScreenLocked, locales.CompanionScreenLockedNoARD},
+		{companion.ErrPairingLocked, locales.CompanionPairingLocked},
+		{companion.ErrPairingCooldown, locales.CompanionPairingCooldown},
 	} {
 		if errors.Is(err, e.err) {
 			return e.say()
@@ -778,6 +792,8 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	}
 	t.connecting, t.cancel = false, nil
 	t.authOpen, t.keyOpen, t.warnOpen, t.certOpen = false, false, false, false
+	t.takenOverBy = ""
+	t.ardConflictNote = ""
 	// A computer removed while its tab was open stays removed: a
 	// reconnect writes nothing of it.
 	saved := slices.Contains(a.cfg.Servers, server)
@@ -790,9 +806,10 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		t.errText = errorText(err)
 		t.errKind = classifyError(err, false)
 		var ae *rfb.AuthError
-		compAuthFail := errors.Is(err, companion.ErrAuthFailed)
-		authFail := errors.As(err, &ae) || rdp.IsCredentialProblem(err) || compAuthFail
-		if authFail {
+		pairingThrottled := errors.Is(err, companion.ErrPairingCooldown) || errors.Is(err, companion.ErrPairingLocked)
+		compAuthFail := errors.Is(err, companion.ErrAuthFailed) && !pairingThrottled
+		authFail := errors.As(err, &ae) || rdp.IsCredentialProblem(err) || errors.Is(err, companion.ErrAuthFailed)
+		if authFail && !pairingThrottled {
 			if compAuthFail {
 				t.compToken = "" // Retry asks again
 			} else {
@@ -855,6 +872,9 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	t.mdpOfferAddr, t.mdpOfferInfo = "", nil
 	if s.IsCompanion() {
 		t.mdpOfferDismiss = false
+		if s.CompanionCaps()&companion.CapARDConflict != 0 {
+			t.ardConflictNote = locales.MdpArdConflictNotice()
+		}
 	}
 	a.setTitle(t, s.Encrypted())
 	s.OnName = func(name string) { a.setName(t, name) }
@@ -1161,6 +1181,21 @@ func (a *app) disconnected(t *tab, s *viewer.Session, err error) {
 	if t == a.active {
 		a.fullScreen(false)
 	}
+	if errors.Is(err, companion.ErrTakenOver) {
+		var to *companion.TakenOverError
+		by := ""
+		if errors.As(err, &to) {
+			by = strings.TrimSpace(to.By)
+		}
+		if by == "" {
+			by = locales.TakenOverAnotherDevice()
+		}
+		t.takenOverBy = by
+		t.errText = ""
+		t.errKind = errKindNone
+		t.cancelReconnect()
+		return
+	}
 	t.errText = locales.Disconnected(errorText(err))
 	t.errKind = classifyError(err, true)
 	if a.cfg.Reconnect {
@@ -1290,7 +1325,9 @@ func (a *app) loadRDP(path string) (string, error) {
 // parseArgs reads TigerVNC's command line: parameters, then a server,
 // a .tigervnc file or a .rdp file, to connect to at once.
 func (a *app) parseArgs(args []string) (server string, err error) {
-	args = slices.DeleteFunc(slices.Clone(args), func(s string) bool { return s == "-verbose" || s == "--verbose" })
+	args = slices.DeleteFunc(slices.Clone(args), func(s string) bool {
+		return s == "-verbose" || s == "--verbose" || s == macHostLaunchAgentBackgroundFlag
+	})
 	p := tigerParams(&a.cfg)
 	rest, err := p.ParseArgs(args)
 	if err != nil {

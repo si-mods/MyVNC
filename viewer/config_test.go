@@ -2,8 +2,10 @@ package viewer
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -265,5 +267,85 @@ func TestConfigCompanionDefaultsAndNormalization(t *testing.T) {
 		if got.CompanionFPS != tc.wantFPS || got.EffectiveCompanionFPS() != tc.wantFPS {
 			t.Errorf("fps(%d) = %d / %d, want %d", tc.fps, got.CompanionFPS, got.EffectiveCompanionFPS(), tc.wantFPS)
 		}
+	}
+}
+
+func TestConfigMacHostOptionsAndAdaptiveFPS(t *testing.T) {
+	def := DefaultConfig()
+	if def.MacHostCurtain || def.MacHostLockOnDisconnect || def.MacHostLidAwake || def.MacHostLaunchAtLogin {
+		t.Fatalf("expected new MacHost boolean options to default to false, got %+v", def)
+	}
+	if def.MacHostAdaptiveFPS != nil {
+		t.Fatalf("expected DefaultConfig().MacHostAdaptiveFPS == nil, got %v", *def.MacHostAdaptiveFPS)
+	}
+	if !def.EffectiveMacHostAdaptiveFPS() {
+		t.Fatal("expected EffectiveMacHostAdaptiveFPS() == true when nil")
+	}
+
+	// Default config omits new omitempty fields in serialized JSON.
+	defPath := filepath.Join(t.TempDir(), "default.json")
+	if err := def.Save(defPath); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(defPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{
+		"MacHostCurtain",
+		"MacHostLockOnDisconnect",
+		"MacHostLidAwake",
+		"MacHostLaunchAtLogin",
+		"MacHostAdaptiveFPS",
+	} {
+		if strings.Contains(string(raw), key) {
+			t.Errorf("default JSON should omit %q via omitempty; got:\n%s", key, string(raw))
+		}
+	}
+
+	// Legacy JSON without new fields loads cleanly with safe defaults.
+	legacyPath := filepath.Join(t.TempDir(), "legacy.json")
+	if err := os.WriteFile(legacyPath, []byte(`{"MacHostEnabled":true,"MacHostPort":5910}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := LoadConfig(legacyPath)
+	if err != nil {
+		t.Fatalf("LoadConfig(legacy): %v", err)
+	}
+	if legacy.MacHostCurtain || legacy.MacHostLockOnDisconnect || legacy.MacHostLidAwake || legacy.MacHostLaunchAtLogin {
+		t.Fatalf("legacy config should default new booleans to false: %+v", legacy)
+	}
+	if legacy.MacHostAdaptiveFPS != nil || !legacy.EffectiveMacHostAdaptiveFPS() {
+		t.Fatalf("legacy config should default AdaptiveFPS to nil/true")
+	}
+
+	// Explicit false for MacHostAdaptiveFPS and true for new booleans round-trip accurately.
+	off := false
+	c := DefaultConfig()
+	c.MacHostCurtain = true
+	c.MacHostLockOnDisconnect = true
+	c.MacHostLidAwake = true
+	c.MacHostLaunchAtLogin = true
+	c.MacHostAdaptiveFPS = &off
+	path := filepath.Join(t.TempDir(), "custom.json")
+	if err := c.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig(custom): %v", err)
+	}
+	if !got.MacHostCurtain || !got.MacHostLockOnDisconnect || !got.MacHostLidAwake || !got.MacHostLaunchAtLogin {
+		t.Fatalf("custom MacHost booleans did not persist: %+v", got)
+	}
+	if got.MacHostAdaptiveFPS == nil || *got.MacHostAdaptiveFPS || got.EffectiveMacHostAdaptiveFPS() {
+		t.Fatalf("expected MacHostAdaptiveFPS=*false / EffectiveMacHostAdaptiveFPS()=false, got %v", got.MacHostAdaptiveFPS)
+	}
+
+	// Explicit true for MacHostAdaptiveFPS also round-trips.
+	on := true
+	got.MacHostAdaptiveFPS = &on
+	if !got.EffectiveMacHostAdaptiveFPS() {
+		t.Fatal("expected EffectiveMacHostAdaptiveFPS() == true when *true")
 	}
 }

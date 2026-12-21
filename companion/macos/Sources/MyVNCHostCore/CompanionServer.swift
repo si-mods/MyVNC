@@ -11,6 +11,10 @@ public struct CompanionConfig: Sendable {
     public var enableVirtualDisplay: Bool
     public var enableAudio: Bool
     public var enableBonjour: Bool
+    public var enableCurtain: Bool
+    public var lockOnDisconnect: Bool
+    public var enableLidAwake: Bool
+    public var enableAdaptiveFPS: Bool
 
     public init(
         port: UInt16 = WireConstants.defaultPort,
@@ -19,7 +23,11 @@ public struct CompanionConfig: Sendable {
         codec: VideoCodec = .hevc,
         enableVirtualDisplay: Bool = true,
         enableAudio: Bool = true,
-        enableBonjour: Bool = true
+        enableBonjour: Bool = true,
+        enableCurtain: Bool = false,
+        lockOnDisconnect: Bool = false,
+        enableLidAwake: Bool = false,
+        enableAdaptiveFPS: Bool = true
     ) {
         self.port = port
         self.token = token
@@ -28,6 +36,10 @@ public struct CompanionConfig: Sendable {
         self.enableVirtualDisplay = enableVirtualDisplay
         self.enableAudio = enableAudio
         self.enableBonjour = enableBonjour
+        self.enableCurtain = enableCurtain
+        self.lockOnDisconnect = lockOnDisconnect
+        self.enableLidAwake = enableLidAwake
+        self.enableAdaptiveFPS = enableAdaptiveFPS
     }
 }
 
@@ -53,7 +65,15 @@ private enum SessionState {
 }
 
 private enum PipelineOp {
-    case start(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, isVirtual: Bool)
+    case start(
+        displayID: CGDirectDisplayID,
+        width: Int,
+        height: Int,
+        fps: Int,
+        isVirtual: Bool,
+        previousEncoder: ScreenCaptureEncoder?,
+        previousTask: Task<Void, Never>?
+    )
     case reconfigure(displayID: CGDirectDisplayID, width: Int, height: Int, fps: Int, isVirtual: Bool)
 }
 
@@ -63,6 +83,7 @@ private final class ClientSession {
     let frameBuffer = FrameBuffer()
     var state: SessionState = .awaitingHello
     var ownedPipeline = false
+    var clientName: String = ""
     var serverNonce = Data()
     var negotiatedCodec: VideoCodec = .hevc
     var requestedGeometry: (logicalW: UInt16, logicalH: UInt16, scaleMilli: UInt16, refreshHz: UInt16) = (1920, 1080, 1000, 60)
@@ -71,6 +92,8 @@ private final class ClientSession {
     var pendingPipelineOp: PipelineOp?
     var pipelineTask: Task<Void, Never>?
     var bitrateController = BitrateController()
+    var pacer: AdaptiveFramePacer?
+    var pacerTimer: DispatchSourceTimer?
     var lastClipboardChangeCount: Int = NSPasteboard.general.changeCount
     var clipboardTimer: DispatchSourceTimer?
     var powerActivityTimer: DispatchSourceTimer?
@@ -82,7 +105,8 @@ private final class ClientSession {
 }
 
 /// TLS 1.3 MYC1 companion host server managing Bonjour advertisement, mutual
-/// HMAC-SHA256 authentication, single active session lifecycle, and clean teardown.
+/// HMAC-SHA256 authentication, seamless multi-device session takeover, privacy
+/// curtain, lid-awake management, adaptive frame pacing, and clean teardown.
 public final class CompanionServer {
     public let config: CompanionConfig
     public let identity: TLSIdentity
@@ -94,15 +118,21 @@ public final class CompanionServer {
     private let windowGatherer = WindowGatherer()
     private let touchController = VirtualTouchController()
     private let powerAssertions = PowerAssertionManager()
+    private let lidAwakeManager: LidAwakeManager
+    private let curtainManager: CurtainManager
+    private let screenSharingDetector: ScreenSharingDetector
+    private let pairingManager: PairingManager
 
     private var listener: NWListener?
     private var activeSession: ClientSession?
+    private var pendingSession: ClientSession?
     private var keychainTimer: DispatchSourceTimer?
     private var isStopped = false
 
     public var onLog: ((String) -> Void)?
     public var onListenerState: ((Result<UInt16, Error>) -> Void)?
     public var screenLockedProvider: () -> Bool = CompanionServer.defaultIsScreenLocked
+    public var enableCapturePipeline: Bool = true
 
     public static func defaultIsScreenLocked() -> Bool {
         guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else {
@@ -117,10 +147,21 @@ public final class CompanionServer {
         return false
     }
 
-    public init(config: CompanionConfig, identity: TLSIdentity? = nil) throws {
+    public init(
+        config: CompanionConfig,
+        identity: TLSIdentity? = nil,
+        lidAwakeManager: LidAwakeManager = LidAwakeManager(),
+        curtainManager: CurtainManager = CurtainManager(),
+        screenSharingDetector: ScreenSharingDetector = ScreenSharingDetector(),
+        pairingManager: PairingManager? = nil
+    ) throws {
         self.config = config
         self.identity = try identity ?? TLSIdentity.generate()
         self.displayManager = VirtualDisplayManager(enabled: config.enableVirtualDisplay)
+        self.lidAwakeManager = lidAwakeManager
+        self.curtainManager = curtainManager
+        self.screenSharingDetector = screenSharingDetector
+        self.pairingManager = pairingManager ?? PairingManager(persistentToken: config.token)
     }
 
     deinit {
@@ -133,6 +174,27 @@ public final class CompanionServer {
 
     public var isVirtualDisplaySupported: Bool {
         VirtualDisplayManager.isSupported
+    }
+
+    public var isARDConflictActive: Bool {
+        screenSharingDetector.isHighPerformanceHoldingScreens(ownVirtualDisplayIDs: ownVirtualDisplayIDs())
+    }
+
+    public var lidAwakeStatus: LidAwakeStatus {
+        lidAwakeManager.status()
+    }
+
+    @discardableResult
+    public func generateOneTimeCode() -> PairingManager.OneTimeCode {
+        pairingManager.generateOneTimeCode()
+    }
+
+    public func resetPairingLockout() {
+        pairingManager.resetLockout()
+    }
+
+    public func pairingStatus() -> PairingManager.PairingStatus {
+        pairingManager.status()
     }
 
     public func start() throws {
@@ -199,6 +261,7 @@ public final class CompanionServer {
 
     public func stop() {
         var sessionToStop: ClientSession?
+        var pendingToStop: ClientSession?
         var listenerToCancel: NWListener?
         var timerToCancel: DispatchSourceTimer?
         var hadOwnedPipeline = false
@@ -215,18 +278,31 @@ public final class CompanionServer {
         keychainTimer = nil
         sessionToStop = activeSession
         activeSession = nil
+        pendingToStop = pendingSession
+        pendingSession = nil
         if let sessionToStop {
             sessionToStop.state = .closing
             hadOwnedPipeline = sessionToStop.ownedPipeline
+        }
+        if let pendingToStop {
+            pendingToStop.state = .closing
         }
         stateLock.unlock()
 
         timerToCancel?.cancel()
         listenerToCancel?.cancel()
 
+        if let pending = pendingToStop {
+            teardownSessionSync(pending, ownedPipeline: false)
+        }
+
         if let session = sessionToStop {
             teardownSessionSync(session, ownedPipeline: hadOwnedPipeline)
         } else {
+            curtainManager.deactivate()
+            if config.enableLidAwake {
+                _ = lidAwakeManager.endHold()
+            }
             powerAssertions.endSession()
             if windowGatherer.hasSavedFrames {
                 _ = windowGatherer.restore()
@@ -243,6 +319,7 @@ public final class CompanionServer {
     private func handleNewConnection(_ connection: NWConnection) {
         identity.ensureUnlocked()
         var existingToTeardown: (session: ClientSession, ownedPipeline: Bool)?
+        var stalePendingToTeardown: ClientSession?
         let session = ClientSession(connection: connection)
         session.negotiatedCodec = config.codec
 
@@ -254,20 +331,40 @@ public final class CompanionServer {
         }
         if let existing = activeSession {
             if existing.state == .authenticated {
-                stateLock.unlock()
-                log("Rejecting concurrent connection while an authenticated session is active")
-                connection.cancel()
-                return
+                // Allow the newcomer to authenticate as pendingSession before displacing
+                // activeSession so an unauthenticated peer can never disrupt a live session.
+                if let oldPending = pendingSession {
+                    oldPending.state = .closing
+                    stalePendingToTeardown = oldPending
+                }
+                pendingSession = session
+            } else {
+                existing.state = .closing
+                existingToTeardown = (existing, existing.ownedPipeline)
+                if let oldPending = pendingSession {
+                    oldPending.state = .closing
+                    stalePendingToTeardown = oldPending
+                    pendingSession = nil
+                }
+                activeSession = session
             }
-            existing.state = .closing
-            existingToTeardown = (existing, existing.ownedPipeline)
+        } else {
+            if let oldPending = pendingSession {
+                oldPending.state = .closing
+                stalePendingToTeardown = oldPending
+                pendingSession = nil
+            }
+            activeSession = session
         }
-        activeSession = session
         stateLock.unlock()
 
+        if let stalePending = stalePendingToTeardown {
+            log("Replacing stale pending unauthenticated connection")
+            teardownSessionAsync(stalePending, ownedPipeline: false, lockOnDisconnect: false)
+        }
         if let existing = existingToTeardown {
             log("Replacing stale unauthenticated connection")
-            teardownSessionAsync(existing.session, ownedPipeline: existing.ownedPipeline)
+            teardownSessionAsync(existing.session, ownedPipeline: existing.ownedPipeline, lockOnDisconnect: false)
         }
 
         connection.stateUpdateHandler = { [weak self, weak session] state in
@@ -291,41 +388,96 @@ public final class CompanionServer {
 
     private func cleanupIfActive(_ session: ClientSession) {
         let ownedPipeline: Bool
+        let shouldLock: Bool
+        let wasPending: Bool
+
         stateLock.lock()
         session.state = .closing
-        guard activeSession?.id == session.id else {
+        if pendingSession?.id == session.id {
+            pendingSession = nil
+            ownedPipeline = false
+            shouldLock = false
+            wasPending = true
+        } else if activeSession?.id == session.id {
+            activeSession = nil
+            ownedPipeline = session.ownedPipeline
+            shouldLock = ownedPipeline && config.lockOnDisconnect && !isStopped
+            wasPending = false
+        } else {
             stateLock.unlock()
             return
         }
-        activeSession = nil
-        ownedPipeline = session.ownedPipeline
         stateLock.unlock()
 
+        if wasPending {
+            log("Pending unauthenticated client disconnected")
+            teardownSessionAsync(session, ownedPipeline: false, lockOnDisconnect: false)
+            return
+        }
         if ownedPipeline {
             log("Client disconnected; restoring windows and tearing down virtual display")
         } else {
             log("Unauthenticated client disconnected")
         }
-        teardownSessionAsync(session, ownedPipeline: ownedPipeline)
+        teardownSessionAsync(session, ownedPipeline: ownedPipeline, lockOnDisconnect: shouldLock)
     }
 
-    private func teardownSessionAsync(_ session: ClientSession, ownedPipeline: Bool) {
+    private func displaceSession(
+        _ old: ClientSession,
+        takenOverBy clientName: String
+    ) -> (encoder: ScreenCaptureEncoder?, pipelineTask: Task<Void, Never>?) {
+        stateLock.lock()
+        let clipboardTimer = old.clipboardTimer
+        old.clipboardTimer = nil
+        let powerTimer = old.powerActivityTimer
+        old.powerActivityTimer = nil
+        let pacerTimer = old.pacerTimer
+        old.pacerTimer = nil
+        let encoder = old.encoder
+        let pipelineTask = old.pipelineTask
+        old.encoder = nil
+        old.pendingPipelineOp = nil
+        old.pipelineTask = nil
+        old.pacer = nil
+        stateLock.unlock()
+
+        clipboardTimer?.cancel()
+        powerTimer?.cancel()
+        pacerTimer?.cancel()
+
+        let msg = SessionTakenOver(byClientName: clientName)
+        if let encoded = try? msg.encodeFrame() {
+            old.connection.send(content: encoded, completion: .contentProcessed { _ in
+                old.connection.cancel()
+            })
+        } else {
+            old.connection.cancel()
+        }
+
+        return (encoder, pipelineTask)
+    }
+
+    private func teardownSessionAsync(_ session: ClientSession, ownedPipeline: Bool, lockOnDisconnect: Bool) {
         stateLock.lock()
         let timer = session.clipboardTimer
         session.clipboardTimer = nil
         let powerTimer = session.powerActivityTimer
         session.powerActivityTimer = nil
+        let pacerTimer = session.pacerTimer
+        session.pacerTimer = nil
         let encoder = ownedPipeline ? session.encoder : nil
         let pipelineTask = ownedPipeline ? session.pipelineTask : nil
         if ownedPipeline {
             session.encoder = nil
             session.pendingPipelineOp = nil
             session.pipelineTask = nil
+            session.pacer = nil
         }
         stateLock.unlock()
 
         timer?.cancel()
         powerTimer?.cancel()
+        pacerTimer?.cancel()
         session.connection.cancel()
 
         guard ownedPipeline else { return }
@@ -345,12 +497,19 @@ public final class CompanionServer {
             let canTeardown = self.activeSession.map { !$0.ownedPipeline } ?? true
             self.stateLock.unlock()
             guard canTeardown else { return }
+            self.curtainManager.deactivate()
+            if self.config.enableLidAwake {
+                _ = self.lidAwakeManager.endHold()
+            }
             self.powerAssertions.endSession()
             if self.windowGatherer.hasSavedFrames {
                 _ = self.windowGatherer.restore()
             }
             self.touchController.deactivate()
             self.displayManager.teardown()
+            if lockOnDisconnect {
+                _ = self.curtainManager.lockMacNow()
+            }
         }
     }
 
@@ -360,17 +519,21 @@ public final class CompanionServer {
         session.clipboardTimer = nil
         let powerTimer = session.powerActivityTimer
         session.powerActivityTimer = nil
+        let pacerTimer = session.pacerTimer
+        session.pacerTimer = nil
         let encoder = ownedPipeline ? session.encoder : nil
         let pipelineTask = ownedPipeline ? session.pipelineTask : nil
         if ownedPipeline {
             session.encoder = nil
             session.pendingPipelineOp = nil
             session.pipelineTask = nil
+            session.pacer = nil
         }
         stateLock.unlock()
 
         timer?.cancel()
         powerTimer?.cancel()
+        pacerTimer?.cancel()
         session.connection.cancel()
 
         guard ownedPipeline else { return }
@@ -392,6 +555,10 @@ public final class CompanionServer {
             _ = sem.wait(timeout: .now() + 2.0)
         }
 
+        curtainManager.deactivate()
+        if config.enableLidAwake {
+            _ = lidAwakeManager.endHold()
+        }
         powerAssertions.endSession()
         if windowGatherer.hasSavedFrames {
             _ = windowGatherer.restore()
@@ -454,8 +621,10 @@ public final class CompanionServer {
         session.connection.send(content: encoded, completion: .contentProcessed { [weak self, weak session] error in
             guard let self, let session else { return }
             if let error {
-                if !self.isSessionClosingOrInactive(session) {
-                    self.log("Send error: \(error)")
+                if closeAfterSend || !self.isSessionClosingOrInactive(session) {
+                    if !self.isSessionClosingOrInactive(session) {
+                        self.log("Send error: \(error)")
+                    }
                     self.cleanupIfActive(session)
                 }
                 return
@@ -510,24 +679,28 @@ public final class CompanionServer {
                 guard state == .authenticated else { return }
                 let ev = try PointerEvent.decodePayload(frame.payload)
                 powerAssertions.declareUserActivity(throttled: true)
+                recordPacerUserInput(for: session)
                 inputInjector.handlePointer(ev, displayID: displayManager.activeDisplayID)
 
             case .scrollEvent:
                 guard state == .authenticated else { return }
                 let ev = try ScrollEvent.decodePayload(frame.payload)
                 powerAssertions.declareUserActivity(throttled: true)
+                recordPacerUserInput(for: session)
                 inputInjector.handleScroll(ev)
 
             case .keyEvent:
                 guard state == .authenticated else { return }
                 let ev = try KeyEvent.decodePayload(frame.payload)
                 powerAssertions.declareUserActivity(throttled: true)
+                recordPacerUserInput(for: session)
                 inputInjector.handleKey(ev)
 
             case .touchEvent:
                 guard state == .authenticated else { return }
                 let ev = try TouchEvent.decodePayload(frame.payload)
                 powerAssertions.declareUserActivity(throttled: true)
+                recordPacerUserInput(for: session)
                 touchController.send(ev)
 
             case .clipboard:
@@ -546,7 +719,7 @@ public final class CompanionServer {
                 let newBitrate = session.bitrateController.apply(feedback: fb)
                 getEncoder(for: session)?.updateBitrate(kbps: newBitrate)
 
-            case .welcome, .authResult, .videoFrame, .audioFrame, .displayChanged, .gatherResult:
+            case .welcome, .authResult, .videoFrame, .audioFrame, .sessionTakenOver, .displayChanged, .gatherResult:
                 // Server-to-client messages ignored if unexpectedly received.
                 break
             }
@@ -563,6 +736,8 @@ public final class CompanionServer {
             cleanupIfActive(session)
             return
         }
+
+        session.clientName = hello.clientName
 
         if config.codec == .hevc && hello.caps.contains(.hevc) {
             session.negotiatedCodec = .hevc
@@ -589,7 +764,8 @@ public final class CompanionServer {
         }
         session.serverNonce = nonce
         stateLock.lock()
-        guard activeSession?.id == session.id, session.state == .awaitingHello else {
+        guard (activeSession?.id == session.id || pendingSession?.id == session.id),
+              session.state == .awaitingHello else {
             stateLock.unlock()
             return
         }
@@ -621,26 +797,32 @@ public final class CompanionServer {
     }
 
     private func handleAuth(_ auth: Auth, session: ClientSession) {
-        let expected = try? computeClientProof(
-            token: config.token,
-            serverNonce: session.serverNonce,
-            clientNonce: auth.clientNonce
-        )
+        let (verification, matchedSecret) = pairingManager.verifyWithMatchedSecret { candidate in
+            guard let expected = try? computeClientProof(
+                token: candidate,
+                serverNonce: session.serverNonce,
+                clientNonce: auth.clientNonce
+            ) else {
+                return false
+            }
+            return constantTimeEqual(expected, auth.clientProof)
+        }
 
-        guard let expected, constantTimeEqual(expected, auth.clientProof) else {
-            log("Authentication failed: invalid token proof")
+        guard case .accepted = verification, let secret = matchedSecret else {
+            let reason = verification.authFailureReason ?? "invalid token"
+            log("Authentication failed: \(reason)")
             setSessionClosing(session)
             let failure = AuthResult(
                 ok: false,
                 serverProof: Data(count: WireConstants.proofSize),
-                reason: "invalid token"
+                reason: reason
             )
             send(failure, on: session, closeAfterSend: true)
             return
         }
 
         guard let serverProof = try? computeServerProof(
-            token: config.token,
+            token: secret,
             serverNonce: session.serverNonce,
             clientNonce: auth.clientNonce
         ) else {
@@ -661,24 +843,54 @@ public final class CompanionServer {
             return
         }
 
+        var displaced: ClientSession?
         stateLock.lock()
-        guard activeSession?.id == session.id, session.state == .awaitingAuth else {
+        let isPending = pendingSession?.id == session.id
+        let isActive = activeSession?.id == session.id
+        guard (isPending || isActive), session.state == .awaitingAuth else {
             stateLock.unlock()
             return
+        }
+        if isPending {
+            pendingSession = nil
+            if let old = activeSession {
+                old.state = .closing
+                old.ownedPipeline = false
+                displaced = old
+            }
+            activeSession = session
         }
         session.state = .authenticated
         session.ownedPipeline = true
         stateLock.unlock()
 
+        var displacedResources: (encoder: ScreenCaptureEncoder?, pipelineTask: Task<Void, Never>?)?
+        if let displaced {
+            let takerName = session.clientName.isEmpty ? "another device" : session.clientName
+            log("Session taken over by \(takerName); notifying displaced client")
+            displacedResources = displaceSession(displaced, takenOverBy: session.clientName)
+        }
+
         send(AuthResult(ok: true, serverProof: serverProof, reason: ""), on: session)
         log("Client authenticated (codec: \(session.negotiatedCodec == .hevc ? "HEVC" : "H.264"))")
 
         powerAssertions.beginSession()
+        if config.enableLidAwake {
+            _ = lidAwakeManager.beginHold()
+        }
         startPowerActivityMonitor(for: session)
-        startAuthenticatedPipeline(for: session)
+        startAuthenticatedPipeline(
+            for: session,
+            previousEncoder: displacedResources?.encoder,
+            previousPipelineTask: displacedResources?.pipelineTask
+        )
     }
 
-    private func startAuthenticatedPipeline(for session: ClientSession) {
+    private func startAuthenticatedPipeline(
+        for session: ClientSession,
+        previousEncoder: ScreenCaptureEncoder? = nil,
+        previousPipelineTask: Task<Void, Never>? = nil
+    ) {
         guard isSessionAuthenticated(session) else { return }
 
         let req = session.requestedGeometry
@@ -700,6 +912,12 @@ public final class CompanionServer {
             on: session
         )
 
+        var curtainWindowIDs: Set<CGWindowID> = []
+        if config.enableCurtain {
+            let excluded: Set<CGDirectDisplayID> = displayResult.isVirtual ? [displayResult.displayID] : []
+            curtainWindowIDs = curtainManager.activate(excludingDisplayIDs: excluded)
+        }
+
         let encoder = ScreenCaptureEncoder(
             codec: session.negotiatedCodec,
             width: displayResult.geometry.pixelWidth,
@@ -708,6 +926,9 @@ public final class CompanionServer {
             bitrateKbps: session.bitrateController.currentBitrateKbps,
             captureAudio: config.enableAudio
         )
+        if !curtainWindowIDs.isEmpty {
+            encoder.updateExcludedWindowIDs(curtainWindowIDs)
+        }
 
         encoder.onVideoFrame = { [weak self, weak session] videoFrame in
             guard let self, let session else { return }
@@ -721,6 +942,12 @@ public final class CompanionServer {
             self.queue.async {
                 guard self.isSessionAuthenticated(session) else { return }
                 self.send(audioFrame, on: session)
+            }
+        }
+        encoder.onFrameActivity = { [weak self, weak session] changed in
+            guard let self, let session else { return }
+            self.queue.async {
+                self.handleFrameActivity(changed: changed, session: session)
             }
         }
         encoder.onStreamError = { [weak self, weak session] error in
@@ -738,16 +965,41 @@ public final class CompanionServer {
             return
         }
         session.encoder = encoder
+        if config.enableAdaptiveFPS {
+            session.pacer = AdaptiveFramePacer(maxFPS: displayResult.geometry.refreshHz)
+        } else {
+            session.pacer = nil
+        }
         stateLock.unlock()
 
         startClipboardMonitor(for: session)
+        if config.enableAdaptiveFPS {
+            startPacerTimer(for: session)
+        }
+
+        guard enableCapturePipeline else {
+            if previousEncoder != nil || previousPipelineTask != nil {
+                Task {
+                    if let previousEncoder {
+                        await previousEncoder.stop()
+                    }
+                    if let previousPipelineTask {
+                        await previousPipelineTask.value
+                    }
+                }
+            }
+            return
+        }
+
         enqueuePipelineOp(
             .start(
                 displayID: displayResult.displayID,
                 width: displayResult.geometry.pixelWidth,
                 height: displayResult.geometry.pixelHeight,
                 fps: displayResult.geometry.refreshHz,
-                isVirtual: displayResult.isVirtual
+                isVirtual: displayResult.isVirtual,
+                previousEncoder: previousEncoder,
+                previousTask: previousPipelineTask
             ),
             for: session,
             encoder: encoder
@@ -775,6 +1027,23 @@ public final class CompanionServer {
         )
 
         guard let encoder = getEncoder(for: session) else { return }
+        if config.enableCurtain {
+            let excluded: Set<CGDirectDisplayID> = result.isVirtual ? [result.displayID] : []
+            let curtainIDs = curtainManager.refresh(excludingDisplayIDs: excluded)
+            encoder.updateExcludedWindowIDs(curtainIDs)
+        }
+        if config.enableAdaptiveFPS {
+            var pacerAction: AdaptiveFramePacer.PacerAction?
+            stateLock.lock()
+            if activeSession?.id == session.id, session.state == .authenticated {
+                pacerAction = session.pacer?.updateMaxFPS(result.geometry.refreshHz)
+            }
+            stateLock.unlock()
+            if let pacerAction {
+                applyPacerAction(pacerAction, for: session)
+            }
+        }
+        guard enableCapturePipeline else { return }
         enqueuePipelineOp(
             .reconfigure(
                 displayID: result.displayID,
@@ -794,14 +1063,16 @@ public final class CompanionServer {
             stateLock.unlock()
             return
         }
-        if case .start = session.pendingPipelineOp,
+        if case .start(_, _, _, _, _, let prevEncoder, let prevTask) = session.pendingPipelineOp,
            case .reconfigure(let displayID, let width, let height, let fps, let isVirtual) = op {
             session.pendingPipelineOp = .start(
                 displayID: displayID,
                 width: width,
                 height: height,
                 fps: fps,
-                isVirtual: isVirtual
+                isVirtual: isVirtual,
+                previousEncoder: prevEncoder,
+                previousTask: prevTask
             )
         } else {
             session.pendingPipelineOp = op
@@ -832,7 +1103,13 @@ public final class CompanionServer {
             stateLock.unlock()
 
             switch nextOp {
-            case .start(let displayID, let width, let height, let fps, let isVirtual):
+            case .start(let displayID, let width, let height, let fps, let isVirtual, let previousEncoder, let previousTask):
+                if let previousEncoder {
+                    await previousEncoder.stop()
+                }
+                if let previousTask {
+                    await previousTask.value
+                }
                 if touchController.isAvailable {
                     _ = await touchController.activate()
                 }
@@ -953,7 +1230,9 @@ public final class CompanionServer {
                     width: result.geometry.pixelWidth,
                     height: result.geometry.pixelHeight,
                     fps: result.geometry.refreshHz,
-                    isVirtual: result.isVirtual
+                    isVirtual: result.isVirtual,
+                    previousEncoder: nil,
+                    previousTask: nil
                 ),
                 for: session,
                 encoder: encoder
@@ -1014,7 +1293,80 @@ public final class CompanionServer {
         timer.resume()
     }
 
+    private func startPacerTimer(for session: ClientSession) {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
+        timer.setEventHandler { [weak self, weak session] in
+            guard let self, let session else { return }
+            var action: AdaptiveFramePacer.PacerAction?
+            self.stateLock.lock()
+            if self.activeSession?.id == session.id, session.state == .authenticated {
+                action = session.pacer?.tick()
+            }
+            self.stateLock.unlock()
+            if let action {
+                self.applyPacerAction(action, for: session)
+            }
+        }
+
+        stateLock.lock()
+        guard activeSession?.id == session.id, session.state == .authenticated else {
+            stateLock.unlock()
+            timer.cancel()
+            return
+        }
+        let previousTimer = session.pacerTimer
+        session.pacerTimer = timer
+        stateLock.unlock()
+
+        previousTimer?.cancel()
+        timer.resume()
+    }
+
+    private func recordPacerUserInput(for session: ClientSession) {
+        guard config.enableAdaptiveFPS else { return }
+        var action: AdaptiveFramePacer.PacerAction?
+        stateLock.lock()
+        if activeSession?.id == session.id, session.state == .authenticated {
+            action = session.pacer?.recordUserInput()
+        }
+        stateLock.unlock()
+        if let action {
+            applyPacerAction(action, for: session)
+        }
+    }
+
+    private func handleFrameActivity(changed: Bool, session: ClientSession) {
+        guard config.enableAdaptiveFPS else { return }
+        var action: AdaptiveFramePacer.PacerAction?
+        stateLock.lock()
+        if activeSession?.id == session.id, session.state == .authenticated {
+            action = session.pacer?.recordFrameActivity(changed: changed)
+        }
+        stateLock.unlock()
+        if let action {
+            applyPacerAction(action, for: session)
+        }
+    }
+
+    private func applyPacerAction(_ action: AdaptiveFramePacer.PacerAction, for session: ClientSession) {
+        guard let encoder = getEncoder(for: session) else { return }
+        if let targetFPS = action.targetFPS {
+            encoder.setTargetFPS(targetFPS)
+        }
+        if action.requestCrispKeyframe {
+            encoder.requestCrispKeyframe(bitrateMultiplier: action.bitrateMultiplier)
+        }
+    }
+
     // MARK: - Helpers
+
+    private func ownVirtualDisplayIDs() -> Set<CGDirectDisplayID> {
+        if displayManager.isVirtual {
+            return [displayManager.activeDisplayID]
+        }
+        return []
+    }
 
     private func sessionState(for session: ClientSession) -> SessionState {
         stateLock.lock()
@@ -1037,7 +1389,8 @@ public final class CompanionServer {
     private func isSessionClosingOrInactive(_ session: ClientSession) -> Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return activeSession?.id != session.id || session.state == .closing
+        let tracked = activeSession?.id == session.id || pendingSession?.id == session.id
+        return !tracked || session.state == .closing
     }
 
     private func getEncoder(for session: ClientSession) -> ScreenCaptureEncoder? {
@@ -1047,7 +1400,7 @@ public final class CompanionServer {
     }
 
     private func serverCaps() -> Caps {
-        var caps: Caps = [.h264, .hevc, .fps120, .windowGather, .clipboard]
+        var caps: Caps = [.h264, .hevc, .fps120, .windowGather, .clipboard, .curtain, .sessionTakeover]
         if config.enableVirtualDisplay && VirtualDisplayManager.isSupported {
             caps.insert(.virtualDisplay)
         }
@@ -1059,6 +1412,9 @@ public final class CompanionServer {
         }
         if screenLockedProvider() {
             caps.insert(.screenLocked)
+        }
+        if isARDConflictActive {
+            caps.insert(.ardConflict)
         }
         return caps
     }
