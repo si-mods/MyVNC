@@ -42,6 +42,7 @@ type hiddenDesktopCtrl struct {
 	done     chan struct{}
 	backend  hiddendesktop.Backend
 	port     int // actual bound TCP port
+	pass     string
 	errText  string
 	showPass bool
 	portText string
@@ -75,9 +76,15 @@ func generateHiddenPassword() string {
 }
 
 func (a *app) hiddenPassword() string {
+	if a.hd != nil && a.hd.pass != "" {
+		return a.hd.pass
+	}
 	if a.secrets != nil {
 		if raw, err := a.secrets.Get(hiddenDesktopSecretKey); err == nil && len(raw) > 0 {
 			if c, ok := decodeCredential(raw); ok && c.Pass != "" {
+				if a.hd != nil {
+					a.hd.pass = c.Pass
+				}
 				return c.Pass
 			}
 		}
@@ -90,6 +97,9 @@ func (a *app) ensureHiddenPassword() string {
 		return p
 	}
 	p := generateHiddenPassword()
+	if a.hd != nil {
+		a.hd.pass = p
+	}
 	if a.secrets != nil {
 		if err := a.secrets.Set(hiddenDesktopSecretKey, []byte(p)); err != nil {
 			a.log.Warn("hidden desktop password save failed", "err", err)
@@ -107,6 +117,7 @@ func (a *app) regenerateHiddenPassword() {
 			return
 		}
 	}
+	a.hd.pass = p
 	a.notify(locales.HiddenDesktopPasswordUpdated())
 	if a.hd.running || a.hd.starting {
 		a.startHiddenDesktop()

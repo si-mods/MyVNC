@@ -85,6 +85,7 @@ type macHostCtrl struct {
 	cancel          context.CancelFunc
 	done            chan struct{}
 	port            int
+	token           string
 	fingerprint     string
 	virtualDisplay  bool
 	audio           bool
@@ -353,13 +354,101 @@ func openMacSystemURL(u string) {
 	_ = exec.Command("open", u).Start()
 }
 
-func (a *app) macHostToken() string {
-	if a.secrets != nil {
-		if raw, err := a.secrets.Get(macHostSecretKey); err == nil && len(raw) > 0 {
-			if c, ok := decodeCredential(raw); ok && c.Pass != "" {
-				return c.Pass
-			}
+const macHostSecretTimeout = 2 * time.Second
+
+func secretGetWithTimeout(ctx context.Context, store secretStore, key string) ([]byte, error) {
+	if store == nil {
+		return nil, errors.New("no secret store")
+	}
+	type res struct {
+		b   []byte
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		b, err := store.Get(key)
+		ch <- res{b, err}
+	}()
+	timer := time.NewTimer(macHostSecretTimeout)
+	defer timer.Stop()
+	select {
+	case r := <-ch:
+		return r.b, r.err
+	case <-timer.C:
+		return nil, errors.New("secret store timed out")
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func secretSetWithTimeout(ctx context.Context, store secretStore, key string, val []byte) error {
+	if store == nil {
+		return errors.New("no secret store")
+	}
+	ch := make(chan error, 1)
+	go func() {
+		ch <- store.Set(key, val)
+	}()
+	timer := time.NewTimer(macHostSecretTimeout)
+	defer timer.Stop()
+	select {
+	case err := <-ch:
+		return err
+	case <-timer.C:
+		return errors.New("secret store timed out")
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func readFallbackToken(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func writeFallbackToken(path, tok string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(tok+"\n"), 0o600)
+}
+
+func (a *app) macHostTokenFallbackPath() string {
+	return filepath.Join(a.dir, "companion-tls", "token")
+}
+
+// resolveMacHostToken loads or creates the pairing token off the main thread,
+// preferring the system Keychain and falling back to a 0600 file only when
+// Keychain is locked or unavailable (e.g. headless/SSH sessions).
+func (a *app) resolveMacHostToken(ctx context.Context, cached string) string {
+	if cached != "" {
+		return cached
+	}
+	if raw, err := secretGetWithTimeout(ctx, a.secrets, macHostSecretKey); err == nil && len(raw) > 0 {
+		if c, ok := decodeCredential(raw); ok && c.Pass != "" {
+			return c.Pass
 		}
+	}
+	fallbackPath := a.macHostTokenFallbackPath()
+	if tok := readFallbackToken(fallbackPath); tok != "" {
+		return tok
+	}
+	tok := generateMacHostToken()
+	if err := secretSetWithTimeout(ctx, a.secrets, macHostSecretKey, []byte(tok)); err != nil {
+		a.log.Warn("mac host pairing token keychain save failed; using 0600 fallback", "err", err)
+		if ferr := writeFallbackToken(fallbackPath, tok); ferr != nil {
+			a.log.Warn("mac host pairing token fallback save failed", "err", ferr)
+		}
+	}
+	return tok
+}
+
+func (a *app) macHostToken() string {
+	if a.mh != nil && a.mh.token != "" {
+		return a.mh.token
 	}
 	return ""
 }
@@ -368,24 +457,26 @@ func (a *app) ensureMacHostToken() string {
 	if tok := a.macHostToken(); tok != "" {
 		return tok
 	}
-	tok := generateMacHostToken()
-	if a.secrets != nil {
-		if err := a.secrets.Set(macHostSecretKey, []byte(tok)); err != nil {
-			a.log.Warn("mac host pairing token save failed", "err", err)
-		}
+	tok := a.resolveMacHostToken(context.Background(), "")
+	if a.mh != nil {
+		a.mh.token = tok
 	}
 	return tok
 }
 
 func (a *app) regenerateMacHostToken() {
 	tok := generateMacHostToken()
-	if a.secrets != nil {
-		if err := a.secrets.Set(macHostSecretKey, []byte(tok)); err != nil {
-			a.mh.errText = err.Error()
-			a.bump()
-			return
+	a.mh.token = tok
+	fallbackPath := a.macHostTokenFallbackPath()
+	store := a.secrets
+	go func() {
+		if err := secretSetWithTimeout(context.Background(), store, macHostSecretKey, []byte(tok)); err != nil {
+			a.log.Warn("mac host pairing token keychain save failed; using 0600 fallback", "err", err)
+			_ = writeFallbackToken(fallbackPath, tok)
+		} else {
+			_ = os.Remove(fallbackPath)
 		}
-	}
+	}()
 	a.notify(locales.MacHostTokenUpdated())
 	if a.mh.running || a.mh.starting {
 		a.startMacHost()
@@ -418,14 +509,14 @@ func (a *app) startMacHost() {
 	a.mh.errText = ""
 	a.bump()
 
-	tok := a.ensureMacHostToken()
+	cachedTok := a.mh.token
 	port := a.cfg.MacHostPort
 	if port < 0 || port > 65535 {
 		port = companion.DefaultPort
 	}
 	req := macHostStartReq{
 		Port:           port,
-		Token:          tok,
+		Token:          cachedTok,
 		IdentityDir:    filepath.Join(a.dir, "companion-tls"),
 		Codec:          a.cfg.EffectiveMacHostCodec(),
 		FPS:            a.cfg.EffectiveMacHostFPS(),
@@ -441,11 +532,25 @@ func (a *app) startMacHost() {
 
 	go func() {
 		defer close(done)
+		tok := a.resolveMacHostToken(ctx, cachedTok)
+		if ctx.Err() != nil {
+			return
+		}
+		req.Token = tok
+		a.post(func() {
+			if a.mh.gen != gen {
+				return
+			}
+			a.mh.token = tok
+		})
+
+		a.log.Info("mac host starting", "port", req.Port, "codec", req.Codec, "fps", req.FPS)
 		h, err := runner(ctx, req)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
+			a.log.Warn("mac host failed to start", "err", err)
 			a.post(func() {
 				if a.mh.gen != gen {
 					return
@@ -460,6 +565,7 @@ func (a *app) startMacHost() {
 		}
 
 		r := h.Ready()
+		a.log.Info("mac host ready", "port", r.Port, "screenRecording", r.ScreenRecording, "accessibility", r.Accessibility)
 		if ctx.Err() == nil {
 			a.post(func() {
 				if a.mh.gen != gen {
