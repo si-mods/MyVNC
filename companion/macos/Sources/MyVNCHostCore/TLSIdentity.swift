@@ -96,6 +96,17 @@ public final class TLSIdentity {
     }
 
     public static func generate(commonName: String = "MyVNC Companion") throws -> TLSIdentity {
+        return try loadOrGenerate(in: nil, commonName: commonName)
+    }
+
+    /// Loads an existing ECDSA P-256 identity from `persistDir` (if present and
+    /// not expiring within 24 hours), or generates a new one there so the host's
+    /// TOFU SHA-256 fingerprint stays stable across app restarts. When
+    /// `persistDir` is nil, a fresh ephemeral identity is created.
+    public static func loadOrGenerate(
+        in persistDir: URL?,
+        commonName: String = "MyVNC Companion"
+    ) throws -> TLSIdentity {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("myvnc-tls-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(
@@ -111,8 +122,22 @@ public final class TLSIdentity {
             }
         }
 
-        let keyURL = dir.appendingPathComponent("key.pem")
-        let certURL = dir.appendingPathComponent("cert.pem")
+        let keyURL: URL
+        let certURL: URL
+        var removeKeyAndCert = true
+        if let persistDir {
+            try fm.createDirectory(
+                at: persistDir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            keyURL = persistDir.appendingPathComponent("key.pem")
+            certURL = persistDir.appendingPathComponent("cert.pem")
+            removeKeyAndCert = false
+        } else {
+            keyURL = dir.appendingPathComponent("key.pem")
+            certURL = dir.appendingPathComponent("cert.pem")
+        }
         let derURL = dir.appendingPathComponent("cert.der")
         let p12URL = dir.appendingPathComponent("identity.p12")
         let keychainURL = dir.appendingPathComponent("ephemeral.keychain-db")
@@ -120,27 +145,45 @@ public final class TLSIdentity {
         let p12Pass = try randomHex(byteCount: 16)
         let kcPass = try randomHex(byteCount: 16)
         defer {
-            try? fm.removeItem(at: keyURL)
-            try? fm.removeItem(at: certURL)
+            if removeKeyAndCert {
+                try? fm.removeItem(at: keyURL)
+                try? fm.removeItem(at: certURL)
+            }
             try? fm.removeItem(at: derURL)
             try? fm.removeItem(at: p12URL)
         }
 
-        try runOpenSSL(
-            step: "ecparam",
-            arguments: ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", keyURL.path]
-        )
-        let safeName = sanitizeCommonName(commonName)
-        try runOpenSSL(
-            step: "req",
-            arguments: [
-                "req", "-new", "-x509",
-                "-key", keyURL.path,
-                "-out", certURL.path,
-                "-days", "365",
-                "-subj", "/CN=\(safeName)",
-            ]
-        )
+        var reuseExisting = false
+        if !removeKeyAndCert,
+           fm.fileExists(atPath: keyURL.path),
+           fm.fileExists(atPath: certURL.path) {
+            if (try? runOpenSSL(
+                step: "x509-checkend",
+                arguments: ["x509", "-checkend", "86400", "-noout", "-in", certURL.path]
+            )) != nil {
+                reuseExisting = true
+            }
+        }
+
+        if !reuseExisting {
+            try runOpenSSL(
+                step: "ecparam",
+                arguments: ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", keyURL.path]
+            )
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyURL.path)
+            let safeName = sanitizeCommonName(commonName)
+            let validityDays = removeKeyAndCert ? "365" : "3650"
+            try runOpenSSL(
+                step: "req",
+                arguments: [
+                    "req", "-new", "-x509",
+                    "-key", keyURL.path,
+                    "-out", certURL.path,
+                    "-days", validityDays,
+                    "-subj", "/CN=\(safeName)",
+                ]
+            )
+        }
         try runOpenSSL(
             step: "x509",
             arguments: ["x509", "-in", certURL.path, "-outform", "DER", "-out", derURL.path]

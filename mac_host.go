@@ -1,0 +1,763 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/companion"
+	"github.com/si-mods/MyVNC/locales"
+)
+
+const macHostSecretKey = "myvnc:mac-host-token"
+
+const macHostTokenAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+var (
+	macHostCodecs = []string{"hevc", "h264"}
+	macHostFPSs   = []int{60, 120}
+)
+
+type macHostStartReq struct {
+	Port           int
+	Token          string
+	IdentityDir    string
+	Codec          string
+	FPS            int
+	VirtualDisplay bool
+	Audio          bool
+}
+
+type macHostReady struct {
+	Event           string `json:"event"`
+	Port            int    `json:"port"`
+	Fingerprint     string `json:"fingerprint"`
+	VirtualDisplay  bool   `json:"virtualDisplay"`
+	Audio           bool   `json:"audio"`
+	Touch           bool   `json:"touch"`
+	ScreenRecording bool   `json:"screenRecording"`
+	Accessibility   bool   `json:"accessibility"`
+}
+
+type macHostPerms struct {
+	ScreenRecording bool
+	Accessibility   bool
+	Known           bool
+}
+
+// macHostHandle represents a running myvnc-host process (real subprocess or test fake).
+type macHostHandle interface {
+	Ready() macHostReady
+	Wait() error
+	Stop() error
+}
+
+// macHostCtrl owns the bundled macOS Companion Host (`myvnc-host`) lifecycle
+// driven from the GUI. All mutating fields are touched on the main UI thread
+// via a.post.
+type macHostCtrl struct {
+	supported  bool
+	runner     func(ctx context.Context, req macHostStartReq) (macHostHandle, error)
+	checkPerms func(ctx context.Context) (macHostPerms, error)
+	openURL    func(url string)
+
+	running         bool
+	starting        bool
+	gen             uint64
+	cancel          context.CancelFunc
+	done            chan struct{}
+	port            int
+	fingerprint     string
+	virtualDisplay  bool
+	audio           bool
+	touch           bool
+	screenRecording bool
+	accessibility   bool
+	permKnown       bool
+	errText         string
+	showToken       bool
+	portText        string
+}
+
+func newMacHostCtrl(supported bool, port int) *macHostCtrl {
+	if port <= 0 {
+		port = companion.DefaultPort
+	}
+	return &macHostCtrl{
+		supported:  supported,
+		runner:     spawnMacHostProcess,
+		checkPerms: probeMacHostPermissions,
+		openURL:    openMacSystemURL,
+		portText:   strconv.Itoa(port),
+	}
+}
+
+func generateMacHostToken() string {
+	const n = 8
+	var b strings.Builder
+	b.Grow(n)
+	maxIdx := big.NewInt(int64(len(macHostTokenAlphabet)))
+	for range n {
+		idx, err := rand.Int(rand.Reader, maxIdx)
+		if err != nil {
+			b.WriteByte('A')
+			continue
+		}
+		b.WriteByte(macHostTokenAlphabet[idx.Int64()])
+	}
+	return b.String()
+}
+
+func findMacHostBinary() (string, error) {
+	var candidates []string
+	if resDir, err := mygo.App.Path(mygo.PathResources); err == nil && resDir != "" {
+		candidates = append(candidates, filepath.Join(resDir, "myvnc-host"))
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "..", "Resources", "myvnc-host"),
+			filepath.Join(exeDir, "myvnc-host"),
+		)
+	}
+	candidates = append(candidates,
+		filepath.Join("companion", "macos", ".build", "release", "myvnc-host"),
+		filepath.Join("companion", "macos", ".build", "debug", "myvnc-host"),
+	)
+	for _, p := range candidates {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	if p, err := exec.LookPath("myvnc-host"); err == nil {
+		return p, nil
+	}
+	return "", errors.New("bundled myvnc-host helper not found")
+}
+
+type realMacHostProcess struct {
+	cmd   *exec.Cmd
+	stdin io.WriteCloser
+	ready macHostReady
+	waitC chan error
+
+	stopOnce sync.Once
+}
+
+func (p *realMacHostProcess) Ready() macHostReady { return p.ready }
+
+func (p *realMacHostProcess) Wait() error {
+	return <-p.waitC
+}
+
+func (p *realMacHostProcess) Stop() error {
+	p.stopOnce.Do(func() {
+		if p.stdin != nil {
+			_ = p.stdin.Close()
+		}
+		if p.cmd.Process != nil {
+			terminateMacHostProcess(p.cmd.Process)
+		}
+		select {
+		case <-p.waitC:
+		case <-time.After(3 * time.Second):
+			if p.cmd.Process != nil {
+				_ = p.cmd.Process.Kill()
+			}
+			<-p.waitC
+		}
+	})
+	return nil
+}
+
+func spawnMacHostProcess(ctx context.Context, req macHostStartReq) (macHostHandle, error) {
+	bin, err := findMacHostBinary()
+	if err != nil {
+		return nil, err
+	}
+	args := []string{
+		"--port", strconv.Itoa(req.Port),
+		"--fps", strconv.Itoa(req.FPS),
+		"--codec", req.Codec,
+		"--json-status",
+		"--stdin-eof",
+	}
+	if req.IdentityDir != "" {
+		args = append(args, "--identity-dir", req.IdentityDir)
+	}
+	if !req.VirtualDisplay {
+		args = append(args, "--no-virtual-display")
+	}
+	if !req.Audio {
+		args = append(args, "--no-audio")
+	}
+
+	cmd := exec.Command(bin, args...)
+	cmd.Env = append(os.Environ(), "MYVNC_COMPANION_TOKEN="+req.Token)
+
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, err
+	}
+	var stderrBuf bytes.Buffer
+	var stderrMu sync.Mutex
+	stderrPipe, err := cmd.StderrPipe()
+	if err != nil {
+		_ = stdin.Close()
+		return nil, err
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		return nil, err
+	}
+
+	// Drain stderr continuously so the child never blocks on a full pipe.
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, rerr := stderrPipe.Read(buf)
+			if n > 0 {
+				stderrMu.Lock()
+				if stderrBuf.Len() < 8192 {
+					stderrBuf.Write(buf[:n])
+				}
+				stderrMu.Unlock()
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}()
+
+	readyCh := make(chan macHostReady, 1)
+	readErrCh := make(chan error, 1)
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		sc.Buffer(make([]byte, 4096), 64*1024)
+		sent := false
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" || !strings.HasPrefix(line, "{") {
+				continue
+			}
+			var r macHostReady
+			if err := json.Unmarshal([]byte(line), &r); err == nil && r.Event == "ready" && !sent {
+				sent = true
+				readyCh <- r
+			}
+		}
+		if !sent {
+			if err := sc.Err(); err != nil {
+				readErrCh <- err
+			} else {
+				readErrCh <- io.EOF
+			}
+		}
+	}()
+
+	waitC := make(chan error, 1)
+	go func() {
+		waitC <- cmd.Wait()
+	}()
+
+	lastErr := func(fallback error) error {
+		stderrMu.Lock()
+		msg := strings.TrimSpace(stderrBuf.String())
+		stderrMu.Unlock()
+		if msg != "" {
+			lines := strings.Split(msg, "\n")
+			return errors.New(strings.TrimSpace(lines[len(lines)-1]))
+		}
+		return fallback
+	}
+
+	startTimer := time.NewTimer(15 * time.Second)
+	defer startTimer.Stop()
+
+	select {
+	case r := <-readyCh:
+		return &realMacHostProcess{
+			cmd:   cmd,
+			stdin: stdin,
+			ready: r,
+			waitC: waitC,
+		}, nil
+	case err := <-readErrCh:
+		_ = stdin.Close()
+		<-waitC
+		return nil, lastErr(fmt.Errorf("myvnc-host exited before ready: %w", err))
+	case <-ctx.Done():
+		_ = stdin.Close()
+		if cmd.Process != nil {
+			terminateMacHostProcess(cmd.Process)
+		}
+		<-waitC
+		return nil, ctx.Err()
+	case <-startTimer.C:
+		_ = stdin.Close()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		<-waitC
+		return nil, lastErr(errors.New("timed out waiting for myvnc-host to start"))
+	}
+}
+
+func probeMacHostPermissions(ctx context.Context) (macHostPerms, error) {
+	bin, err := findMacHostBinary()
+	if err != nil {
+		return macHostPerms{}, err
+	}
+	pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(pctx, bin, "--check-permissions").Output()
+	if err != nil {
+		return macHostPerms{}, err
+	}
+	var r macHostReady
+	if err := json.Unmarshal(bytes.TrimSpace(out), &r); err != nil {
+		return macHostPerms{}, err
+	}
+	return macHostPerms{
+		ScreenRecording: r.ScreenRecording,
+		Accessibility:   r.Accessibility,
+		Known:           true,
+	}, nil
+}
+
+func openMacSystemURL(u string) {
+	_ = exec.Command("open", u).Start()
+}
+
+func (a *app) macHostToken() string {
+	if a.secrets != nil {
+		if raw, err := a.secrets.Get(macHostSecretKey); err == nil && len(raw) > 0 {
+			if c, ok := decodeCredential(raw); ok && c.Pass != "" {
+				return c.Pass
+			}
+		}
+	}
+	return ""
+}
+
+func (a *app) ensureMacHostToken() string {
+	if tok := a.macHostToken(); tok != "" {
+		return tok
+	}
+	tok := generateMacHostToken()
+	if a.secrets != nil {
+		if err := a.secrets.Set(macHostSecretKey, []byte(tok)); err != nil {
+			a.log.Warn("mac host pairing token save failed", "err", err)
+		}
+	}
+	return tok
+}
+
+func (a *app) regenerateMacHostToken() {
+	tok := generateMacHostToken()
+	if a.secrets != nil {
+		if err := a.secrets.Set(macHostSecretKey, []byte(tok)); err != nil {
+			a.mh.errText = err.Error()
+			a.bump()
+			return
+		}
+	}
+	a.notify(locales.MacHostTokenUpdated())
+	if a.mh.running || a.mh.starting {
+		a.startMacHost()
+	} else {
+		a.bump()
+	}
+}
+
+func (a *app) macHostDisplayAddr() string {
+	port := a.mh.port
+	if port <= 0 {
+		port = a.cfg.MacHostPort
+	}
+	if port <= 0 {
+		port = companion.DefaultPort
+	}
+	return fmt.Sprintf("companion://%s:%d", preferredLANIP(), port)
+}
+
+func (a *app) startMacHost() {
+	if a.mh == nil || !a.mh.supported {
+		return
+	}
+	a.stopMacHost()
+
+	a.mh.gen++
+	gen := a.mh.gen
+	a.mh.starting = true
+	a.mh.running = false
+	a.mh.errText = ""
+	a.bump()
+
+	tok := a.ensureMacHostToken()
+	port := a.cfg.MacHostPort
+	if port < 0 || port > 65535 {
+		port = companion.DefaultPort
+	}
+	req := macHostStartReq{
+		Port:           port,
+		Token:          tok,
+		IdentityDir:    filepath.Join(a.dir, "companion-tls"),
+		Codec:          a.cfg.EffectiveMacHostCodec(),
+		FPS:            a.cfg.EffectiveMacHostFPS(),
+		VirtualDisplay: a.cfg.MacHostVirtualDisplay,
+		Audio:          a.cfg.MacHostAudio,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	a.mh.cancel = cancel
+	a.mh.done = done
+	runner := a.mh.runner
+
+	go func() {
+		defer close(done)
+		h, err := runner(ctx, req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			a.post(func() {
+				if a.mh.gen != gen {
+					return
+				}
+				a.mh.starting = false
+				a.mh.running = false
+				a.mh.errText = err.Error()
+				a.cfg.MacHostEnabled = false
+				a.saveConfig()
+			})
+			return
+		}
+
+		r := h.Ready()
+		if ctx.Err() == nil {
+			a.post(func() {
+				if a.mh.gen != gen {
+					return
+				}
+				a.mh.port = r.Port
+				a.mh.fingerprint = r.Fingerprint
+				a.mh.virtualDisplay = r.VirtualDisplay
+				a.mh.audio = r.Audio
+				a.mh.touch = r.Touch
+				a.mh.screenRecording = r.ScreenRecording
+				a.mh.accessibility = r.Accessibility
+				a.mh.permKnown = true
+				a.mh.starting = false
+				a.mh.running = true
+				a.mh.errText = ""
+			})
+		}
+
+		waitDone := make(chan error, 1)
+		go func() {
+			waitDone <- h.Wait()
+		}()
+
+		var exitErr error
+		select {
+		case <-ctx.Done():
+			_ = h.Stop()
+			<-waitDone
+			return
+		case exitErr = <-waitDone:
+		}
+
+		if ctx.Err() != nil {
+			return
+		}
+		a.post(func() {
+			if a.mh.gen != gen {
+				return
+			}
+			a.mh.running = false
+			a.mh.starting = false
+			if exitErr != nil {
+				a.mh.errText = exitErr.Error()
+			}
+		})
+	}()
+}
+
+func (a *app) stopMacHost() {
+	if a.mh == nil {
+		return
+	}
+	a.mh.gen++
+	cancel := a.mh.cancel
+	done := a.mh.done
+	a.mh.cancel = nil
+	a.mh.done = nil
+	a.mh.running = false
+	a.mh.starting = false
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+	a.bump()
+}
+
+func (a *app) toggleMacHost() {
+	a.saveConfig()
+	if a.cfg.MacHostEnabled {
+		a.startMacHost()
+	} else {
+		a.mh.errText = ""
+		a.stopMacHost()
+	}
+}
+
+func (a *app) restartMacHostIfRunning() {
+	a.saveConfig()
+	if a.cfg.MacHostEnabled && (a.mh.running || a.mh.starting) {
+		a.startMacHost()
+	}
+}
+
+func (a *app) applyMacHostPort() {
+	p, err := strconv.Atoi(strings.TrimSpace(a.mh.portText))
+	if err != nil || p < 1024 || p > 65535 {
+		a.mh.portText = strconv.Itoa(a.cfg.MacHostPort)
+		a.bump()
+		return
+	}
+	if p == a.cfg.MacHostPort {
+		return
+	}
+	a.cfg.MacHostPort = p
+	a.restartMacHostIfRunning()
+}
+
+func (a *app) recheckMacHostPermissions() {
+	if a.mh == nil || a.mh.checkPerms == nil {
+		return
+	}
+	if a.mh.running {
+		// Restarting lets the helper re-read newly granted TCC permissions cleanly.
+		a.startMacHost()
+		return
+	}
+	check := a.mh.checkPerms
+	go func() {
+		perms, err := check(context.Background())
+		if err != nil {
+			return
+		}
+		a.post(func() {
+			a.mh.screenRecording = perms.ScreenRecording
+			a.mh.accessibility = perms.Accessibility
+			a.mh.permKnown = perms.Known
+		})
+	}()
+}
+
+func (a *app) copyMacHostAddress() {
+	a.svc.WriteClipboard(a.macHostDisplayAddr())
+	a.notify(locales.MacHostAddressCopied())
+}
+
+func (a *app) copyMacHostToken() {
+	a.svc.WriteClipboard(a.ensureMacHostToken())
+	a.notify(locales.MacHostTokenCopied())
+}
+
+func (a *app) copyMacHostFingerprint() {
+	if a.mh.fingerprint == "" {
+		return
+	}
+	a.svc.WriteClipboard(a.mh.fingerprint)
+	a.notify(locales.MacHostFingerprintCopied())
+}
+
+func macHostCodecName(codec string) string {
+	switch codec {
+	case "h264":
+		return locales.ArdCodecH264()
+	default:
+		return locales.ArdCodecHEVC()
+	}
+}
+
+func shortFingerprint(fp string) string {
+	if len(fp) <= 23 {
+		return fp
+	}
+	return fp[:23] + "…"
+}
+
+func (a *app) macHostHomeCard(k *colors) {
+	a.show(func() bool { return a.mh != nil && a.mh.running }, func() {
+		calmNoticeCard(
+			toneGood,
+			"monitor-play",
+			locales.MacHostRunningTitle(),
+			a.str(func() string { return locales.MacHostRunningDetail(a.macHostDisplayAddr()) }),
+			noticeAction{Label: locales.MacHostCopyAddress(), Primary: true, OnClick: a.on(a.copyMacHostAddress)},
+			noticeAction{Label: locales.MacHostCopyToken(), OnClick: a.on(a.copyMacHostToken)},
+			noticeAction{Label: locales.Settings(), OnClick: a.on(func() {
+				a.settingsPage = "machost"
+				a.openSettings()
+			})},
+		)
+	})
+}
+
+func (a *app) macHostView(k *colors) {
+	settingNote(k, locales.MacHostHelp())
+
+	// Live status card with copy actions when running, or error notice if startup failed.
+	keyed(a, func() string {
+		a.rev.Get()
+		switch {
+		case a.mh.errText != "":
+			return "err:" + a.mh.errText
+		case a.mh.running:
+			return "run:" + a.macHostDisplayAddr() + ":" + a.mh.fingerprint
+		case a.mh.starting:
+			return "starting"
+		default:
+			return "stopped"
+		}
+	}, func(_ string) {
+		switch {
+		case a.mh.errText != "":
+			calmNoticeCard(toneDanger, "alert-circle", locales.MacHostErrorTitle(), a.mh.errText)
+		case a.mh.running:
+			detail := locales.MacHostRunningDetail(a.macHostDisplayAddr())
+			if a.mh.fingerprint != "" {
+				detail += " · " + shortFingerprint(a.mh.fingerprint)
+			}
+			actions := []noticeAction{
+				{Label: locales.MacHostCopyAddress(), Primary: true, OnClick: a.on(a.copyMacHostAddress)},
+				{Label: locales.MacHostCopyToken(), OnClick: a.on(a.copyMacHostToken)},
+			}
+			if a.mh.fingerprint != "" {
+				actions = append(actions, noticeAction{Label: locales.MacHostCopyFingerprint(), OnClick: a.on(a.copyMacHostFingerprint)})
+			}
+			calmNoticeCard(toneGood, "monitor-play", locales.MacHostRunningTitle(), detail, actions...)
+		case a.mh.starting:
+			settingsSummaryCard("monitor-play", locales.MacHostStarting(), locales.MacHostStartingDetail(), false)
+		default:
+			settingsSummaryCard("monitor-play", locales.MacHostStoppedTitle(), locales.MacHostStoppedDetail(), false)
+		}
+	})
+
+	// Permission guidance card when running and Screen Recording or Accessibility is missing.
+	keyed(a, func() string {
+		a.rev.Get()
+		if !a.mh.running || !a.mh.permKnown || (a.mh.screenRecording && a.mh.accessibility) {
+			return "ok"
+		}
+		return fmt.Sprintf("sr=%v:ax=%v", a.mh.screenRecording, a.mh.accessibility)
+	}, func(state string) {
+		if state == "ok" {
+			return
+		}
+		var actions []noticeAction
+		if !a.mh.screenRecording {
+			actions = append(actions, noticeAction{
+				Label:   locales.MacHostOpenScreenRecording(),
+				Primary: true,
+				OnClick: a.on(func() {
+					if a.mh.openURL != nil {
+						a.mh.openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+					}
+				}),
+			})
+		}
+		if !a.mh.accessibility {
+			actions = append(actions, noticeAction{
+				Label:   locales.MacHostOpenAccessibility(),
+				Primary: a.mh.screenRecording,
+				OnClick: a.on(func() {
+					if a.mh.openURL != nil {
+						a.mh.openURL("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+					}
+				}),
+			})
+		}
+		actions = append(actions, noticeAction{
+			Label:   locales.MacHostRecheckPermissions(),
+			OnClick: a.on(a.recheckMacHostPermissions),
+		})
+		calmNoticeCard(toneWarn, "shield-check", locales.MacHostPermissionsTitle(), locales.MacHostPermissionsDetail(), actions...)
+	})
+
+	a.settingSwitch(k, locales.MacHostEnable(), locales.MacHostEnableHint(), &a.cfg.MacHostEnabled, a.toggleMacHost)
+
+	settingRow(k, locales.MacHostToken(), locales.MacHostTokenHint(), func() {
+		ui.Text(a.str(func() string {
+			tok := a.macHostToken()
+			if tok == "" {
+				return "—"
+			}
+			if a.mh.showToken {
+				return tok
+			}
+			return "••••••••"
+		})).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
+		ui.Button(a.str(func() string {
+			if a.mh.showToken {
+				return locales.Hide()
+			}
+			return locales.Show()
+		})).OnClick(a.on(func() {
+			a.ensureMacHostToken()
+			a.mh.showToken = !a.mh.showToken
+		}))
+		ui.Button(locales.Copy()).OnClick(a.on(a.copyMacHostToken))
+		ui.Button(locales.HiddenDesktopRegenerate()).OnClick(a.on(a.regenerateMacHostToken))
+	})
+
+	settingRow(k, locales.MacHostCodec(), locales.AppliesNextStart(), func() {
+		selectOf(a, &a.cfg.MacHostCodec, macHostCodecs, macHostCodecName, a.restartMacHostIfRunning)
+	})
+
+	settingRow(k, locales.MacHostFPS(), locales.AppliesNextStart(), func() {
+		selectOf(a, &a.cfg.MacHostFPS, macHostFPSs, companionFPSName, a.restartMacHostIfRunning)
+	})
+
+	a.settingSwitch(k, locales.MacHostVirtualDisplay(), locales.MacHostVirtualDisplayHint(), &a.cfg.MacHostVirtualDisplay, a.restartMacHostIfRunning)
+
+	a.settingSwitch(k, locales.MacHostAudio(), locales.MacHostAudioHint(), &a.cfg.MacHostAudio, a.restartMacHostIfRunning)
+
+	settingRow(k, locales.MacHostPort(), locales.MacHostPortHint(), func() {
+		ui.TextInput(bind(a, &a.mh.portText)).
+			OnSubmit(a.on(a.applyMacHostPort)).
+			Label(locales.MacHostPort()).
+			Style(s.Width(96))
+		ui.Button(locales.Apply()).OnClick(a.on(a.applyMacHostPort))
+	})
+}

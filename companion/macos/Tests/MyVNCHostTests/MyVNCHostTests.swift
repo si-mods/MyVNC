@@ -414,6 +414,48 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertEqual(TLSIdentity.sanitizeCommonName("MyVNC Host"), "MyVNC Host")
     }
 
+    func testTLSIdentityPersistenceKeepsStableFingerprint() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("myvnc-tls-persist-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let first = try TLSIdentity.loadOrGenerate(in: dir)
+        let fp1 = first.fingerprintSHA256
+        XCTAssertFalse(fp1.isEmpty)
+        first.cleanup()
+
+        // Persisted PEMs must survive ephemeral keychain cleanup and reload with the exact same fingerprint.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("key.pem").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("cert.pem").path))
+
+        let second = try TLSIdentity.loadOrGenerate(in: dir)
+        defer { second.cleanup() }
+        XCTAssertEqual(second.fingerprintSHA256, fp1)
+    }
+
+    func testCompanionServerEphemeralPortReadyCallback() throws {
+        let server = try CompanionServer(config: CompanionConfig(
+            port: 0,
+            token: "TEST1234",
+            enableVirtualDisplay: false,
+            enableAudio: false,
+            enableBonjour: false
+        ))
+        defer { server.stop() }
+
+        let ready = expectation(description: "listener ready")
+        var boundPort: UInt16 = 0
+        server.onListenerState = { result in
+            if case .success(let port) = result {
+                boundPort = port
+                ready.fulfill()
+            }
+        }
+        try server.start()
+        wait(for: [ready], timeout: 5.0)
+        XCTAssertGreaterThan(boundPort, 0)
+    }
+
     // MARK: - Window Gather Geometry
 
     func testWindowGatherGeometry() {

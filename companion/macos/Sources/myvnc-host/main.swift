@@ -1,3 +1,5 @@
+import ApplicationServices
+import CoreGraphics
 import Darwin
 import Foundation
 import MyVNCHostCore
@@ -6,11 +8,15 @@ import Security
 private struct CLIOptions {
     var port: UInt16 = WireConstants.defaultPort
     var token: String?
+    var identityDir: String?
     var fps: Int = 60
     var codec: VideoCodec = .hevc
     var enableVirtualDisplay = true
     var enableAudio = true
     var enableBonjour = true
+    var jsonStatus = false
+    var stdinEOF = false
+    var checkPermissions = false
     var showHelp = false
 }
 
@@ -19,13 +25,17 @@ private func printUsage() {
     Usage: myvnc-host [options]
 
     Options:
-      --port <1-65535>        TCP listen port (default: \(WireConstants.defaultPort))
-      --token <secret>        Pairing token (auto-generates 8-char token if omitted)
+      --port <0-65535>        TCP listen port (0 = ephemeral; default: \(WireConstants.defaultPort))
+      --token <secret>        Pairing token (or set MYVNC_COMPANION_TOKEN; auto-generates 8-char token if omitted)
+      --identity-dir <path>   Persist self-signed TLS key/cert in this directory for a stable TOFU fingerprint
       --fps <30-120>          Max capture frame rate (default: 60)
       --codec <h264|hevc>     Preferred video codec (default: hevc)
       --no-virtual-display    Capture the physical main display instead of creating a virtual one
       --no-audio              Disable ScreenCaptureKit system audio streaming
       --no-bonjour            Disable Bonjour (_myvnc-host._tcp) advertisement
+      --json-status           Emit a single JSON ready line on stdout once listening
+      --stdin-eof             Shut down cleanly when stdin reaches EOF (for parent GUI supervision)
+      --check-permissions     Print JSON Screen Recording & Accessibility permission status and exit
       -h, --help              Show this help message
     """
     print(text)
@@ -42,7 +52,7 @@ private func parseArgs(_ args: [String]) throws -> CLIOptions {
             return opts
         case "--port":
             i += 1
-            guard i < args.count, let port = UInt16(args[i]), port > 0 else {
+            guard i < args.count, let port = UInt16(args[i]) else {
                 throw NSError(domain: "myvnc-host", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid value for --port"])
             }
             opts.port = port
@@ -52,6 +62,12 @@ private func parseArgs(_ args: [String]) throws -> CLIOptions {
                 throw NSError(domain: "myvnc-host", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing value for --token"])
             }
             opts.token = args[i]
+        case "--identity-dir":
+            i += 1
+            guard i < args.count, !args[i].isEmpty else {
+                throw NSError(domain: "myvnc-host", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing value for --identity-dir"])
+            }
+            opts.identityDir = args[i]
         case "--fps":
             i += 1
             guard i < args.count, let fps = Int(args[i]), fps >= 30, fps <= 120 else {
@@ -77,6 +93,12 @@ private func parseArgs(_ args: [String]) throws -> CLIOptions {
             opts.enableAudio = false
         case "--no-bonjour":
             opts.enableBonjour = false
+        case "--json-status":
+            opts.jsonStatus = true
+        case "--stdin-eof":
+            opts.stdinEOF = true
+        case "--check-permissions":
+            opts.checkPermissions = true
         default:
             throw NSError(domain: "myvnc-host", code: 1, userInfo: [NSLocalizedDescriptionKey: "Unknown argument: \(arg)"])
         }
@@ -101,6 +123,20 @@ private func writeStderr(_ message: String) {
     }
 }
 
+private func emitJSON(_ object: [String: Any]) {
+    if let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+       let line = String(data: data, encoding: .utf8) {
+        print(line)
+        fflush(stdout)
+    }
+}
+
+private func currentPermissions() -> (screenRecording: Bool, accessibility: Bool) {
+    let screen = CGPreflightScreenCaptureAccess()
+    let access = AXIsProcessTrusted()
+    return (screen, access)
+}
+
 private let options: CLIOptions
 do {
     options = try parseArgs(CommandLine.arguments)
@@ -115,7 +151,27 @@ if options.showHelp {
     exit(0)
 }
 
-let token = options.token ?? generatePairingToken()
+if options.checkPermissions {
+    let perms = currentPermissions()
+    emitJSON([
+        "event": "permissions",
+        "screenRecording": perms.screenRecording,
+        "accessibility": perms.accessibility,
+    ])
+    exit(0)
+}
+
+let envToken = ProcessInfo.processInfo.environment["MYVNC_COMPANION_TOKEN"]?
+    .trimmingCharacters(in: .whitespacesAndNewlines)
+let token: String
+if let explicit = options.token, !explicit.isEmpty {
+    token = explicit
+} else if let envToken, !envToken.isEmpty {
+    token = envToken
+} else {
+    token = generatePairingToken()
+}
+
 let config = CompanionConfig(
     port: options.port,
     token: token,
@@ -126,37 +182,74 @@ let config = CompanionConfig(
     enableBonjour: options.enableBonjour
 )
 
+let identityDirURL = options.identityDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
 let server: CompanionServer
 do {
-    server = try CompanionServer(config: config)
+    let identity = try TLSIdentity.loadOrGenerate(in: identityDirURL)
+    server = try CompanionServer(config: config, identity: identity)
     server.onLog = { message in
         writeStderr("[myvnc-host] \(message)")
     }
+} catch {
+    writeStderr("Failed to initialize myvnc-host: \(error)")
+    exit(1)
+}
+
+let readyQueue = DispatchQueue(label: "com.myvnc.host.ready")
+var readyHandled = false
+server.onListenerState = { result in
+    readyQueue.sync {
+        guard !readyHandled else { return }
+        readyHandled = true
+        switch result {
+        case .success(let boundPort):
+            if options.jsonStatus {
+                let perms = currentPermissions()
+                emitJSON([
+                    "event": "ready",
+                    "port": Int(boundPort),
+                    "fingerprint": server.identity.fingerprintSHA256,
+                    "virtualDisplay": config.enableVirtualDisplay && server.isVirtualDisplaySupported,
+                    "audio": config.enableAudio,
+                    "touch": server.isTouchAvailable,
+                    "screenRecording": perms.screenRecording,
+                    "accessibility": perms.accessibility,
+                ])
+            } else {
+                let codecName = config.codec == .hevc ? "HEVC" : "H.264"
+                let vdStatus = config.enableVirtualDisplay
+                    ? (server.isVirtualDisplaySupported ? "enabled" : "unavailable (falling back to main display)")
+                    : "disabled"
+                let touchStatus = server.isTouchAvailable ? "enabled (CoreHID)" : "unavailable (entitlement missing or macOS < 15)"
+
+                print("""
+                MyVNC Mac Companion Host (MYC1 v\(WireConstants.protocolVersion))
+                  Listen Port:     \(boundPort) (TLS 1.3)
+                  Bonjour Service: \(config.enableBonjour ? WireConstants.serviceType : "disabled")
+                  Pairing Token:   \(config.token)
+                  Cert SHA-256:    \(server.identity.fingerprintSHA256)
+                  Codec / Max FPS: \(codecName) @ \(config.defaultFPS) Hz
+                  Virtual Display: \(vdStatus)
+                  System Audio:    \(config.enableAudio ? "enabled (48kHz stereo PCM)" : "disabled")
+                  Multi-Touch:     \(touchStatus)
+                Press Ctrl+C to stop.
+                """)
+                fflush(stdout)
+            }
+        case .failure(let error):
+            writeStderr("Listener failed: \(error)")
+            server.stop()
+            exit(1)
+        }
+    }
+}
+
+do {
     try server.start()
 } catch {
     writeStderr("Failed to start myvnc-host: \(error)")
     exit(1)
 }
-
-let codecName = config.codec == .hevc ? "HEVC" : "H.264"
-let vdStatus = config.enableVirtualDisplay
-    ? (server.isVirtualDisplaySupported ? "enabled" : "unavailable (falling back to main display)")
-    : "disabled"
-let touchStatus = server.isTouchAvailable ? "enabled (CoreHID)" : "unavailable (entitlement missing or macOS < 15)"
-
-print("""
-MyVNC Mac Companion Host (MYC1 v\(WireConstants.protocolVersion))
-  Listen Port:     \(config.port) (TLS 1.3)
-  Bonjour Service: \(config.enableBonjour ? WireConstants.serviceType : "disabled")
-  Pairing Token:   \(config.token)
-  Cert SHA-256:    \(server.identity.fingerprintSHA256)
-  Codec / Max FPS: \(codecName) @ \(config.defaultFPS) Hz
-  Virtual Display: \(vdStatus)
-  System Audio:    \(config.enableAudio ? "enabled (48kHz stereo PCM)" : "disabled")
-  Multi-Touch:     \(touchStatus)
-Press Ctrl+C to stop.
-""")
-fflush(stdout)
 
 signal(SIGINT, SIG_IGN)
 signal(SIGTERM, SIG_IGN)
@@ -175,5 +268,18 @@ sigIntSource.setEventHandler(handler: shutdown)
 sigTermSource.setEventHandler(handler: shutdown)
 sigIntSource.resume()
 sigTermSource.resume()
+
+if options.stdinEOF {
+    DispatchQueue.global(qos: .utility).async {
+        var buf = [UInt8](repeating: 0, count: 64)
+        while true {
+            let n = read(STDIN_FILENO, &buf, buf.count)
+            if n == 0 || (n < 0 && errno != EINTR) {
+                signalQueue.async(execute: shutdown)
+                return
+            }
+        }
+    }
+}
 
 dispatchMain()

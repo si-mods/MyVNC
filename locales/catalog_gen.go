@@ -5472,3 +5472,535 @@ func HiddenDesktopRegenerate() string {
 func (msgs Messages) HiddenDesktopRegenerate() string {
 	return Catalog.Format(msgs.locale, "hiddenDesktopRegenerate", nil)
 }
+
+// MacHost says "Share This Mac"
+// in the language the app shows.
+//
+// Settings page title for the bundled macOS Companion Host (MYC1 custom
+// protocol).
+func MacHost() string {
+	return i18n.Say(func(l string) string { return In(l).MacHost() })
+}
+
+// MacHost says "Share This Mac"
+// in the language of msgs.
+//
+// Settings page title for the bundled macOS Companion Host (MYC1 custom
+// protocol).
+func (msgs Messages) MacHost() string {
+	return Catalog.Format(msgs.locale, "macHost", nil)
+}
+
+// MacHostHelp says "Share this Mac using MyVNC's native high-speed protocol (TLS 1.3, HEVC/H.264 up to 120 fps, virtual display, and audi…"
+// in the language the app shows.
+//
+// Introductory note on the Mac Companion settings page.
+func MacHostHelp() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostHelp() })
+}
+
+// MacHostHelp says "Share this Mac using MyVNC's native high-speed protocol (TLS 1.3, HEVC/H.264 up to 120 fps, virtual display, and audi…"
+// in the language of msgs.
+//
+// Introductory note on the Mac Companion settings page.
+func (msgs Messages) MacHostHelp() string {
+	return Catalog.Format(msgs.locale, "macHostHelp", nil)
+}
+
+// MacHostRunningTitle says "Mac Companion is running"
+// in the language the app shows.
+//
+// Status card headline when the macOS Companion Host is active.
+func MacHostRunningTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostRunningTitle() })
+}
+
+// MacHostRunningTitle says "Mac Companion is running"
+// in the language of msgs.
+//
+// Status card headline when the macOS Companion Host is active.
+func (msgs Messages) MacHostRunningTitle() string {
+	return Catalog.Format(msgs.locale, "macHostRunningTitle", nil)
+}
+
+// MacHostRunningDetail says "Listening at {address}"
+// in the language the app shows.
+//
+// Status card detail showing the Mac Companion address.
+func MacHostRunningDetail(address string) string {
+	return i18n.Say(func(l string) string { return In(l).MacHostRunningDetail(address) })
+}
+
+// MacHostRunningDetail says "Listening at {address}"
+// in the language of msgs.
+//
+// Status card detail showing the Mac Companion address.
+func (msgs Messages) MacHostRunningDetail(address string) string {
+	return Catalog.Format(msgs.locale, "macHostRunningDetail", map[string]any{"address": address})
+}
+
+// MacHostStarting says "Starting Mac Companion…"
+// in the language the app shows.
+//
+// Status card headline while the macOS Companion Host is starting.
+func MacHostStarting() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostStarting() })
+}
+
+// MacHostStarting says "Starting Mac Companion…"
+// in the language of msgs.
+//
+// Status card headline while the macOS Companion Host is starting.
+func (msgs Messages) MacHostStarting() string {
+	return Catalog.Format(msgs.locale, "macHostStarting", nil)
+}
+
+// MacHostStartingDetail says "Preparing TLS 1.3 identity and starting the native host service."
+// in the language the app shows.
+//
+// Status card detail while starting.
+func MacHostStartingDetail() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostStartingDetail() })
+}
+
+// MacHostStartingDetail says "Preparing TLS 1.3 identity and starting the native host service."
+// in the language of msgs.
+//
+// Status card detail while starting.
+func (msgs Messages) MacHostStartingDetail() string {
+	return Catalog.Format(msgs.locale, "macHostStartingDetail", nil)
+}
+
+// MacHostStoppedTitle says "Mac Companion is off"
+// in the language the app shows.
+//
+// Status card headline when the macOS Companion Host is stopped.
+func MacHostStoppedTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostStoppedTitle() })
+}
+
+// MacHostStoppedTitle says "Mac Companion is off"
+// in the language of msgs.
+//
+// Status card headline when the macOS Companion Host is stopped.
+func (msgs Messages) MacHostStoppedTitle() string {
+	return Catalog.Format(msgs.locale, "macHostStoppedTitle", nil)
+}
+
+// MacHostStoppedDetail says "Turn it on below so other MyVNC devices can connect using the custom high-speed protocol."
+// in the language the app shows.
+//
+// Status card detail when stopped.
+func MacHostStoppedDetail() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostStoppedDetail() })
+}
+
+// MacHostStoppedDetail says "Turn it on below so other MyVNC devices can connect using the custom high-speed protocol."
+// in the language of msgs.
+//
+// Status card detail when stopped.
+func (msgs Messages) MacHostStoppedDetail() string {
+	return Catalog.Format(msgs.locale, "macHostStoppedDetail", nil)
+}
+
+// MacHostErrorTitle says "Mac Companion failed to start"
+// in the language the app shows.
+//
+// Error card headline when starting the macOS Companion Host fails.
+func MacHostErrorTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostErrorTitle() })
+}
+
+// MacHostErrorTitle says "Mac Companion failed to start"
+// in the language of msgs.
+//
+// Error card headline when starting the macOS Companion Host fails.
+func (msgs Messages) MacHostErrorTitle() string {
+	return Catalog.Format(msgs.locale, "macHostErrorTitle", nil)
+}
+
+// MacHostCopyAddress says "Copy Address"
+// in the language the app shows.
+//
+// Button that copies the Mac Companion URL.
+func MacHostCopyAddress() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostCopyAddress() })
+}
+
+// MacHostCopyAddress says "Copy Address"
+// in the language of msgs.
+//
+// Button that copies the Mac Companion URL.
+func (msgs Messages) MacHostCopyAddress() string {
+	return Catalog.Format(msgs.locale, "macHostCopyAddress", nil)
+}
+
+// MacHostCopyToken says "Copy Pairing Code"
+// in the language the app shows.
+//
+// Button that copies the Mac Companion pairing code.
+func MacHostCopyToken() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostCopyToken() })
+}
+
+// MacHostCopyToken says "Copy Pairing Code"
+// in the language of msgs.
+//
+// Button that copies the Mac Companion pairing code.
+func (msgs Messages) MacHostCopyToken() string {
+	return Catalog.Format(msgs.locale, "macHostCopyToken", nil)
+}
+
+// MacHostCopyFingerprint says "Copy Fingerprint"
+// in the language the app shows.
+//
+// Button that copies the Mac Companion TLS certificate SHA-256 fingerprint.
+func MacHostCopyFingerprint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostCopyFingerprint() })
+}
+
+// MacHostCopyFingerprint says "Copy Fingerprint"
+// in the language of msgs.
+//
+// Button that copies the Mac Companion TLS certificate SHA-256 fingerprint.
+func (msgs Messages) MacHostCopyFingerprint() string {
+	return Catalog.Format(msgs.locale, "macHostCopyFingerprint", nil)
+}
+
+// MacHostAddressCopied says "Copied Mac Companion address."
+// in the language the app shows.
+//
+// Toast after copying the Mac Companion address.
+func MacHostAddressCopied() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostAddressCopied() })
+}
+
+// MacHostAddressCopied says "Copied Mac Companion address."
+// in the language of msgs.
+//
+// Toast after copying the Mac Companion address.
+func (msgs Messages) MacHostAddressCopied() string {
+	return Catalog.Format(msgs.locale, "macHostAddressCopied", nil)
+}
+
+// MacHostTokenCopied says "Copied pairing code."
+// in the language the app shows.
+//
+// Toast after copying the Mac Companion pairing code.
+func MacHostTokenCopied() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostTokenCopied() })
+}
+
+// MacHostTokenCopied says "Copied pairing code."
+// in the language of msgs.
+//
+// Toast after copying the Mac Companion pairing code.
+func (msgs Messages) MacHostTokenCopied() string {
+	return Catalog.Format(msgs.locale, "macHostTokenCopied", nil)
+}
+
+// MacHostFingerprintCopied says "Copied certificate fingerprint."
+// in the language the app shows.
+//
+// Toast after copying the Mac Companion TLS fingerprint.
+func MacHostFingerprintCopied() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostFingerprintCopied() })
+}
+
+// MacHostFingerprintCopied says "Copied certificate fingerprint."
+// in the language of msgs.
+//
+// Toast after copying the Mac Companion TLS fingerprint.
+func (msgs Messages) MacHostFingerprintCopied() string {
+	return Catalog.Format(msgs.locale, "macHostFingerprintCopied", nil)
+}
+
+// MacHostTokenUpdated says "Generated a new pairing code."
+// in the language the app shows.
+//
+// Toast after regenerating the Mac Companion pairing code.
+func MacHostTokenUpdated() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostTokenUpdated() })
+}
+
+// MacHostTokenUpdated says "Generated a new pairing code."
+// in the language of msgs.
+//
+// Toast after regenerating the Mac Companion pairing code.
+func (msgs Messages) MacHostTokenUpdated() string {
+	return Catalog.Format(msgs.locale, "macHostTokenUpdated", nil)
+}
+
+// MacHostPermissionsTitle says "Permissions required"
+// in the language the app shows.
+//
+// Warning card headline when macOS Screen Recording or Accessibility
+// permission is missing.
+func MacHostPermissionsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPermissionsTitle() })
+}
+
+// MacHostPermissionsTitle says "Permissions required"
+// in the language of msgs.
+//
+// Warning card headline when macOS Screen Recording or Accessibility
+// permission is missing.
+func (msgs Messages) MacHostPermissionsTitle() string {
+	return Catalog.Format(msgs.locale, "macHostPermissionsTitle", nil)
+}
+
+// MacHostPermissionsDetail says "Grant Screen Recording and Accessibility access to MyVNC in System Settings so remote devices can view and control th…"
+// in the language the app shows.
+//
+// Warning card detail explaining required macOS privacy permissions.
+func MacHostPermissionsDetail() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPermissionsDetail() })
+}
+
+// MacHostPermissionsDetail says "Grant Screen Recording and Accessibility access to MyVNC in System Settings so remote devices can view and control th…"
+// in the language of msgs.
+//
+// Warning card detail explaining required macOS privacy permissions.
+func (msgs Messages) MacHostPermissionsDetail() string {
+	return Catalog.Format(msgs.locale, "macHostPermissionsDetail", nil)
+}
+
+// MacHostOpenScreenRecording says "Open Screen Recording"
+// in the language the app shows.
+//
+// Button that opens macOS Screen Recording privacy settings.
+func MacHostOpenScreenRecording() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostOpenScreenRecording() })
+}
+
+// MacHostOpenScreenRecording says "Open Screen Recording"
+// in the language of msgs.
+//
+// Button that opens macOS Screen Recording privacy settings.
+func (msgs Messages) MacHostOpenScreenRecording() string {
+	return Catalog.Format(msgs.locale, "macHostOpenScreenRecording", nil)
+}
+
+// MacHostOpenAccessibility says "Open Accessibility"
+// in the language the app shows.
+//
+// Button that opens macOS Accessibility privacy settings.
+func MacHostOpenAccessibility() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostOpenAccessibility() })
+}
+
+// MacHostOpenAccessibility says "Open Accessibility"
+// in the language of msgs.
+//
+// Button that opens macOS Accessibility privacy settings.
+func (msgs Messages) MacHostOpenAccessibility() string {
+	return Catalog.Format(msgs.locale, "macHostOpenAccessibility", nil)
+}
+
+// MacHostRecheckPermissions says "Recheck"
+// in the language the app shows.
+//
+// Button to recheck macOS Screen Recording and Accessibility permissions.
+func MacHostRecheckPermissions() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostRecheckPermissions() })
+}
+
+// MacHostRecheckPermissions says "Recheck"
+// in the language of msgs.
+//
+// Button to recheck macOS Screen Recording and Accessibility permissions.
+func (msgs Messages) MacHostRecheckPermissions() string {
+	return Catalog.Format(msgs.locale, "macHostRecheckPermissions", nil)
+}
+
+// MacHostEnable says "Enable Mac Companion Host"
+// in the language the app shows.
+//
+// Toggle that starts or stops the bundled macOS Companion Host.
+func MacHostEnable() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostEnable() })
+}
+
+// MacHostEnable says "Enable Mac Companion Host"
+// in the language of msgs.
+//
+// Toggle that starts or stops the bundled macOS Companion Host.
+func (msgs Messages) MacHostEnable() string {
+	return Catalog.Format(msgs.locale, "macHostEnable", nil)
+}
+
+// MacHostEnableHint says "Starts automatically when MyVNC opens and stops cleanly when MyVNC closes."
+// in the language the app shows.
+//
+// Hint under the Enable Mac Companion Host switch.
+func MacHostEnableHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostEnableHint() })
+}
+
+// MacHostEnableHint says "Starts automatically when MyVNC opens and stops cleanly when MyVNC closes."
+// in the language of msgs.
+//
+// Hint under the Enable Mac Companion Host switch.
+func (msgs Messages) MacHostEnableHint() string {
+	return Catalog.Format(msgs.locale, "macHostEnableHint", nil)
+}
+
+// MacHostToken says "Pairing code"
+// in the language the app shows.
+//
+// Label for the Mac Companion pairing code row.
+func MacHostToken() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostToken() })
+}
+
+// MacHostToken says "Pairing code"
+// in the language of msgs.
+//
+// Label for the Mac Companion pairing code row.
+func (msgs Messages) MacHostToken() string {
+	return Catalog.Format(msgs.locale, "macHostToken", nil)
+}
+
+// MacHostTokenHint says "Stored in Keychain, never written to config.json."
+// in the language the app shows.
+//
+// Hint under the Mac Companion pairing code row.
+func MacHostTokenHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostTokenHint() })
+}
+
+// MacHostTokenHint says "Stored in Keychain, never written to config.json."
+// in the language of msgs.
+//
+// Hint under the Mac Companion pairing code row.
+func (msgs Messages) MacHostTokenHint() string {
+	return Catalog.Format(msgs.locale, "macHostTokenHint", nil)
+}
+
+// MacHostCodec says "Video codec"
+// in the language the app shows.
+//
+// Label for the Mac Companion video codec selector.
+func MacHostCodec() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostCodec() })
+}
+
+// MacHostCodec says "Video codec"
+// in the language of msgs.
+//
+// Label for the Mac Companion video codec selector.
+func (msgs Messages) MacHostCodec() string {
+	return Catalog.Format(msgs.locale, "macHostCodec", nil)
+}
+
+// MacHostFPS says "Max frame rate"
+// in the language the app shows.
+//
+// Label for the Mac Companion max frame rate selector.
+func MacHostFPS() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostFPS() })
+}
+
+// MacHostFPS says "Max frame rate"
+// in the language of msgs.
+//
+// Label for the Mac Companion max frame rate selector.
+func (msgs Messages) MacHostFPS() string {
+	return Catalog.Format(msgs.locale, "macHostFPS", nil)
+}
+
+// MacHostVirtualDisplay says "Virtual display"
+// in the language the app shows.
+//
+// Toggle for creating a dedicated virtual display for incoming sessions.
+func MacHostVirtualDisplay() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostVirtualDisplay() })
+}
+
+// MacHostVirtualDisplay says "Virtual display"
+// in the language of msgs.
+//
+// Toggle for creating a dedicated virtual display for incoming sessions.
+func (msgs Messages) MacHostVirtualDisplay() string {
+	return Catalog.Format(msgs.locale, "macHostVirtualDisplay", nil)
+}
+
+// MacHostVirtualDisplayHint says "Create a private virtual monitor sized to the remote viewer instead of capturing your physical screen."
+// in the language the app shows.
+//
+// Hint under the Virtual display toggle.
+func MacHostVirtualDisplayHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostVirtualDisplayHint() })
+}
+
+// MacHostVirtualDisplayHint says "Create a private virtual monitor sized to the remote viewer instead of capturing your physical screen."
+// in the language of msgs.
+//
+// Hint under the Virtual display toggle.
+func (msgs Messages) MacHostVirtualDisplayHint() string {
+	return Catalog.Format(msgs.locale, "macHostVirtualDisplayHint", nil)
+}
+
+// MacHostAudio says "System audio"
+// in the language the app shows.
+//
+// Toggle for streaming 48 kHz stereo macOS system audio.
+func MacHostAudio() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostAudio() })
+}
+
+// MacHostAudio says "System audio"
+// in the language of msgs.
+//
+// Toggle for streaming 48 kHz stereo macOS system audio.
+func (msgs Messages) MacHostAudio() string {
+	return Catalog.Format(msgs.locale, "macHostAudio", nil)
+}
+
+// MacHostAudioHint says "Stream 48 kHz stereo system audio alongside the video."
+// in the language the app shows.
+//
+// Hint under the System audio toggle.
+func MacHostAudioHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostAudioHint() })
+}
+
+// MacHostAudioHint says "Stream 48 kHz stereo system audio alongside the video."
+// in the language of msgs.
+//
+// Hint under the System audio toggle.
+func (msgs Messages) MacHostAudioHint() string {
+	return Catalog.Format(msgs.locale, "macHostAudioHint", nil)
+}
+
+// MacHostPort says "Port"
+// in the language the app shows.
+//
+// Label for the Mac Companion TCP port input.
+func MacHostPort() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPort() })
+}
+
+// MacHostPort says "Port"
+// in the language of msgs.
+//
+// Label for the Mac Companion TCP port input.
+func (msgs Messages) MacHostPort() string {
+	return Catalog.Format(msgs.locale, "macHostPort", nil)
+}
+
+// MacHostPortHint says "TCP port between 1024 and 65535 (default 5910)."
+// in the language the app shows.
+//
+// Hint under the Mac Companion Port input.
+func MacHostPortHint() string {
+	return i18n.Say(func(l string) string { return In(l).MacHostPortHint() })
+}
+
+// MacHostPortHint says "TCP port between 1024 and 65535 (default 5910)."
+// in the language of msgs.
+//
+// Hint under the Mac Companion Port input.
+func (msgs Messages) MacHostPortHint() string {
+	return Catalog.Format(msgs.locale, "macHostPortHint", nil)
+}

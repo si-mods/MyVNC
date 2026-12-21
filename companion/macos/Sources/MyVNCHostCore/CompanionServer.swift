@@ -97,6 +97,7 @@ public final class CompanionServer {
     private var isStopped = false
 
     public var onLog: ((String) -> Void)?
+    public var onListenerState: ((Result<UInt16, Error>) -> Void)?
 
     public init(config: CompanionConfig, identity: TLSIdentity? = nil) throws {
         self.config = config
@@ -117,16 +118,20 @@ public final class CompanionServer {
     }
 
     public func start() throws {
-        guard let nwPort = NWEndpoint.Port(rawValue: config.port) else {
-            throw CompanionServerError.invalidPort(config.port)
-        }
-
         let tlsOptions = identity.makeTLSOptions()
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
         let params = NWParameters(tls: tlsOptions, tcp: tcpOptions)
 
-        let nwListener = try NWListener(using: params, on: nwPort)
+        let nwListener: NWListener
+        if config.port == 0 {
+            nwListener = try NWListener(using: params)
+        } else {
+            guard let nwPort = NWEndpoint.Port(rawValue: config.port) else {
+                throw CompanionServerError.invalidPort(config.port)
+            }
+            nwListener = try NWListener(using: params, on: nwPort)
+        }
         if config.enableBonjour {
             nwListener.service = NWListener.Service(type: WireConstants.serviceType)
         }
@@ -135,9 +140,12 @@ public final class CompanionServer {
             guard let self else { return }
             switch state {
             case .ready:
-                self.log("Listening on port \(self.config.port) (TLS 1.3)")
+                let boundPort = nwListener.port?.rawValue ?? self.config.port
+                self.log("Listening on port \(boundPort) (TLS 1.3)")
+                self.onListenerState?(.success(boundPort))
             case .failed(let error):
                 self.log("Listener failed: \(error)")
+                self.onListenerState?(.failure(error))
             case .cancelled:
                 self.log("Listener cancelled")
             default:
