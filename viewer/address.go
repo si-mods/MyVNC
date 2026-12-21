@@ -17,10 +17,10 @@ import (
 type Scheme string
 
 const (
-	SchemeVNC       Scheme = "vnc"       // RFB; Apple ARD is detected from the server
-	SchemeARD       Scheme = "ard"       // Apple Remote Desktop, RFB 003.889
-	SchemeRDP       Scheme = "rdp"       // Microsoft Remote Desktop
-	SchemeCompanion Scheme = "companion" // MyVNC Mac Companion, MYC1 v1 over TLS 1.3
+	SchemeVNC       Scheme = "vnc" // RFB; Apple ARD is detected from the server
+	SchemeARD       Scheme = "ard" // Apple Remote Desktop, RFB 003.889
+	SchemeRDP       Scheme = "rdp" // Microsoft Remote Desktop
+	SchemeCompanion Scheme = "mdp" // MyVNC Display Protocol (MDP / MYC1 v1 over TLS 1.3)
 )
 
 // Target is a connection address that ParseURL accepted: the protocol, the
@@ -56,7 +56,7 @@ func (s Scheme) SecurityTypes() []uint32 {
 //	vnc://host[:display]     the same, spelled out (rfb:// too)
 //	ard://host[:port]        Apple Remote Desktop, port 5900 by default
 //	rdp://host[:port]        Remote Desktop, port 3389 by default
-//	companion://host[:port]  Mac Companion, port 5910 by default
+//	mdp://host[:port]        MyVNC Display Protocol (MDP), port 5910 by default
 //
 // An empty address is TigerVNC's localhost:5900. A number after the colon of
 // a bare address is a display, not a port, as TigerVNC reads it.
@@ -74,10 +74,10 @@ func ParseURL(server string) (Target, error) {
 			scheme = SchemeARD
 		case "rdp":
 			scheme = SchemeRDP
-		case "companion":
+		case "mdp":
 			scheme = SchemeCompanion
 		default:
-			return Target{}, fmt.Errorf("unsupported scheme %q: use vnc://, ard://, rdp:// or companion://", s[:i])
+			return Target{}, fmt.Errorf("unsupported scheme %q: use vnc://, ard://, rdp:// or mdp://", s[:i])
 		}
 		rest = strings.TrimSpace(s[i+3:])
 		if rest == "" {

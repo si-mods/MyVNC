@@ -457,13 +457,13 @@ func (msgs Messages) ProtocolRDP() string {
 	return Catalog.Format(msgs.locale, "protocolRDP", nil)
 }
 
-// ProtocolCompanion says "Mac Companion"
+// ProtocolCompanion says "MDP (MyVNC Display)"
 // in the language the app shows.
 func ProtocolCompanion() string {
 	return i18n.Say(func(l string) string { return In(l).ProtocolCompanion() })
 }
 
-// ProtocolCompanion says "Mac Companion"
+// ProtocolCompanion says "MDP (MyVNC Display)"
 // in the language of msgs.
 func (msgs Messages) ProtocolCompanion() string {
 	return Catalog.Format(msgs.locale, "protocolCompanion", nil)
@@ -3823,18 +3823,18 @@ func (msgs Messages) ProtocolBadgeRDP() string {
 	return Catalog.Format(msgs.locale, "protocolBadgeRDP", nil)
 }
 
-// ProtocolBadgeCompanion says "MAC"
+// ProtocolBadgeCompanion says "MDP"
 // in the language the app shows.
 //
-// Compact protocol badge for Mac Companion computers.
+// Compact protocol badge for MDP (MyVNC Display Protocol) computers.
 func ProtocolBadgeCompanion() string {
 	return i18n.Say(func(l string) string { return In(l).ProtocolBadgeCompanion() })
 }
 
-// ProtocolBadgeCompanion says "MAC"
+// ProtocolBadgeCompanion says "MDP"
 // in the language of msgs.
 //
-// Compact protocol badge for Mac Companion computers.
+// Compact protocol badge for MDP (MyVNC Display Protocol) computers.
 func (msgs Messages) ProtocolBadgeCompanion() string {
 	return Catalog.Format(msgs.locale, "protocolBadgeCompanion", nil)
 }
@@ -6005,38 +6005,38 @@ func (msgs Messages) MacHostPortHint() string {
 	return Catalog.Format(msgs.locale, "macHostPortHint", nil)
 }
 
-// CompanionLockedFallback says "Mac is locked — sign in via Screen Sharing; switching to Mac Companion once unlocked."
+// CompanionLockedFallback says "Mac is locked — sign in via Screen Sharing; switching to MDP once unlocked."
 // in the language the app shows.
 //
-// Toast shown when a Mac Companion connection bridges to macOS Screen
-// Sharing so the user can unlock the Mac.
+// Toast shown when an MDP connection bridges to macOS Screen Sharing so the
+// user can unlock the Mac.
 func CompanionLockedFallback() string {
 	return i18n.Say(func(l string) string { return In(l).CompanionLockedFallback() })
 }
 
-// CompanionLockedFallback says "Mac is locked — sign in via Screen Sharing; switching to Mac Companion once unlocked."
+// CompanionLockedFallback says "Mac is locked — sign in via Screen Sharing; switching to MDP once unlocked."
 // in the language of msgs.
 //
-// Toast shown when a Mac Companion connection bridges to macOS Screen
-// Sharing so the user can unlock the Mac.
+// Toast shown when an MDP connection bridges to macOS Screen Sharing so the
+// user can unlock the Mac.
 func (msgs Messages) CompanionLockedFallback() string {
 	return Catalog.Format(msgs.locale, "companionLockedFallback", nil)
 }
 
-// CompanionUnlockedUpgrading says "Mac unlocked — switching to Mac Companion."
+// CompanionUnlockedUpgrading says "Mac unlocked — switching to MDP."
 // in the language the app shows.
 //
-// Toast shown when a temporary unlock session automatically upgrades to Mac
-// Companion.
+// Toast shown when a temporary unlock session automatically upgrades to
+// MDP.
 func CompanionUnlockedUpgrading() string {
 	return i18n.Say(func(l string) string { return In(l).CompanionUnlockedUpgrading() })
 }
 
-// CompanionUnlockedUpgrading says "Mac unlocked — switching to Mac Companion."
+// CompanionUnlockedUpgrading says "Mac unlocked — switching to MDP."
 // in the language of msgs.
 //
-// Toast shown when a temporary unlock session automatically upgrades to Mac
-// Companion.
+// Toast shown when a temporary unlock session automatically upgrades to
+// MDP.
 func (msgs Messages) CompanionUnlockedUpgrading() string {
 	return Catalog.Format(msgs.locale, "companionUnlockedUpgrading", nil)
 }
@@ -6044,8 +6044,8 @@ func (msgs Messages) CompanionUnlockedUpgrading() string {
 // CompanionScreenLockedNoARD says "This Mac is locked. macOS blocks screen capture on the lock screen — unlock it locally or enable macOS Screen Shari…"
 // in the language the app shows.
 //
-// Error shown when connecting to a locked Mac Companion host and macOS
-// Screen Sharing (port 5900) is unavailable.
+// Error shown when connecting to a locked MDP host and macOS Screen Sharing
+// (port 5900) is unavailable.
 func CompanionScreenLockedNoARD() string {
 	return i18n.Say(func(l string) string { return In(l).CompanionScreenLockedNoARD() })
 }
@@ -6053,8 +6053,76 @@ func CompanionScreenLockedNoARD() string {
 // CompanionScreenLockedNoARD says "This Mac is locked. macOS blocks screen capture on the lock screen — unlock it locally or enable macOS Screen Shari…"
 // in the language of msgs.
 //
-// Error shown when connecting to a locked Mac Companion host and macOS
-// Screen Sharing (port 5900) is unavailable.
+// Error shown when connecting to a locked MDP host and macOS Screen Sharing
+// (port 5900) is unavailable.
 func (msgs Messages) CompanionScreenLockedNoARD() string {
 	return Catalog.Format(msgs.locale, "companionScreenLockedNoARD", nil)
+}
+
+// MdpUpgradeAvailableTitle says "MDP high-speed protocol available"
+// in the language the app shows.
+//
+// Banner headline in an active VNC/ARD session when an MDP host becomes
+// reachable.
+func MdpUpgradeAvailableTitle() string {
+	return i18n.Say(func(l string) string { return In(l).MdpUpgradeAvailableTitle() })
+}
+
+// MdpUpgradeAvailableTitle says "MDP high-speed protocol available"
+// in the language of msgs.
+//
+// Banner headline in an active VNC/ARD session when an MDP host becomes
+// reachable.
+func (msgs Messages) MdpUpgradeAvailableTitle() string {
+	return Catalog.Format(msgs.locale, "mdpUpgradeAvailableTitle", nil)
+}
+
+// MdpUpgradeAvailableDetail says "Upgrade this session to MDP (TLS 1.3 · up to {fps} Hz) for lower latency, virtual display, and audio."
+// in the language the app shows.
+//
+// Banner detail explaining the benefits of upgrading an active VNC/ARD
+// session to MDP.
+func MdpUpgradeAvailableDetail(fps int) string {
+	return i18n.Say(func(l string) string { return In(l).MdpUpgradeAvailableDetail(fps) })
+}
+
+// MdpUpgradeAvailableDetail says "Upgrade this session to MDP (TLS 1.3 · up to {fps} Hz) for lower latency, virtual display, and audio."
+// in the language of msgs.
+//
+// Banner detail explaining the benefits of upgrading an active VNC/ARD
+// session to MDP.
+func (msgs Messages) MdpUpgradeAvailableDetail(fps int) string {
+	return Catalog.Format(msgs.locale, "mdpUpgradeAvailableDetail", map[string]any{"fps": fps})
+}
+
+// MdpUpgradeNow says "Upgrade to MDP"
+// in the language the app shows.
+//
+// Button and menu item that upgrades an active VNC/ARD session to MDP.
+func MdpUpgradeNow() string {
+	return i18n.Say(func(l string) string { return In(l).MdpUpgradeNow() })
+}
+
+// MdpUpgradeNow says "Upgrade to MDP"
+// in the language of msgs.
+//
+// Button and menu item that upgrades an active VNC/ARD session to MDP.
+func (msgs Messages) MdpUpgradeNow() string {
+	return Catalog.Format(msgs.locale, "mdpUpgradeNow", nil)
+}
+
+// MdpUpgradeLater says "Not now"
+// in the language the app shows.
+//
+// Button that dismisses the in-session MDP upgrade prompt.
+func MdpUpgradeLater() string {
+	return i18n.Say(func(l string) string { return In(l).MdpUpgradeLater() })
+}
+
+// MdpUpgradeLater says "Not now"
+// in the language of msgs.
+//
+// Button that dismisses the in-session MDP upgrade prompt.
+func (msgs Messages) MdpUpgradeLater() string {
+	return Catalog.Format(msgs.locale, "mdpUpgradeLater", nil)
 }

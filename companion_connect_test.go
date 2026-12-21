@@ -114,8 +114,8 @@ func TestCompanionAutoUpgradeAndUIActions(t *testing.T) {
 	if !tb.sess.IsCompanion() {
 		t.Fatal("expected auto-upgrade to Companion session")
 	}
-	if level, kind := tb.security(); level != viewer.LevelSecure || kind != "Companion · TLS 1.3" {
-		t.Errorf("security() = (%q, %q), want (secure, Companion · TLS 1.3)", level, kind)
+	if level, kind := tb.security(); level != viewer.LevelSecure || kind != "MDP · TLS 1.3" {
+		t.Errorf("security() = (%q, %q), want (secure, MDP · TLS 1.3)", level, kind)
 	}
 	if !strings.Contains(tb.mediaMode(), "Companion · 120 Hz") {
 		t.Errorf("mediaMode() = %q, want Companion · 120 Hz", tb.mediaMode())
@@ -239,14 +239,14 @@ func TestCompanionDirectSchemeAndTouchForwarding(t *testing.T) {
 	cs := startTestCompanionServer(t, "direct-tok")
 	a := newTestApp(t)
 	a.cfg.Remember = true
-	a.server = "companion://" + cs.addr
+	a.server = "mdp://" + cs.addr
 	a.connect()
 
 	tb := a.active
 	a.until("token prompt", func() bool { return tb.authOpen })
 	a.tt.Frame()
 	if tb.authUserNeeded {
-		t.Error("companion:// token prompt should not request username")
+		t.Error("mdp:// token prompt should not request username")
 	}
 	a.typeInto("Password", "direct-tok")
 	if err := a.tt.Click("OK"); err != nil {
@@ -265,11 +265,11 @@ func TestCompanionDirectSchemeAndTouchForwarding(t *testing.T) {
 		t.Errorf("stored companion token = (%+v, %v), want direct-tok", rec, ok)
 	}
 
-	// Verify Home badge renders MAC for companion:// saved server.
+	// Verify Home badge renders MDP for mdp:// saved server.
 	a.activate(nil)
 	a.tt.Frame()
-	if !a.tt.HasText("MAC") {
-		t.Errorf("home card missing MAC badge for companion:// server: %q", a.tt.Texts())
+	if !a.tt.HasText("MDP") {
+		t.Errorf("home card missing MDP badge for mdp:// server: %q", a.tt.Texts())
 	}
 
 	// Switch back and test CoreHID touch forwarding.
@@ -427,7 +427,7 @@ func TestCompanionLockedBridgesToARDAndAutoUpgrades(t *testing.T) {
 	a.companionARDPort = vncTarget.Port
 	a.companionUnlockInterval = 40 * time.Millisecond
 
-	server := "companion://127.0.0.1:" + strconv.Itoa(cs.port)
+	server := "mdp://127.0.0.1:" + strconv.Itoa(cs.port)
 	a.cfg.AddServer(server)
 	// Simulate an earlier failed attempt leaving Never=true and empty Name.
 	c0 := a.cfg.Computers[server]
@@ -496,12 +496,68 @@ func TestCompanionLockedWithoutARDShowsClearError(t *testing.T) {
 		return info, nil
 	}
 
-	server := "companion://127.0.0.1:" + strconv.Itoa(cs.port)
+	server := "mdp://127.0.0.1:" + strconv.Itoa(cs.port)
 	a.open(server)
 	a.until("clear screen-locked error shown", func() bool {
 		return a.active != nil && !a.active.connecting && a.active.errText != ""
 	})
 	if a.active.errText != locales.CompanionScreenLockedNoARD() {
 		t.Fatalf("errText = %q, want %q", a.active.errText, locales.CompanionScreenLockedNoARD())
+	}
+}
+
+func TestExistingARDSessionPromptsAndUpgradesToMDP(t *testing.T) {
+	vncAddr, _ := fakeServer(t, 1, 64, 32)
+	cs := startTestCompanionServer(t, "upgrade-tok")
+
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = cs.port
+	a.companionOfferInterval = 40 * time.Millisecond
+	a.saveCredential(cs.addr, credCompanion, credential{Pass: "upgrade-tok"})
+	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
+		t.Fatal(err)
+	}
+
+	var mdpReady atomic.Bool
+	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+		if !mdpReady.Load() {
+			return nil, errors.New("mdp host not running yet")
+		}
+		return companion.Probe(ctx, addr, opt)
+	}
+
+	a.tt.Resize(1040, 820)
+	a.tt.Frame()
+
+	// Connect over VNC/ARD while MDP is not running yet.
+	a.open(vncAddr)
+	a.until("initial VNC/ARD session connected", func() bool {
+		return a.active != nil && a.active.sess != nil && !a.active.sess.IsCompanion()
+	})
+
+	// Now MDP becomes available on the Mac mid-session.
+	mdpReady.Store(true)
+	a.until("in-session MDP upgrade prompt shown", func() bool {
+		return a.active != nil && a.active.mdpOfferAddr == cs.addr
+	})
+	a.tt.Frame()
+
+	texts := strings.Join(a.tt.Texts(), "|")
+	if !strings.Contains(texts, "MDP high-speed protocol available") || !strings.Contains(texts, "Upgrade to MDP") {
+		t.Fatalf("missing in-session MDP upgrade banner; texts=%q", texts)
+	}
+
+	// Click "Upgrade to MDP" and verify the same tab switches to MDP seamlessly.
+	if err := a.tt.Click("Upgrade to MDP"); err != nil {
+		t.Fatalf("click Upgrade to MDP: %v", err)
+	}
+	a.tt.Frame()
+	a.until("tab upgraded to live MDP session", func() bool {
+		return a.active != nil && a.active.sess != nil && a.active.sess.IsCompanion()
+	})
+	if level, kind := a.active.security(); level != viewer.LevelSecure || kind != "MDP · TLS 1.3" {
+		t.Fatalf("after upgrade security() = (%q, %q), want (secure, MDP · TLS 1.3)", level, kind)
 	}
 }

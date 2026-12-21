@@ -279,6 +279,30 @@ func (a *app) sessionView(t *tab) {
 							banner(k, k.warn, a.str(func() string { return t.hpNote }), locales.Dismiss(), a.on(func() { t.hpNote = "" }))
 						})
 					})
+					a.show(func() bool { return t.hpNote == "" && t.mdpOfferAddr != "" && !t.mdpOfferDismiss }, func() {
+						top := float32(8)
+						if full {
+							top += pillH
+						}
+						var el ui.Element
+						ui.Box().Style(s.Position(s.Absolute), s.Top(top), s.Left(16), s.Width(func() float32 { return min(max(size.Get().Width-32, 0), 560) })).
+							Ref(&el).Draw(trackRect(&el, &a.hpBannerRect, func() { c.Post(a.bump) })).Children(func() {
+							calmNoticeCard(
+								toneAccent,
+								"monitor-play",
+								locales.MdpUpgradeAvailableTitle(),
+								a.str(func() string {
+									fps := 120
+									if t.mdpOfferInfo != nil && t.mdpOfferInfo.Welcome.RefreshHz > 0 {
+										fps = int(t.mdpOfferInfo.Welcome.RefreshHz)
+									}
+									return locales.MdpUpgradeAvailableDetail(fps)
+								}),
+								noticeAction{Label: locales.MdpUpgradeNow(), Primary: true, OnClick: a.on(func() { a.upgradeTabToMDP(t) })},
+								noticeAction{Label: locales.MdpUpgradeLater(), OnClick: a.on(func() { t.mdpOfferDismiss = true })},
+							)
+						})
+					})
 					a.show(func() bool { return a.cfg.Stats }, func() { a.statsView(t) })
 					keyed(a, func() *viewer.Transfer {
 						if t.menuOpen {
@@ -567,6 +591,11 @@ func (a *app) panel(k *colors, t *tab) {
 					t.menuOpen = false
 				}))
 			})
+		})
+		a.show(live(func() bool { return !t.sess.IsCompanion() && t.mdpOfferAddr != "" }), func() {
+			menuItem(k, "monitor-play", locales.MdpUpgradeNow(), k.accent).OnClick(a.on(func() {
+				a.upgradeTabToMDP(t)
+			}))
 		})
 		panelDivider(k)
 		ui.Row().Style(s.Gap(12), s.Padding(4, 8), s.Align(s.Center)).Children(func() {
@@ -963,7 +992,7 @@ func (a *app) sampleStats(t *tab, now time.Time) {
 // statsTopOffset keeps the stats HUD clear of the High Performance fallback
 // banner and the fullscreen edge handle pill.
 func (a *app) statsTopOffset(t *tab) float32 {
-	if t != nil && t.hpNote != "" {
+	if t != nil && (t.hpNote != "" || (t.mdpOfferAddr != "" && !t.mdpOfferDismiss)) {
 		if a.hpBannerRect.H > 0 {
 			bannerTop := float32(8)
 			if a.cfg.FullScreen {

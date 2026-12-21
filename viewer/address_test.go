@@ -54,10 +54,10 @@ func TestParseURLSchemes(t *testing.T) {
 		{"RDP://pc:3390", SchemeRDP, "pc", 3390},
 		{"rdp://[2001:db8::1]", SchemeRDP, "2001:db8::1", 3389},
 		{"rdp://[2001:db8::1]:3391", SchemeRDP, "2001:db8::1", 3391},
-		{"companion://mac", SchemeCompanion, "mac", 5910},
-		{"COMPANION://mac:5911", SchemeCompanion, "mac", 5911},
-		{"companion://[2001:db8::1]", SchemeCompanion, "2001:db8::1", 5910},
-		{"companion://[2001:db8::1]:5912", SchemeCompanion, "2001:db8::1", 5912},
+		{"mdp://mac", SchemeCompanion, "mac", 5910},
+		{"MDP://mac:5911", SchemeCompanion, "mac", 5911},
+		{"mdp://[2001:db8::1]", SchemeCompanion, "2001:db8::1", 5910},
+		{"mdp://[2001:db8::1]:5912", SchemeCompanion, "2001:db8::1", 5912},
 		{"   ard://mac  ", SchemeARD, "mac", 5900},
 	} {
 		target, err := ParseURL(tc.in)
@@ -73,18 +73,19 @@ func TestParseURLRefused(t *testing.T) {
 		in   string
 		want string
 	}{
-		{"ssh://pc", "companion://"},
+		{"ssh://pc", "mdp://"},
+		{"companion://mac", "unsupported scheme"},
 		{"http://192.0.2.20", "unsupported scheme"},
 		{"://pc", "no scheme"},
 		{"vnc://", "needs a host"},
 		{"ard://", "needs a host"},
 		{"rdp://", "needs a host"},
-		{"companion://", "needs a host"},
+		{"mdp://", "needs a host"},
 		{"ard://pc:99999", "invalid port"},
 		{"rdp://pc:0", "invalid port"},
 		{"rdp://pc:99999", "invalid port"},
-		{"companion://pc:0", "invalid port"},
-		{"companion://pc:99999", "invalid port"},
+		{"mdp://pc:0", "invalid port"},
+		{"mdp://pc:99999", "invalid port"},
 		{"host:abc", "invalid port"},
 		{"[::1", "unmatched ["},
 		{"pc/x", "invalid host"},
@@ -120,8 +121,8 @@ func TestTargetAddr(t *testing.T) {
 		{"[2001:db8::1]:5901", "[2001:db8::1]:5901"},
 		{"ard://mac:5902", "mac:5902"},
 		{"rdp://1.2.3.4", "1.2.3.4:3389"},
-		{"companion://1.2.3.4", "1.2.3.4:5910"},
-		{"companion://[2001:db8::1]:5915", "[2001:db8::1]:5915"},
+		{"mdp://1.2.3.4", "1.2.3.4:5910"},
+		{"mdp://[2001:db8::1]:5915", "[2001:db8::1]:5915"},
 	} {
 		target, err := ParseURL(tc.in)
 		if err != nil || target.Addr() != tc.addr {

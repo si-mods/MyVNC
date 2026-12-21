@@ -23,6 +23,7 @@ const (
 	companionProbeTimeout       = 250 * time.Millisecond
 	companionDirectProbeTimeout = 1500 * time.Millisecond
 	companionUnlockPollInterval = 2 * time.Second
+	companionOfferPollInterval  = 8 * time.Second
 )
 
 type companionOutcome uint8
@@ -121,6 +122,11 @@ func (a *app) probeAndConnect(t *tab, target viewer.Target, server, mode string,
 			switch a.runCompanion(ctx, t, server, compAddr, info, mode == "auto", true, compParams) {
 			case companionOutcomeFallbackARD:
 				lg.Info("companion declined; falling back to VNC/ARD")
+				a.post(func() {
+					if a.has(t) {
+						t.mdpOfferDismiss = true
+					}
+				})
 				a.runRFB(ctx, t, server, rfbParams)
 			case companionOutcomeScreenLocked:
 				lg.Info("companion host locked during handshake; bridging via VNC/ARD to unlock")
@@ -141,7 +147,7 @@ func (a *app) probeAndConnect(t *tab, target viewer.Target, server, mode string,
 	}()
 }
 
-// connectCompanion connects t directly to a Mac Companion host (companion://).
+// connectCompanion connects t directly to an MDP (MyVNC Display Protocol) host (mdp://).
 func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr string, probed *companion.ProbeInfo, fallbackToARD bool, again bool) {
 	a.disconnectRDP(t)
 	if !again {
@@ -282,6 +288,87 @@ func (a *app) watchCompanionUnlock(ctx context.Context, t *tab, target viewer.Ta
 			}
 		}
 	}
+}
+
+// watchMDPUpgradeOffer periodically probes the MDP host port during an active
+// VNC/ARD session so users who enable "Share This Mac" later (or connected
+// before the host was ready) receive a calm in-session prompt to upgrade.
+func (a *app) watchMDPUpgradeOffer(ctx context.Context, t *tab, target viewer.Target, server, compAddr string, p companionConnectParams) {
+	if p.probeFn == nil {
+		return
+	}
+	interval := a.companionOfferInterval
+	if interval <= 0 {
+		interval = companionOfferPollInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			checkCh := make(chan bool, 1)
+			a.post(func() {
+				checkCh <- a.has(t) && t.sess != nil && !t.sess.IsCompanion() && !t.sess.IsRDP() && t.mdpOfferAddr == ""
+			})
+			select {
+			case ok := <-checkCh:
+				if !ok {
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+
+			pctx, pcancel := context.WithTimeout(ctx, companionProbeTimeout)
+			info, err := p.probeFn(pctx, compAddr, companion.Options{
+				ClientName:    p.clientName,
+				LogicalWidth:  p.logicalW,
+				LogicalHeight: p.logicalH,
+				ScaleMilli:    p.scaleMilli,
+				MaxFPS:        p.maxFPS,
+				DialContext:   p.dialFn,
+			})
+			pcancel()
+			if err != nil || info == nil || info.Welcome.Caps&companion.CapScreenLocked != 0 {
+				continue
+			}
+
+			a.post(func() {
+				if !a.has(t) || t.sess == nil || t.sess.IsCompanion() || t.sess.IsRDP() {
+					return
+				}
+				t.mdpOfferAddr = compAddr
+				t.mdpOfferInfo = info
+				t.mdpOfferTarget = target
+			})
+			return
+		}
+	}
+}
+
+// upgradeTabToMDP seamlessly upgrades an active VNC/ARD tab to the discovered
+// MDP host on the same machine, preserving automatic fallback to ARD if the
+// user cancels the pairing prompt.
+func (a *app) upgradeTabToMDP(t *tab) {
+	if t == nil || !a.has(t) || t.sess == nil || t.sess.IsCompanion() || t.mdpOfferAddr == "" {
+		return
+	}
+	server := t.target
+	if server == "" {
+		server = t.server
+	}
+	compAddr := t.mdpOfferAddr
+	info := t.mdpOfferInfo
+	target := t.mdpOfferTarget
+	t.mdpOfferAddr, t.mdpOfferInfo, t.mdpOfferDismiss = "", nil, false
+	t.menuOpen = false
+	old := t.sess
+	a.endSession(t)
+	old.Close()
+	a.connectCompanion(t, target, server, compAddr, info, true, false)
 }
 
 // runCompanion runs the Mac Companion connect, auth prompt, retry, and session
