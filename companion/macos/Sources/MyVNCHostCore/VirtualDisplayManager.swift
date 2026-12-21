@@ -95,6 +95,8 @@ public final class VirtualDisplayManager {
     private let enabled: Bool
     private let displayName: String
     private var handle: MVVirtualDisplayHandle?
+    private var previousMainDisplayID: CGDirectDisplayID?
+    private var savedDisplayOrigins: [CGDirectDisplayID: CGPoint] = [:]
     private var _activeDisplayID: CGDirectDisplayID
     private var _isVirtual: Bool = false
     private var _currentGeometry: DisplayGeometry
@@ -186,6 +188,8 @@ public final class VirtualDisplayManager {
                 _activeDisplayID = created.displayID
                 _isVirtual = true
                 _currentGeometry = target
+                let logicalWidth = Int32(max(1, Int((Double(target.pixelWidth) / target.scaleFactor).rounded())))
+                promoteVirtualDisplayToMainLocked(created.displayID, virtualLogicalWidth: logicalWidth)
                 return DisplayConfigurationResult(
                     displayID: created.displayID,
                     geometry: target,
@@ -197,6 +201,7 @@ public final class VirtualDisplayManager {
         // Fallback to physical main display.
         handle?.invalidate()
         handle = nil
+        restoreOriginalDisplayLayoutLocked()
         let mainID = CGMainDisplayID()
         let fallbackGeometry = Self.readDisplayGeometry(displayID: mainID, fallbackRefreshHz: target.refreshHz)
         _activeDisplayID = mainID
@@ -210,10 +215,87 @@ public final class VirtualDisplayManager {
         defer { lock.unlock() }
         handle?.invalidate()
         handle = nil
+        restoreOriginalDisplayLayoutLocked()
         let mainID = CGMainDisplayID()
         _activeDisplayID = mainID
         _isVirtual = false
         _currentGeometry = Self.readDisplayGeometry(displayID: mainID, fallbackRefreshHz: 60)
+    }
+
+    /// Pure display-arrangement helper: places the virtual display at origin (0, 0)
+    /// so macOS promotes it to Main Display (bringing Menu Bar & Dock onto it), and
+    /// positions existing displays cleanly beside it without overlap.
+    public static func computeMainDisplayOrigins(
+        virtualID: CGDirectDisplayID,
+        virtualLogicalWidth: Int32,
+        existingDisplays: [(id: CGDirectDisplayID, bounds: CGRect)]
+    ) -> [CGDirectDisplayID: (x: Int32, y: Int32)] {
+        var origins: [CGDirectDisplayID: (x: Int32, y: Int32)] = [virtualID: (0, 0)]
+        var nextX: Int32 = max(1, virtualLogicalWidth)
+        for item in existingDisplays where item.id != virtualID {
+            origins[item.id] = (nextX, 0)
+            let w = Int32(max(1, Int(item.bounds.width.rounded())))
+            nextX &+= w
+        }
+        return origins
+    }
+
+    private func promoteVirtualDisplayToMainLocked(_ virtualID: CGDirectDisplayID, virtualLogicalWidth: Int32) {
+        // Wait briefly for WindowServer to mark the newly created CGVirtualDisplay online.
+        for _ in 0..<10 {
+            if CGDisplayIsOnline(virtualID) != 0 {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        guard CGDisplayIsOnline(virtualID) != 0 else { return }
+
+        var displayCount: UInt32 = 0
+        var activeIDs = [CGDirectDisplayID](repeating: 0, count: 16)
+        guard CGGetActiveDisplayList(UInt32(activeIDs.count), &activeIDs, &displayCount) == .success else {
+            return
+        }
+        let onlineIDs = Array(activeIDs.prefix(Int(displayCount)))
+        if previousMainDisplayID == nil {
+            let currentMain = CGMainDisplayID()
+            if currentMain != virtualID {
+                previousMainDisplayID = currentMain
+            }
+            savedDisplayOrigins.removeAll()
+            for id in onlineIDs where id != virtualID {
+                savedDisplayOrigins[id] = CGDisplayBounds(id).origin
+            }
+        }
+
+        let existing = onlineIDs.map { ($0, CGDisplayBounds($0)) }
+        let origins = Self.computeMainDisplayOrigins(
+            virtualID: virtualID,
+            virtualLogicalWidth: virtualLogicalWidth,
+            existingDisplays: existing
+        )
+
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success, let cfg else { return }
+        for (id, pt) in origins {
+            CGConfigureDisplayOrigin(cfg, id, pt.x, pt.y)
+        }
+        CGCompleteDisplayConfiguration(cfg, .forSession)
+    }
+
+    private func restoreOriginalDisplayLayoutLocked() {
+        guard let prevMain = previousMainDisplayID else { return }
+        let saved = savedDisplayOrigins
+        previousMainDisplayID = nil
+        savedDisplayOrigins.removeAll()
+
+        guard CGDisplayIsOnline(prevMain) != 0 else { return }
+        var cfg: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&cfg) == .success, let cfg else { return }
+        CGConfigureDisplayOrigin(cfg, prevMain, 0, 0)
+        for (id, origin) in saved where id != prevMain && CGDisplayIsOnline(id) != 0 {
+            CGConfigureDisplayOrigin(cfg, id, Int32(origin.x.rounded()), Int32(origin.y.rounded()))
+        }
+        CGCompleteDisplayConfiguration(cfg, .forSession)
     }
 
     private static func readDisplayGeometry(displayID: CGDirectDisplayID, fallbackRefreshHz: Int) -> DisplayGeometry {

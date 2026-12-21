@@ -410,6 +410,35 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertEqual(InputInjector.clampScrollDelta(-12.6), -13)
     }
 
+    func testMainDisplayPromotionOriginLayout() {
+        let origins = VirtualDisplayManager.computeMainDisplayOrigins(
+            virtualID: 72,
+            virtualLogicalWidth: 1734,
+            existingDisplays: [
+                (id: 1, bounds: CGRect(x: 0, y: 0, width: 1470, height: 956)),
+                (id: 2, bounds: CGRect(x: 1470, y: 0, width: 2560, height: 1440)),
+                (id: 72, bounds: CGRect(x: 4030, y: 0, width: 1734, height: 964)),
+            ]
+        )
+        XCTAssertEqual(origins[72]?.x, 0)
+        XCTAssertEqual(origins[72]?.y, 0)
+        XCTAssertEqual(origins[1]?.x, 1734)
+        XCTAssertEqual(origins[1]?.y, 0)
+        XCTAssertEqual(origins[2]?.x, 1734 + 1470)
+        XCTAssertEqual(origins[2]?.y, 0)
+    }
+
+    func testModifierKeyCodeFlagMapping() {
+        XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x37), .maskCommand)
+        XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x36), .maskCommand)
+        XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x38), .maskShift)
+        XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x3C), .maskShift)
+        XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x3A), .maskAlternate)
+        XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x3B), .maskControl)
+        XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x39), .maskAlphaShift)
+        XCTAssertNil(KeyMapper.modifierFlag(forKeyCode: 0x00)) // 'A'
+    }
+
     func testTLSCommonNameSanitization() {
         XCTAssertEqual(TLSIdentity.sanitizeCommonName("Mac/Mini\\Host\n\r\0\u{001F}\u{007F}"), "MacMiniHost")
         XCTAssertEqual(TLSIdentity.sanitizeCommonName("  /\\\n\0  "), "MyVNC Companion")

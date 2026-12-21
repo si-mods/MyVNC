@@ -183,6 +183,18 @@ public enum KeyMapper {
         if (mods & (1 << 3)) != 0 { flags.insert(.maskCommand) }
         return flags
     }
+
+    /// Returns the CGEventFlags bit for a macOS modifier virtual key code, or nil for non-modifier keys.
+    public static func modifierFlag(forKeyCode keyCode: CGKeyCode) -> CGEventFlags? {
+        switch keyCode {
+        case 0x37, 0x36: return .maskCommand
+        case 0x38, 0x3C: return .maskShift
+        case 0x3A, 0x3D: return .maskAlternate
+        case 0x3B, 0x3E: return .maskControl
+        case 0x39: return .maskAlphaShift
+        default: return nil
+        }
+    }
 }
 
 // MARK: - CGEvent Input Injector
@@ -191,9 +203,29 @@ public final class InputInjector {
     private let source = CGEventSource(stateID: .hidSystemState)
     private var activeButtons: UInt8 = 0
     private var lastPoint: CGPoint = .zero
+    private var heldModifiers: CGEventFlags = []
+    private var lastClickTime: Date = .distantPast
+    private var lastClickPoint: CGPoint = .zero
+    private var lastClickButton: CGMouseButton = .left
+    private var clickCount: Int64 = 1
     private let lock = NSLock()
 
     public init() {}
+
+    /// Releases any tracked modifier state (called on session teardown so no
+    /// modifier stays stuck if a client disconnects mid-chord).
+    public func resetModifiers() {
+        lock.lock()
+        let hadMods = !heldModifiers.isEmpty
+        heldModifiers = []
+        activeButtons = 0
+        lock.unlock()
+        if hadMods, let ev = CGEvent(keyboardEventSource: source, virtualKey: 0x37, keyDown: false) {
+            ev.type = .flagsChanged
+            ev.flags = []
+            ev.post(tap: .cghidEventTap)
+        }
+    }
 
     /// Maps normalized coordinates in [0, 1] into a display's CoreGraphics point bounds.
     public static func mapPoint(normX: Float, normY: Float, bounds: CGRect) -> CGPoint {
@@ -212,6 +244,7 @@ public final class InputInjector {
         let prevButtons = activeButtons
         activeButtons = event.buttons
         lastPoint = point
+        let currentMods = heldModifiers
         lock.unlock()
 
         let changed = prevButtons ^ event.buttons
@@ -263,12 +296,40 @@ public final class InputInjector {
             }
         }
 
+        var currentClickState: Int64 = 0
+        if event.kind == .down {
+            let now = Date()
+            lock.lock()
+            let dx = point.x - lastClickPoint.x
+            let dy = point.y - lastClickPoint.y
+            if button == lastClickButton && now.timeIntervalSince(lastClickTime) <= 0.5 && (dx * dx + dy * dy) <= 36.0 {
+                clickCount = min(clickCount + 1, 3)
+            } else {
+                clickCount = 1
+            }
+            lastClickTime = now
+            lastClickPoint = point
+            lastClickButton = button
+            currentClickState = clickCount
+            lock.unlock()
+        } else if event.kind == .up || (event.kind == .move && event.buttons != 0) {
+            lock.lock()
+            currentClickState = clickCount
+            lock.unlock()
+        }
+
         if let cgEvent = CGEvent(
             mouseEventSource: source,
             mouseType: mouseType,
             mouseCursorPosition: point,
             mouseButton: button
         ) {
+            if !currentMods.isEmpty {
+                cgEvent.flags = currentMods
+            }
+            if currentClickState > 0 {
+                cgEvent.setIntegerValueField(.mouseEventClickState, value: currentClickState)
+            }
             cgEvent.post(tap: .cghidEventTap)
         }
     }
@@ -293,6 +354,12 @@ public final class InputInjector {
         ) else {
             return
         }
+        lock.lock()
+        let currentMods = heldModifiers
+        lock.unlock()
+        if !currentMods.isEmpty {
+            cgEvent.flags = currentMods
+        }
         if event.phase != 0 {
             cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(event.phase))
         }
@@ -303,6 +370,23 @@ public final class InputInjector {
         guard let keyCode = KeyMapper.keyCode(keySym: event.keySym, scanCode: event.scanCode) else {
             return
         }
+        if let modFlag = KeyMapper.modifierFlag(forKeyCode: keyCode) {
+            lock.lock()
+            if event.down {
+                heldModifiers.insert(modFlag)
+            } else {
+                heldModifiers.remove(modFlag)
+            }
+            let flags = heldModifiers.union(KeyMapper.modifierFlags(from: event.mods))
+            lock.unlock()
+            if let cgEvent = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: event.down) {
+                cgEvent.type = .flagsChanged
+                cgEvent.flags = flags
+                cgEvent.post(tap: .cghidEventTap)
+            }
+            return
+        }
+
         guard let cgEvent = CGEvent(
             keyboardEventSource: source,
             virtualKey: keyCode,
@@ -310,8 +394,11 @@ public final class InputInjector {
         ) else {
             return
         }
-        if event.mods != 0 {
-            cgEvent.flags = KeyMapper.modifierFlags(from: event.mods)
+        lock.lock()
+        let flags = heldModifiers.union(KeyMapper.modifierFlags(from: event.mods))
+        lock.unlock()
+        if !flags.isEmpty {
+            cgEvent.flags = flags
         }
         cgEvent.post(tap: .cghidEventTap)
     }
