@@ -25,6 +25,54 @@ const (
 	maxPendingPings     = 16
 )
 
+var (
+	// ErrTakenOver is matched via errors.Is when the active session is taken over
+	// by another authenticated client.
+	ErrTakenOver = errors.New("companion: session taken over by another device")
+	// ErrPairingCooldown is matched via errors.Is when the host temporarily
+	// throttles pairing attempts after consecutive authentication failures.
+	ErrPairingCooldown = errors.New("companion: pairing temporarily in cooldown")
+	// ErrPairingLocked is matched via errors.Is when the host locks out pairing
+	// after repeated authentication failures until reset on the host.
+	ErrPairingLocked = errors.New("companion: pairing locked due to too many failed attempts")
+)
+
+// TakenOverError reports that another authenticated device took over the session.
+type TakenOverError struct {
+	By string
+}
+
+func (e *TakenOverError) Error() string {
+	if e.By == "" {
+		return ErrTakenOver.Error()
+	}
+	return fmt.Sprintf("companion: session taken over by %s", e.By)
+}
+
+func (e *TakenOverError) Is(target error) bool { return target == ErrTakenOver }
+
+// PairingError reports that authentication was rejected because pairing is in
+// cooldown or locked out on the host, carrying the host's human-readable detail.
+type PairingError struct {
+	Sentinel error
+	Message  string
+	auth     *AuthError
+}
+
+func (e *PairingError) Error() string {
+	if e.Message == "" {
+		return e.Sentinel.Error()
+	}
+	return fmt.Sprintf("%s: %s", e.Sentinel, e.Message)
+}
+
+func (e *PairingError) Unwrap() []error {
+	if e.auth != nil {
+		return []error{e.Sentinel, e.auth}
+	}
+	return []error{e.Sentinel, ErrAuthFailed}
+}
+
 // Options configures Probe and Dial.
 type Options struct {
 	ClientName        string
@@ -267,10 +315,32 @@ func Dial(ctx context.Context, addr string, opt Options, h Handler) (*Client, er
 	}
 	if !res.OK {
 		cleanup()
-		if strings.HasPrefix(res.Reason, "screen_locked") {
+		switch {
+		case strings.HasPrefix(res.Reason, "screen_locked"):
 			return nil, ErrScreenLocked
+		case res.Reason == "pairing_cooldown" || strings.HasPrefix(res.Reason, "pairing_cooldown:"):
+			msg := strings.TrimSpace(strings.TrimPrefix(res.Reason, "pairing_cooldown:"))
+			if res.Reason == "pairing_cooldown" {
+				msg = ""
+			}
+			return nil, &PairingError{
+				Sentinel: ErrPairingCooldown,
+				Message:  msg,
+				auth:     &AuthError{Reason: res.Reason},
+			}
+		case res.Reason == "pairing_locked" || strings.HasPrefix(res.Reason, "pairing_locked:"):
+			msg := strings.TrimSpace(strings.TrimPrefix(res.Reason, "pairing_locked:"))
+			if res.Reason == "pairing_locked" {
+				msg = ""
+			}
+			return nil, &PairingError{
+				Sentinel: ErrPairingLocked,
+				Message:  msg,
+				auth:     &AuthError{Reason: res.Reason},
+			}
+		default:
+			return nil, &AuthError{Reason: res.Reason}
 		}
-		return nil, &AuthError{Reason: res.Reason}
 	}
 	expectedServerProof := ComputeServerProof(token, clientNonce, welcome.ServerNonce)
 	if !VerifyProof(expectedServerProof, res.ServerProof) {
@@ -433,6 +503,12 @@ func (c *Client) dispatch(frame Frame) error {
 		if c.h != nil {
 			c.h.OnClipboard(text)
 		}
+	case MsgSessionTakenOver:
+		msg, err := DecodeSessionTakenOver(frame.Payload)
+		if err != nil {
+			return err
+		}
+		return &TakenOverError{By: msg.By}
 	case MsgPing:
 		ts, err := UnmarshalPing(frame.Payload)
 		if err != nil {

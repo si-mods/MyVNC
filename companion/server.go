@@ -39,6 +39,7 @@ type ServerConfig struct {
 	Logger           *slog.Logger
 	Handler          ServerHandler
 	HandshakeTimeout time.Duration
+	SingleSession    bool
 	OnConnect        func(conn *ServerConn, hello Hello)
 	OnDisconnect     func(conn *ServerConn)
 }
@@ -51,6 +52,7 @@ type Server struct {
 	log              *slog.Logger
 	handler          ServerHandler
 	handshakeTimeout time.Duration
+	singleSession    bool
 	onConnect        func(conn *ServerConn, hello Hello)
 	onDisconnect     func(conn *ServerConn)
 
@@ -103,6 +105,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		log:              log,
 		handler:          cfg.Handler,
 		handshakeTimeout: hsTimeout,
+		singleSession:    cfg.SingleSession,
 		onConnect:        cfg.OnConnect,
 		onDisconnect:     cfg.OnDisconnect,
 		listeners:        make(map[net.Listener]struct{}),
@@ -294,14 +297,25 @@ func (s *Server) handleConn(rawConn net.Conn) {
 		hello:   hello,
 		welcome: welcome,
 	}
+	var displaced []*ServerConn
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		_ = sc.Close()
 		return
 	}
+	if s.singleSession {
+		for existing := range s.conns {
+			displaced = append(displaced, existing)
+		}
+	}
 	s.conns[sc] = struct{}{}
 	s.mu.Unlock()
+
+	for _, old := range displaced {
+		_ = old.SendSessionTakenOver(hello.ClientName)
+		_ = old.Close()
+	}
 
 	defer func() {
 		_ = sc.Close()
@@ -493,6 +507,16 @@ func (sc *ServerConn) SendClipboard(text string) error {
 		return err
 	}
 	return sc.send(MsgClipboard, payload)
+}
+
+// SendSessionTakenOver notifies the client that another authenticated device
+// took over the active session.
+func (sc *ServerConn) SendSessionTakenOver(by string) error {
+	payload, err := EncodeSessionTakenOver(SessionTakenOver{By: by})
+	if err != nil {
+		return err
+	}
+	return sc.send(MsgSessionTakenOver, payload)
 }
 
 // Close closes the server connection. It is safe to call concurrently and multiple times.

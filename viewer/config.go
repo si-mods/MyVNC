@@ -114,12 +114,17 @@ type Config struct {
 	HiddenDesktopPort       int    // default 5901
 	// MacHostEnabled starts the bundled macOS Companion Host (myvnc-host)
 	// when MyVNC runs on macOS.
-	MacHostEnabled        bool
-	MacHostPort           int    // default 5910
-	MacHostCodec          string // "hevc" or "h264"
-	MacHostFPS            int    // 60 or 120
-	MacHostVirtualDisplay bool   // create virtual display (default true)
-	MacHostAudio          bool   // stream system audio (default true)
+	MacHostEnabled          bool
+	MacHostPort             int    // default 5910
+	MacHostCodec            string // "hevc" or "h264"
+	MacHostFPS              int    // 60 or 120
+	MacHostVirtualDisplay   bool   // create virtual display (default true)
+	MacHostAudio            bool   // stream system audio (default true)
+	MacHostCurtain          bool   `json:",omitempty"` // cover physical Mac displays during remote MDP session
+	MacHostLockOnDisconnect bool   `json:",omitempty"` // lock Mac automatically when MDP session disconnects
+	MacHostLidAwake         bool   `json:",omitempty"` // keep clamshell MacBook awake during MDP session (power helper)
+	MacHostLaunchAtLogin    bool   `json:",omitempty"` // register LaunchAgent for login start & crash keepalive
+	MacHostAdaptiveFPS      *bool  `json:",omitempty"` // nil defaults to true (idle 30fps + crisp settled frame)
 }
 
 // Computer is what the home view knows of a server.
@@ -277,6 +282,16 @@ func (c *Config) EffectiveMacHostFPS() int {
 		return 120
 	}
 	return 60
+}
+
+// EffectiveMacHostAdaptiveFPS reports whether the macOS Companion Host uses
+// adaptive idle frame pacing and crisp settled keyframes (defaults to true
+// when MacHostAdaptiveFPS is nil).
+func (c *Config) EffectiveMacHostAdaptiveFPS() bool {
+	if c.MacHostAdaptiveFPS == nil {
+		return true
+	}
+	return *c.MacHostAdaptiveFPS
 }
 
 // Scalings are the ways the remote screen fits the window.
