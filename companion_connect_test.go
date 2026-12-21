@@ -596,3 +596,83 @@ func TestWireGuardLatencyMDPUpgradeOfferUsesGenerousProbeTimeout(t *testing.T) {
 		return a.active != nil && a.active.mdpOfferAddr == cs.addr
 	})
 }
+
+func TestBridgeLockedToARDDisablesHighPerformanceVirtualDisplayAndGuardsBounce(t *testing.T) {
+	vncAddr, _ := fakeServer(t, 1, 64, 32)
+	vncTarget, err := viewer.ParseURL(vncAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := startTestCompanionServer(t, "guard-tok")
+
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	a.cfg.HighPerformance = true
+	a.cfg.DynamicResolution = true
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = cs.port
+	a.companionARDPort = vncTarget.Port
+	a.companionUnlockInterval = 25 * time.Millisecond
+	a.companionOfferInterval = 50 * time.Millisecond
+	a.saveCredential(cs.addr, credCompanion, credential{Pass: "guard-tok"})
+	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
+		t.Fatal(err)
+	}
+
+	var locked atomic.Bool
+	locked.Store(true)
+	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+		info, err := companion.Probe(ctx, addr, opt)
+		if err != nil {
+			return nil, err
+		}
+		if locked.Load() {
+			info.Welcome.Caps |= companion.CapScreenLocked
+		}
+		return info, nil
+	}
+
+	a.open("mdp://127.0.0.1:" + strconv.Itoa(cs.port))
+	a.until("bridged to Standard ARD while locked", func() bool {
+		return a.active != nil && a.active.sess != nil && !a.active.sess.IsCompanion() && a.active.lockedBridge
+	})
+
+	// Unlock -> stable unlock upgrades to MDP.
+	locked.Store(false)
+	a.until("auto-upgraded to MDP after stable unlock", func() bool {
+		return a.active != nil && a.active.sess != nil && a.active.sess.IsCompanion()
+	})
+	if a.active.mdpAutoUpgradedAt.IsZero() {
+		t.Fatal("expected mdpAutoUpgradedAt to be recorded after auto-upgrade")
+	}
+
+	// Simulate the Mac unexpectedly re-locking right after auto-upgrade and
+	// reconnecting: bounce guard must pause auto-upgrade so the tab stays calmly
+	// on ARD instead of endlessly looping ARD <-> MDP.
+	vncAddr2, _ := fakeServer(t, 1, 64, 32)
+	vncTarget2, err := viewer.ParseURL(vncAddr2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.companionARDPort = vncTarget2.Port
+	locked.Store(true)
+	tabRef := a.active
+	old := tabRef.sess
+	a.endSession(tabRef)
+	old.Close()
+	a.connectTo(tabRef, "mdp://127.0.0.1:"+strconv.Itoa(cs.port), true)
+
+	a.until("fell back to ARD with auto-upgrade paused", func() bool {
+		return tabRef.sess != nil && !tabRef.sess.IsCompanion() && tabRef.mdpAutoUpgradePaused
+	})
+
+	// Even when the Mac unlocks again, auto-upgrade stays paused (no surprise
+	// hijack); instead, the manual MDP upgrade offer banner becomes available.
+	locked.Store(false)
+	a.until("manual upgrade offer shown instead of auto-bouncing", func() bool {
+		return tabRef.mdpOfferAddr == cs.addr
+	})
+	if tabRef.sess == nil || tabRef.sess.IsCompanion() {
+		t.Fatal("expected tab to stay calmly on ARD while auto-upgrade is paused")
+	}
+}

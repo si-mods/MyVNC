@@ -34,6 +34,7 @@ let package = Package(
                 .linkedFramework("Security"),
                 .linkedFramework("CryptoKit"),
                 .linkedFramework("AppKit"),
+                .linkedFramework("IOKit"),
             ]
         ),
         .executableTarget(

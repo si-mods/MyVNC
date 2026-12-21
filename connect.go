@@ -101,7 +101,7 @@ func (a *app) initialDisplaySize(cfg viewer.Config) (size image.Point, density i
 // Screen Sharing's dynamic resolution; a Mac gets a virtual display at the
 // monitor's density.
 func (a *app) followWindow(t *tab, p *ui.Painter, r ui.Rect) {
-	if !a.cfg.DynamicResolution || t.dynRefused || a.cfg.ViewOnly || a.cfg.Orientation != 0 {
+	if !a.cfg.DynamicResolution || t.dynRefused || t.lockedBridge || a.cfg.ViewOnly || a.cfg.Orientation != 0 {
 		return
 	}
 	if t.sess != nil && t.sess.IsRDP() && t.rdpFixW > 0 && t.rdpFixH > 0 {
@@ -1142,6 +1142,7 @@ func (a *app) endSession(t *tab) {
 		a.sc.Reset() // the server is gone: nothing to release
 	}
 	t.menuOpen = false
+	t.lockedBridge = false
 	t.mdpOfferAddr, t.mdpOfferInfo = "", nil
 	a.setTitle(t, false)
 	a.updateGrab()

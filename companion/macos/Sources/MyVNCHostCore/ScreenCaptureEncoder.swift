@@ -271,10 +271,26 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
         guard isActiveGeneration(myGen) else { return }
 
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard isActiveGeneration(myGen) else { return }
-
-        guard let display = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
+        // Newly created CGVirtualDisplay instances can take 50-300ms to appear in
+        // SCShareableContent. Poll briefly so we capture the intended display rather
+        // than silently falling back to a transient/dying display (such as an ARD
+        // virtual display about to be torn down).
+        var matchedDisplay: SCDisplay?
+        var fallbackDisplay: SCDisplay?
+        for attempt in 0..<10 {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard isActiveGeneration(myGen) else { return }
+            if let exact = content.displays.first(where: { $0.displayID == displayID }) {
+                matchedDisplay = exact
+                break
+            }
+            fallbackDisplay = content.displays.first
+            if attempt < 9 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard isActiveGeneration(myGen) else { return }
+            }
+        }
+        guard let display = matchedDisplay ?? fallbackDisplay else {
             throw EncoderError.noDisplayAvailable
         }
 

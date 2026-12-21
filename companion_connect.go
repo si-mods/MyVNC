@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"image"
 	"net"
 	"os"
 	"strconv"
@@ -20,9 +21,11 @@ import (
 )
 
 const (
-	companionProbeTimeout       = 750 * time.Millisecond
+	companionProbeTimeout       = 1200 * time.Millisecond
 	companionDirectProbeTimeout = 1500 * time.Millisecond
 	companionUnlockPollInterval = 2 * time.Second
+	companionStableUnlockProbes = 2
+	companionBounceWindow       = 45 * time.Second
 	companionOfferInitialDelay  = 1 * time.Second
 	companionOfferPollInterval  = 8 * time.Second
 )
@@ -213,12 +216,49 @@ func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr st
 	}()
 }
 
-// bridgeLockedToARD connects via macOS Screen Sharing (ARD/VNC) when the Mac
-// Companion host reports CGSSessionScreenIsLocked, because macOS WindowServer
-// suspends ScreenCaptureKit and blocks user-session CGEvent input on the Lock
-// Screen. Once the user unlocks the Mac, watchCompanionUnlock automatically
-// upgrades the tab to Mac Companion.
+// bridgeLockedToARD connects via macOS Screen Sharing (Standard RFB/ARD) when
+// the Mac Companion host reports CGSSessionScreenIsLocked, because macOS
+// WindowServer suspends ScreenCaptureKit and blocks user-session CGEvent input
+// on the Lock Screen.
+//
+// Crucially, this bridge forces Standard RFB (HighPerformance=false,
+// DynamicResolution=false, no ARD Virtual Display): Apple's screensharingd
+// automatically locks the Mac ~15s after an ARD High Performance Virtual
+// Display disconnects, which would otherwise tear down the freshly upgraded
+// MDP session and bounce the user back to ARD in an infinite loop.
 func (a *app) bridgeLockedToARD(ctx context.Context, t *tab, target viewer.Target, server, compAddr string, fallbackToARD bool, compParams companionConnectParams, rfbParams rfbConnectParams) {
+	rfbParams.cfg.HighPerformance = false
+	rfbParams.cfg.DynamicResolution = false
+	rfbParams.initSize = image.Point{}
+	rfbParams.initDensity = 0
+
+	pauseCh := make(chan bool, 1)
+	a.post(func() {
+		if !a.has(t) {
+			pauseCh <- true
+			return
+		}
+		if !t.mdpAutoUpgradedAt.IsZero() && time.Since(t.mdpAutoUpgradedAt) < companionBounceWindow {
+			t.mdpAutoUpgradePaused = true
+		}
+		paused := t.mdpAutoUpgradePaused
+		t.lockedBridge = !paused
+		pauseCh <- paused
+	})
+	var paused bool
+	select {
+	case paused = <-pauseCh:
+	case <-ctx.Done():
+		return
+	}
+
+	if paused {
+		a.log.Info("companion re-locked shortly after upgrade; staying on VNC/ARD without auto-bouncing", "addr", compAddr)
+		rfbParams.lockedBridge = false
+		a.runRFB(ctx, t, server, rfbParams)
+		return
+	}
+
 	rfbParams.lockedBridge = true
 	a.post(func() { a.notify(locales.CompanionLockedFallback()) })
 	go a.watchCompanionUnlock(ctx, t, target, server, compAddr, fallbackToARD, compParams)
@@ -233,6 +273,7 @@ func (a *app) watchCompanionUnlock(ctx context.Context, t *tab, target viewer.Ta
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
+	unlockedStreak := 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -240,11 +281,12 @@ func (a *app) watchCompanionUnlock(ctx context.Context, t *tab, target viewer.Ta
 		case <-ticker.C:
 			readyCh := make(chan bool, 1)
 			a.post(func() {
-				readyCh <- a.has(t) && t.sess != nil && !t.sess.IsCompanion()
+				readyCh <- a.has(t) && t.sess != nil && !t.sess.IsCompanion() && !t.mdpAutoUpgradePaused
 			})
 			select {
 			case ready := <-readyCh:
 				if !ready {
+					unlockedStreak = 0
 					continue
 				}
 			case <-ctx.Done():
@@ -262,17 +304,26 @@ func (a *app) watchCompanionUnlock(ctx context.Context, t *tab, target viewer.Ta
 			})
 			pcancel()
 			if err != nil || info == nil || info.Welcome.Caps&companion.CapScreenLocked != 0 {
+				unlockedStreak = 0
 				continue
 			}
 
-			// The Mac is now unlocked; upgrade the temporary ARD session to Mac Companion.
+			// Require two consecutive unlocked probes so loginwindow finishes
+			// transitioning to the user desktop before handing off to MDP.
+			unlockedStreak++
+			if unlockedStreak < companionStableUnlockProbes {
+				continue
+			}
+
+			// The Mac is now stably unlocked; upgrade the temporary Standard ARD session to MDP.
 			done := make(chan bool, 1)
 			a.post(func() {
-				if !a.has(t) || t.sess == nil || t.sess.IsCompanion() {
+				if !a.has(t) || t.sess == nil || t.sess.IsCompanion() || t.mdpAutoUpgradePaused {
 					done <- false
 					return
 				}
 				old := t.sess
+				t.mdpAutoUpgradedAt = time.Now()
 				a.endSession(t)
 				old.Close()
 				a.notify(locales.CompanionUnlockedUpgrading())
@@ -367,6 +418,8 @@ func (a *app) upgradeTabToMDP(t *tab) {
 	info := t.mdpOfferInfo
 	target := t.mdpOfferTarget
 	t.mdpOfferAddr, t.mdpOfferInfo, t.mdpOfferDismiss = "", nil, false
+	t.mdpAutoUpgradePaused = false
+	t.mdpAutoUpgradedAt = time.Now()
 	t.menuOpen = false
 	old := t.sess
 	a.endSession(t)

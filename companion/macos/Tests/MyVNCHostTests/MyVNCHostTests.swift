@@ -446,6 +446,20 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertEqual(identity.ensureUnlocked(), errSecSuccess)
     }
 
+    func testPowerAssertionManagerLifecycle() {
+        let mgr = PowerAssertionManager(reason: "MyVNC Unit Test")
+        XCTAssertFalse(mgr.isActive)
+        mgr.beginSession()
+        XCTAssertTrue(mgr.isActive)
+        mgr.declareUserActivity(throttled: true)
+        mgr.declareUserActivity(throttled: false)
+        mgr.endSession()
+        XCTAssertFalse(mgr.isActive)
+        // Calling endSession twice must remain safe and idempotent.
+        mgr.endSession()
+        XCTAssertFalse(mgr.isActive)
+    }
+
     func testCompanionServerEphemeralPortReadyCallback() throws {
         let server = try CompanionServer(config: CompanionConfig(
             port: 0,
