@@ -433,6 +433,19 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertEqual(second.fingerprintSHA256, fp1)
     }
 
+    func testTLSIdentityDisablesAutoLockAndRecoversFromForcedLock() throws {
+        let identity = try TLSIdentity.generate(commonName: "LockTestHost")
+        defer { identity.cleanup() }
+
+        let settings = try XCTUnwrap(identity.keychainSettings())
+        XCTAssertFalse(settings.lockOnSleep.boolValue, "ephemeral keychain must not lock on sleep")
+        XCTAssertFalse(settings.useLockInterval.boolValue, "ephemeral keychain must not auto-lock after 5 minutes")
+
+        // Simulate an external lock (e.g. `security lock-keychain -a`) and verify silent unlock.
+        XCTAssertEqual(identity.lockForTesting(), errSecSuccess)
+        XCTAssertEqual(identity.ensureUnlocked(), errSecSuccess)
+    }
+
     func testCompanionServerEphemeralPortReadyCallback() throws {
         let server = try CompanionServer(config: CompanionConfig(
             port: 0,

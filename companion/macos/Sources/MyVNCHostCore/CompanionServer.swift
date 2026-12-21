@@ -94,6 +94,7 @@ public final class CompanionServer {
 
     private var listener: NWListener?
     private var activeSession: ClientSession?
+    private var keychainTimer: DispatchSourceTimer?
     private var isStopped = false
 
     public var onLog: ((String) -> Void)?
@@ -172,19 +173,31 @@ public final class CompanionServer {
         }
 
         let previousListener: NWListener?
+        let previousTimer: DispatchSourceTimer?
+        let keepAlive = DispatchSource.makeTimerSource(queue: queue)
+        keepAlive.schedule(deadline: .now() + .seconds(30), repeating: .seconds(30))
+        keepAlive.setEventHandler { [weak self] in
+            self?.identity.ensureUnlocked()
+        }
+
         stateLock.lock()
         previousListener = listener
+        previousTimer = keychainTimer
         listener = nwListener
+        keychainTimer = keepAlive
         isStopped = false
         stateLock.unlock()
 
+        previousTimer?.cancel()
         previousListener?.cancel()
+        keepAlive.resume()
         nwListener.start(queue: queue)
     }
 
     public func stop() {
         var sessionToStop: ClientSession?
         var listenerToCancel: NWListener?
+        var timerToCancel: DispatchSourceTimer?
         var hadOwnedPipeline = false
 
         stateLock.lock()
@@ -195,6 +208,8 @@ public final class CompanionServer {
         isStopped = true
         listenerToCancel = listener
         listener = nil
+        timerToCancel = keychainTimer
+        keychainTimer = nil
         sessionToStop = activeSession
         activeSession = nil
         if let sessionToStop {
@@ -203,6 +218,7 @@ public final class CompanionServer {
         }
         stateLock.unlock()
 
+        timerToCancel?.cancel()
         listenerToCancel?.cancel()
 
         if let session = sessionToStop {
@@ -221,6 +237,7 @@ public final class CompanionServer {
     // MARK: - Connection Lifecycle
 
     private func handleNewConnection(_ connection: NWConnection) {
+        identity.ensureUnlocked()
         var existingToTeardown: (session: ClientSession, ownedPipeline: Bool)?
         let session = ClientSession(connection: connection)
         session.negotiatedCodec = config.codec

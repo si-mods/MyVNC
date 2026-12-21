@@ -37,6 +37,7 @@ public final class TLSIdentity {
     public let fingerprintHexLower: String
 
     private var tempKeychain: SecKeychain?
+    private var keychainPassword: [UInt8]
     private let tempDir: URL?
     private let lock = NSLock()
     private var cleanedUp = false
@@ -46,12 +47,14 @@ public final class TLSIdentity {
         fingerprintSHA256: String,
         fingerprintHexLower: String,
         tempKeychain: SecKeychain,
+        keychainPassword: [UInt8],
         tempDir: URL
     ) {
         self.secIdentity = secIdentity
         self.fingerprintSHA256 = fingerprintSHA256
         self.fingerprintHexLower = fingerprintHexLower
         self.tempKeychain = tempKeychain
+        self.keychainPassword = keychainPassword
         self.tempDir = tempDir
     }
 
@@ -69,12 +72,56 @@ public final class TLSIdentity {
             SecKeychainDelete(kc)
             tempKeychain = nil
         }
+        keychainPassword.removeAll()
         if let dir = tempDir {
             try? FileManager.default.removeItem(at: dir)
         }
     }
 
+    /// Returns the ephemeral keychain's lock settings (for verification and diagnostics).
+    public func keychainSettings() -> SecKeychainSettings? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let kc = tempKeychain else { return nil }
+        var settings = SecKeychainSettings(
+            version: UInt32(SEC_KEYCHAIN_SETTINGS_VERS1),
+            lockOnSleep: false,
+            useLockInterval: false,
+            lockInterval: 0
+        )
+        guard SecKeychainCopySettings(kc, &settings) == errSecSuccess else { return nil }
+        return settings
+    }
+
+    /// Silently unlocks the ephemeral keychain if macOS ever locked it (for
+    /// example via `security lock-keychain -a` or Fast User Switch). Never
+    /// displays a Keychain password dialog.
+    @discardableResult
+    public func ensureUnlocked() -> OSStatus {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let kc = tempKeychain else { return errSecNoSuchKeychain }
+        var status: SecKeychainStatus = 0
+        if SecKeychainGetStatus(kc, &status) == errSecSuccess,
+           (status & kSecUnlockStateStatus) != 0 {
+            return errSecSuccess
+        }
+        return keychainPassword.withUnsafeBytes { rawPw in
+            SecKeychainUnlock(kc, UInt32(rawPw.count), rawPw.baseAddress, true)
+        }
+    }
+
+    /// Explicitly locks the ephemeral keychain so unit tests can verify silent recovery.
+    @discardableResult
+    public func lockForTesting() -> OSStatus {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let kc = tempKeychain else { return errSecNoSuchKeychain }
+        return SecKeychainLock(kc)
+    }
+
     public func makeTLSOptions() -> NWProtocolTLS.Options {
+        ensureUnlocked()
         let options = NWProtocolTLS.Options()
         sec_protocol_options_set_local_identity(options.securityProtocolOptions, secIdentity)
         sec_protocol_options_set_min_tls_protocol_version(options.securityProtocolOptions, .TLSv13)
@@ -207,6 +254,9 @@ public final class TLSIdentity {
 
         let p12Data = try Data(contentsOf: p12URL)
 
+        // Headless helper must never display modal macOS Keychain password prompts.
+        SecKeychainSetUserInteractionAllowed(false)
+
         var createdKeychain: SecKeychain?
         let pwBytes = Array(kcPass.utf8)
         let kcStatus: OSStatus = keychainURL.path.withCString { pathPtr in
@@ -217,6 +267,17 @@ public final class TLSIdentity {
         guard kcStatus == errSecSuccess, let keychain = createdKeychain else {
             throw TLSIdentityError.keychainCreationFailed(kcStatus)
         }
+
+        // Disable macOS's default 5-minute idle auto-lock and sleep auto-lock on
+        // the ephemeral keychain; otherwise TLS 1.3 handshakes fail with -9858
+        // (and prompt for the random in-memory password) after 5 minutes.
+        var kcSettings = SecKeychainSettings(
+            version: UInt32(SEC_KEYCHAIN_SETTINGS_VERS1),
+            lockOnSleep: false,
+            useLockInterval: false,
+            lockInterval: UInt32(INT32_MAX)
+        )
+        _ = SecKeychainSetSettings(keychain, &kcSettings)
 
         var imported = false
         defer {
@@ -254,6 +315,7 @@ public final class TLSIdentity {
             fingerprintSHA256: fingerprintColon,
             fingerprintHexLower: hexLower,
             tempKeychain: keychain,
+            keychainPassword: pwBytes,
             tempDir: dir
         )
     }
