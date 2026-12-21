@@ -446,17 +446,26 @@ func (s *Session) Key(code, keysym uint32, down bool) {
 }
 
 // Wheel sends a native scroll wheel delta (in 1/120th-notch units) when backed
-// by a protocol that supports native wheel events (pure-Go RDP). Returns false
-// if the caller should fall back to RFB wheel button clicks.
+// by a protocol that supports native wheel events (pure-Go RDP or MDP). Returns
+// false if the caller should fall back to RFB wheel button clicks.
 func (s *Session) Wheel(vertical, horizontal, x, y int) bool {
-	if s.rdpClient.Load() == nil {
-		return false
+	if s.rdpClient.Load() != nil {
+		if deg := int(s.rotation.Load()); deg != 0 {
+			x, y = unrotatePoint(x, y, s.w, s.h, deg)
+		}
+		s.send(input{rf: func(c *rdp.Client) error { return c.WheelEvent(vertical, horizontal, x, y) }})
+		return true
 	}
-	if deg := int(s.rotation.Load()); deg != 0 {
-		x, y = unrotatePoint(x, y, s.w, s.h, deg)
+	if s.compClient.Load() != nil {
+		// 120 units per standard mouse wheel notch -> ~30px per notch.
+		dy := float32(vertical) / 4.0
+		dx := float32(horizontal) / 4.0
+		s.send(input{cf: func(c *companion.Client) error {
+			return c.ScrollEvent(companion.ScrollEvent{DX: dx, DY: dy})
+		}})
+		return true
 	}
-	s.send(input{rf: func(c *rdp.Client) error { return c.WheelEvent(vertical, horizontal, x, y) }})
-	return true
+	return false
 }
 
 // Pointer sends the button mask (1 left, 2 middle, 4 right, 8/16 wheel

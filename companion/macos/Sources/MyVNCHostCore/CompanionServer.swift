@@ -502,6 +502,7 @@ public final class CompanionServer {
                 _ = self.lidAwakeManager.endHold()
             }
             self.powerAssertions.endSession()
+            self.inputInjector.resetModifiers()
             if self.windowGatherer.hasSavedFrames {
                 _ = self.windowGatherer.restore()
             }
@@ -560,6 +561,7 @@ public final class CompanionServer {
             _ = lidAwakeManager.endHold()
         }
         powerAssertions.endSession()
+        inputInjector.resetModifiers()
         if windowGatherer.hasSavedFrames {
             _ = windowGatherer.restore()
         }
@@ -1121,6 +1123,17 @@ public final class CompanionServer {
                     session.streamRecoveryAttempts = 0
                     stateLock.unlock()
                     log("Capture started: \(width)x\(height)@\(fps)Hz (virtual=\(isVirtual))")
+                    if isVirtual && !windowGatherer.hasSavedFrames {
+                        queue.asyncAfter(deadline: .now() + .milliseconds(300)) { [weak self, weak session] in
+                            guard let self, let session, self.isSessionAuthenticated(session) else { return }
+                            let gathered = self.windowGatherer.gather(
+                                targetDisplayID: displayID,
+                                isVirtualDisplay: true
+                            )
+                            self.log("Auto-gathered windows onto virtual display: moved=\(gathered.moved) status=\(gathered.status)")
+                            self.send(gathered, on: session)
+                        }
+                    }
                 } catch {
                     log("Failed starting capture encoder: \(error)")
                     queue.async { [weak self, weak session] in

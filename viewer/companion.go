@@ -307,6 +307,27 @@ func (s *Session) onCompanionGatherResult(r companion.GatherResult) {
 }
 
 func (s *Session) sendCompanionPointer(cc *companion.Client, mask uint16, x, y int) error {
+	// Translate legacy RFB wheel bits (8=up, 16=down, 32=left, 64=right) to MDP ScrollEvent.
+	if mask&(8|16|32|64) != 0 {
+		var dx, dy float32
+		if mask&8 != 0 {
+			dy += 36
+		}
+		if mask&16 != 0 {
+			dy -= 36
+		}
+		if mask&32 != 0 {
+			dx += 36
+		}
+		if mask&64 != 0 {
+			dx -= 36
+		}
+		if dx != 0 || dy != 0 {
+			if err := cc.ScrollEvent(companion.ScrollEvent{DX: dx, DY: dy}); err != nil {
+				return err
+			}
+		}
+	}
 	w, h := s.companionSize()
 	nx := normalizeCoord(x, w)
 	ny := normalizeCoord(y, h)
