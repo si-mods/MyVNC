@@ -73,6 +73,8 @@ private final class ClientSession {
     var bitrateController = BitrateController()
     var lastClipboardChangeCount: Int = NSPasteboard.general.changeCount
     var clipboardTimer: DispatchSourceTimer?
+    var powerActivityTimer: DispatchSourceTimer?
+    var streamRecoveryAttempts: Int = 0
 
     init(connection: NWConnection) {
         self.connection = connection
@@ -91,6 +93,7 @@ public final class CompanionServer {
     private let inputInjector = InputInjector()
     private let windowGatherer = WindowGatherer()
     private let touchController = VirtualTouchController()
+    private let powerAssertions = PowerAssertionManager()
 
     private var listener: NWListener?
     private var activeSession: ClientSession?
@@ -224,6 +227,7 @@ public final class CompanionServer {
         if let session = sessionToStop {
             teardownSessionSync(session, ownedPipeline: hadOwnedPipeline)
         } else {
+            powerAssertions.endSession()
             if windowGatherer.hasSavedFrames {
                 _ = windowGatherer.restore()
             }
@@ -309,6 +313,8 @@ public final class CompanionServer {
         stateLock.lock()
         let timer = session.clipboardTimer
         session.clipboardTimer = nil
+        let powerTimer = session.powerActivityTimer
+        session.powerActivityTimer = nil
         let encoder = ownedPipeline ? session.encoder : nil
         let pipelineTask = ownedPipeline ? session.pipelineTask : nil
         if ownedPipeline {
@@ -319,6 +325,7 @@ public final class CompanionServer {
         stateLock.unlock()
 
         timer?.cancel()
+        powerTimer?.cancel()
         session.connection.cancel()
 
         guard ownedPipeline else { return }
@@ -338,6 +345,7 @@ public final class CompanionServer {
             let canTeardown = self.activeSession.map { !$0.ownedPipeline } ?? true
             self.stateLock.unlock()
             guard canTeardown else { return }
+            self.powerAssertions.endSession()
             if self.windowGatherer.hasSavedFrames {
                 _ = self.windowGatherer.restore()
             }
@@ -350,6 +358,8 @@ public final class CompanionServer {
         stateLock.lock()
         let timer = session.clipboardTimer
         session.clipboardTimer = nil
+        let powerTimer = session.powerActivityTimer
+        session.powerActivityTimer = nil
         let encoder = ownedPipeline ? session.encoder : nil
         let pipelineTask = ownedPipeline ? session.pipelineTask : nil
         if ownedPipeline {
@@ -360,6 +370,7 @@ public final class CompanionServer {
         stateLock.unlock()
 
         timer?.cancel()
+        powerTimer?.cancel()
         session.connection.cancel()
 
         guard ownedPipeline else { return }
@@ -381,6 +392,7 @@ public final class CompanionServer {
             _ = sem.wait(timeout: .now() + 2.0)
         }
 
+        powerAssertions.endSession()
         if windowGatherer.hasSavedFrames {
             _ = windowGatherer.restore()
         }
@@ -442,8 +454,10 @@ public final class CompanionServer {
         session.connection.send(content: encoded, completion: .contentProcessed { [weak self, weak session] error in
             guard let self, let session else { return }
             if let error {
-                self.log("Send error: \(error)")
-                self.cleanupIfActive(session)
+                if !self.isSessionClosingOrInactive(session) {
+                    self.log("Send error: \(error)")
+                    self.cleanupIfActive(session)
+                }
                 return
             }
             if closeAfterSend {
@@ -495,21 +509,25 @@ public final class CompanionServer {
             case .pointerEvent:
                 guard state == .authenticated else { return }
                 let ev = try PointerEvent.decodePayload(frame.payload)
+                powerAssertions.declareUserActivity(throttled: true)
                 inputInjector.handlePointer(ev, displayID: displayManager.activeDisplayID)
 
             case .scrollEvent:
                 guard state == .authenticated else { return }
                 let ev = try ScrollEvent.decodePayload(frame.payload)
+                powerAssertions.declareUserActivity(throttled: true)
                 inputInjector.handleScroll(ev)
 
             case .keyEvent:
                 guard state == .authenticated else { return }
                 let ev = try KeyEvent.decodePayload(frame.payload)
+                powerAssertions.declareUserActivity(throttled: true)
                 inputInjector.handleKey(ev)
 
             case .touchEvent:
                 guard state == .authenticated else { return }
                 let ev = try TouchEvent.decodePayload(frame.payload)
+                powerAssertions.declareUserActivity(throttled: true)
                 touchController.send(ev)
 
             case .clipboard:
@@ -655,6 +673,8 @@ public final class CompanionServer {
         send(AuthResult(ok: true, serverProof: serverProof, reason: ""), on: session)
         log("Client authenticated (codec: \(session.negotiatedCodec == .hevc ? "HEVC" : "H.264"))")
 
+        powerAssertions.beginSession()
+        startPowerActivityMonitor(for: session)
         startAuthenticatedPipeline(for: session)
     }
 
@@ -708,9 +728,7 @@ public final class CompanionServer {
             self.log("Capture stream stopped with error: \(error)")
             guard let session else { return }
             self.queue.async {
-                if self.isSessionAuthenticated(session) {
-                    self.cleanupIfActive(session)
-                }
+                self.handleCaptureStreamError(error, session: session)
             }
         }
 
@@ -822,6 +840,9 @@ public final class CompanionServer {
                 do {
                     try await encoder.start(displayID: displayID)
                     guard isSessionAuthenticated(session) else { continue }
+                    stateLock.lock()
+                    session.streamRecoveryAttempts = 0
+                    stateLock.unlock()
                     log("Capture started: \(width)x\(height)@\(fps)Hz (virtual=\(isVirtual))")
                 } catch {
                     log("Failed starting capture encoder: \(error)")
@@ -875,6 +896,91 @@ public final class CompanionServer {
         pb.clearContents()
         pb.setString(clip.text, forType: .string)
         session.lastClipboardChangeCount = pb.changeCount
+    }
+
+    private func handleCaptureStreamError(_ error: Error, session: ClientSession) {
+        guard isSessionAuthenticated(session) else { return }
+        if screenLockedProvider() {
+            log("Capture interrupted while macOS screen is locked; closing session")
+            cleanupIfActive(session)
+            return
+        }
+
+        stateLock.lock()
+        session.streamRecoveryAttempts += 1
+        let attempt = session.streamRecoveryAttempts
+        let req = session.requestedGeometry
+        stateLock.unlock()
+
+        let maxAttempts = 3
+        guard attempt <= maxAttempts else {
+            log("Capture stream recovery exhausted after \(maxAttempts) attempts; closing session")
+            cleanupIfActive(session)
+            return
+        }
+
+        let delayMs = attempt * 350
+        log("Transient capture stop while unlocked (attempt \(attempt)/\(maxAttempts)); recovering display in \(delayMs)ms")
+        powerAssertions.declareUserActivity(throttled: false)
+
+        queue.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self, weak session] in
+            guard let self, let session, self.isSessionAuthenticated(session) else { return }
+            if self.screenLockedProvider() {
+                self.log("macOS screen locked during capture recovery; closing session")
+                self.cleanupIfActive(session)
+                return
+            }
+            let result = self.displayManager.configure(
+                logicalW: req.logicalW,
+                logicalH: req.logicalH,
+                scaleMilli: req.scaleMilli,
+                refreshHz: req.refreshHz
+            )
+            self.send(
+                DisplayChanged(
+                    pixelW: UInt16(clamping: result.geometry.pixelWidth),
+                    pixelH: UInt16(clamping: result.geometry.pixelHeight),
+                    scaleMilli: UInt16(clamping: result.geometry.scaleMilli),
+                    refreshHz: UInt16(clamping: result.geometry.refreshHz),
+                    virtual: result.isVirtual
+                ),
+                on: session
+            )
+            guard let encoder = self.getEncoder(for: session) else { return }
+            self.enqueuePipelineOp(
+                .start(
+                    displayID: result.displayID,
+                    width: result.geometry.pixelWidth,
+                    height: result.geometry.pixelHeight,
+                    fps: result.geometry.refreshHz,
+                    isVirtual: result.isVirtual
+                ),
+                for: session,
+                encoder: encoder
+            )
+        }
+    }
+
+    private func startPowerActivityMonitor(for session: ClientSession) {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .seconds(30), repeating: .seconds(30))
+        timer.setEventHandler { [weak self, weak session] in
+            guard let self, let session, self.isSessionAuthenticated(session) else { return }
+            self.powerAssertions.declareUserActivity(throttled: false)
+        }
+
+        stateLock.lock()
+        guard activeSession?.id == session.id, session.state == .authenticated else {
+            stateLock.unlock()
+            timer.cancel()
+            return
+        }
+        let previousTimer = session.powerActivityTimer
+        session.powerActivityTimer = timer
+        stateLock.unlock()
+
+        previousTimer?.cancel()
+        timer.resume()
     }
 
     private func startClipboardMonitor(for session: ClientSession) {

@@ -71,11 +71,14 @@ type tab struct {
 	dynHint         bool                 // the session panel says so, until dismissed
 	hpNote          string               // why High Performance fell back, shown until dismissed
 	hpFailed        bool                 // it fell back: the panel offers a retry
-	localHidden     bool                 // local loopback preview of this machine's hidden desktop
-	mdpOfferAddr    string               // unlocked MDP host discovered during an active VNC/ARD session
-	mdpOfferInfo    *companion.ProbeInfo // probe metadata for mdpOfferAddr
-	mdpOfferTarget  viewer.Target        // parsed target of this tab for upgrading
-	mdpOfferDismiss bool                 // user dismissed the in-session MDP upgrade prompt
+	localHidden          bool                 // local loopback preview of this machine's hidden desktop
+	lockedBridge         bool                 // temporary Standard VNC/ARD session opened solely to unlock macOS Lock Screen
+	mdpAutoUpgradedAt    time.Time            // last time this tab upgraded from ARD to MDP (bounce guard)
+	mdpAutoUpgradePaused bool                 // paused automatic unlock->MDP handoff after a rapid post-upgrade re-lock
+	mdpOfferAddr         string               // unlocked MDP host discovered during an active VNC/ARD session
+	mdpOfferInfo         *companion.ProbeInfo // probe metadata for mdpOfferAddr
+	mdpOfferTarget       viewer.Target        // parsed target of this tab for upgrading
+	mdpOfferDismiss      bool                 // user dismissed the in-session MDP upgrade prompt
 
 	// An embedded Remote Desktop session, if one runs.
 	rdp        *win32.RDP
