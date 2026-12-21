@@ -98,6 +98,20 @@ public final class CompanionServer {
 
     public var onLog: ((String) -> Void)?
     public var onListenerState: ((Result<UInt16, Error>) -> Void)?
+    public var screenLockedProvider: () -> Bool = CompanionServer.defaultIsScreenLocked
+
+    public static func defaultIsScreenLocked() -> Bool {
+        guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else {
+            return false
+        }
+        if let locked = dict["CGSSessionScreenIsLocked"] as? Bool {
+            return locked
+        }
+        if let num = dict["CGSSessionScreenIsLocked"] as? NSNumber {
+            return num.boolValue
+        }
+        return false
+    }
 
     public init(config: CompanionConfig, identity: TLSIdentity? = nil) throws {
         self.config = config
@@ -600,6 +614,18 @@ public final class CompanionServer {
             return
         }
 
+        if screenLockedProvider() {
+            log("Rejecting companion session: macOS screen is locked (ScreenCaptureKit is suspended by WindowServer)")
+            setSessionClosing(session)
+            let locked = AuthResult(
+                ok: false,
+                serverProof: Data(count: WireConstants.proofSize),
+                reason: "screen_locked: macOS screen is locked"
+            )
+            send(locked, on: session, closeAfterSend: true)
+            return
+        }
+
         stateLock.lock()
         guard activeSession?.id == session.id, session.state == .awaitingAuth else {
             stateLock.unlock()
@@ -660,8 +686,15 @@ public final class CompanionServer {
                 self.send(audioFrame, on: session)
             }
         }
-        encoder.onStreamError = { [weak self] error in
-            self?.log("Capture stream stopped with error: \(error)")
+        encoder.onStreamError = { [weak self, weak session] error in
+            guard let self else { return }
+            self.log("Capture stream stopped with error: \(error)")
+            guard let session else { return }
+            self.queue.async {
+                if self.isSessionAuthenticated(session) {
+                    self.cleanupIfActive(session)
+                }
+            }
         }
 
         stateLock.lock()
@@ -900,6 +933,9 @@ public final class CompanionServer {
         }
         if touchController.isAvailable {
             caps.insert(.coreHIDTouch)
+        }
+        if screenLockedProvider() {
+            caps.insert(.screenLocked)
         }
         return caps
     }

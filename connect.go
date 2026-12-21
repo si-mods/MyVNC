@@ -333,6 +333,7 @@ func errorText(err error) string {
 		{errHostKeyRejected, locales.ErrHostKeyRejected},
 		{errCertRejected, locales.ErrCertRejected},
 		{rfb.ErrSessionSelectionCanceled, locales.ErrSessionCanceled},
+		{companion.ErrScreenLocked, locales.CompanionScreenLockedNoARD},
 	} {
 		if errors.Is(err, e.err) {
 			return e.say()
@@ -417,19 +418,20 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 }
 
 type rfbConnectParams struct {
-	addr        string
-	secTypes    []uint32
-	cfg         viewer.Config
-	user        string
-	pass        string
-	again       bool
-	limit30     bool
-	initSize    image.Point
-	initDensity int
-	hasPrevSess bool
-	prevW       int
-	prevH       int
-	localHidden bool
+	addr         string
+	secTypes     []uint32
+	cfg          viewer.Config
+	user         string
+	pass         string
+	again        bool
+	limit30      bool
+	initSize     image.Point
+	initDensity  int
+	hasPrevSess  bool
+	prevW        int
+	prevH        int
+	localHidden  bool
+	lockedBridge bool
 }
 
 func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool) rfbConnectParams {
@@ -624,6 +626,9 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 		err = nil // canceled
 	}
 	if err != nil {
+		if p.lockedBridge && classifyError(err, false) == errKindRefused {
+			err = companion.ErrScreenLocked
+		}
 		lg.Info("connection failed", "err", err)
 	}
 	if usedUser == "" {
@@ -804,7 +809,12 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	if saved {
 		t.server = server
 		c := a.cfg.Computers[server]
-		if !s.IsCompanion() {
+		c.Never = false
+		if s.IsCompanion() {
+			if hn := strings.TrimSpace(s.CompanionHostName()); hn != "" {
+				c.Name = hn
+			}
+		} else {
 			c.Username = user
 		}
 		c.Last = time.Now()

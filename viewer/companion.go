@@ -81,6 +81,7 @@ func ConnectCompanion(ctx context.Context, addr string, opt companion.Options, d
 	}
 	w := cc.Welcome()
 	s.compClient.Store(cc)
+	s.compHostName = w.HostName
 	s.encrypted.Store(cc.Encrypted())
 	s.compCaps.Store(uint32(w.Caps))
 	s.compRefresh.Store(int32(w.RefreshHz))
@@ -95,6 +96,11 @@ func ConnectCompanion(ctx context.Context, addr string, opt companion.Options, d
 // IsCompanion reports whether this Session is backed by a Mac Companion client.
 func (s *Session) IsCompanion() bool {
 	return s.compClient.Load() != nil
+}
+
+// CompanionHostName returns the host name reported in the Mac Companion Welcome message.
+func (s *Session) CompanionHostName() string {
+	return s.compHostName
 }
 
 // CompanionCaps returns the capability bitmask advertised by the companion host.

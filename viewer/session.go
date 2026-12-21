@@ -76,6 +76,7 @@ type Session struct {
 	rdpClient          atomic.Pointer[rdp.Client]
 	rdpScale           int // requested desktop scale percent for pure-Go RDP, 0 for follow density
 	compClient         atomic.Pointer[companion.Client]
+	compHostName       string
 	compCaps           atomic.Uint32
 	compRefresh        atomic.Int32
 	compVirtual        atomic.Bool

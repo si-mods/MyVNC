@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/internal/win32"
+	"github.com/si-mods/MyVNC/locales"
 	"github.com/si-mods/MyVNC/viewer"
 )
 
@@ -410,5 +411,97 @@ func TestForgetRemovesAutoUpgradedCompanionToken(t *testing.T) {
 	}
 	if _, ok := a.loadCredential(compAddr, credCompanion); ok {
 		t.Error("expected auto-upgraded Companion token to be forgotten")
+	}
+}
+
+func TestCompanionLockedBridgesToARDAndAutoUpgrades(t *testing.T) {
+	vncAddr, _ := fakeServer(t, 1, 64, 32)
+	vncTarget, err := viewer.ParseURL(vncAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cs := startTestCompanionServer(t, "unlock-tok")
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	a.companionARDPort = vncTarget.Port
+	a.companionUnlockInterval = 40 * time.Millisecond
+
+	server := "companion://127.0.0.1:" + strconv.Itoa(cs.port)
+	a.cfg.AddServer(server)
+	// Simulate an earlier failed attempt leaving Never=true and empty Name.
+	c0 := a.cfg.Computers[server]
+	c0.Never = true
+	a.cfg.Computers[server] = c0
+	a.saveCredential(cs.addr, credCompanion, credential{Pass: "unlock-tok"})
+	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
+		t.Fatal(err)
+	}
+
+	var locked atomic.Bool
+	locked.Store(true)
+	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+		info, err := companion.Probe(ctx, addr, opt)
+		if err != nil {
+			return nil, err
+		}
+		if locked.Load() {
+			info.Welcome.Caps |= companion.CapScreenLocked
+		}
+		return info, nil
+	}
+
+	a.open(server)
+	a.until("bridged to VNC/ARD while locked", func() bool {
+		return a.active != nil && a.active.sess != nil && !a.active.sess.IsCompanion()
+	})
+
+	// Simulate user unlocking the Mac on the bridged VNC/ARD session.
+	locked.Store(false)
+
+	a.until("auto-upgraded to Mac Companion after unlock", func() bool {
+		return a.active != nil && a.active.sess != nil && a.active.sess.IsCompanion()
+	})
+	if a.active.errText != "" {
+		t.Fatalf("unexpected errText after unlock upgrade: %q", a.active.errText)
+	}
+	comp := a.cfg.Computers[server]
+	if comp.Never {
+		t.Errorf("expected Never=false after successful connection")
+	}
+	if comp.Name != "StudioMac" {
+		t.Errorf("saved companion Name = %q, want StudioMac", comp.Name)
+	}
+}
+
+func TestCompanionLockedWithoutARDShowsClearError(t *testing.T) {
+	// Grab and immediately close a local port so ARD dial is deterministically refused.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, deadPortStr, _ := net.SplitHostPort(ln.Addr().String())
+	deadPort, _ := strconv.Atoi(deadPortStr)
+	_ = ln.Close()
+
+	cs := startTestCompanionServer(t, "unlock-tok")
+	a := newTestApp(t)
+	a.companionARDPort = deadPort
+	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+		info, err := companion.Probe(ctx, addr, opt)
+		if err != nil {
+			return nil, err
+		}
+		info.Welcome.Caps |= companion.CapScreenLocked
+		return info, nil
+	}
+
+	server := "companion://127.0.0.1:" + strconv.Itoa(cs.port)
+	a.open(server)
+	a.until("clear screen-locked error shown", func() bool {
+		return a.active != nil && !a.active.connecting && a.active.errText != ""
+	})
+	if a.active.errText != locales.CompanionScreenLockedNoARD() {
+		t.Fatalf("errText = %q, want %q", a.active.errText, locales.CompanionScreenLockedNoARD())
 	}
 }

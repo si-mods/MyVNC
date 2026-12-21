@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"os"
 	"os/exec"
@@ -44,6 +45,7 @@ type macHostStartReq struct {
 	FPS            int
 	VirtualDisplay bool
 	Audio          bool
+	Log            *slog.Logger
 }
 
 type macHostReady struct {
@@ -236,20 +238,24 @@ func spawnMacHostProcess(ctx context.Context, req macHostStartReq) (macHostHandl
 		return nil, err
 	}
 
-	// Drain stderr continuously so the child never blocks on a full pipe.
+	// Drain stderr continuously so the child never blocks on a full pipe,
+	// and forward lines to the app logger for post-mortem diagnostics.
 	go func() {
-		buf := make([]byte, 2048)
-		for {
-			n, rerr := stderrPipe.Read(buf)
-			if n > 0 {
-				stderrMu.Lock()
-				if stderrBuf.Len() < 8192 {
-					stderrBuf.Write(buf[:n])
-				}
-				stderrMu.Unlock()
+		sc := bufio.NewScanner(stderrPipe)
+		sc.Buffer(make([]byte, 4096), 64*1024)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" {
+				continue
 			}
-			if rerr != nil {
-				return
+			stderrMu.Lock()
+			if stderrBuf.Len() < 8192 {
+				stderrBuf.WriteString(line)
+				stderrBuf.WriteByte('\n')
+			}
+			stderrMu.Unlock()
+			if req.Log != nil {
+				req.Log.Info("myvnc-host", "msg", line)
 			}
 		}
 	}()
@@ -522,6 +528,7 @@ func (a *app) startMacHost() {
 		FPS:            a.cfg.EffectiveMacHostFPS(),
 		VirtualDisplay: a.cfg.MacHostVirtualDisplay,
 		Audio:          a.cfg.MacHostAudio,
+		Log:            a.log,
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

@@ -6004,3 +6004,57 @@ func MacHostPortHint() string {
 func (msgs Messages) MacHostPortHint() string {
 	return Catalog.Format(msgs.locale, "macHostPortHint", nil)
 }
+
+// CompanionLockedFallback says "Mac is locked — sign in via Screen Sharing; switching to Mac Companion once unlocked."
+// in the language the app shows.
+//
+// Toast shown when a Mac Companion connection bridges to macOS Screen
+// Sharing so the user can unlock the Mac.
+func CompanionLockedFallback() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionLockedFallback() })
+}
+
+// CompanionLockedFallback says "Mac is locked — sign in via Screen Sharing; switching to Mac Companion once unlocked."
+// in the language of msgs.
+//
+// Toast shown when a Mac Companion connection bridges to macOS Screen
+// Sharing so the user can unlock the Mac.
+func (msgs Messages) CompanionLockedFallback() string {
+	return Catalog.Format(msgs.locale, "companionLockedFallback", nil)
+}
+
+// CompanionUnlockedUpgrading says "Mac unlocked — switching to Mac Companion."
+// in the language the app shows.
+//
+// Toast shown when a temporary unlock session automatically upgrades to Mac
+// Companion.
+func CompanionUnlockedUpgrading() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionUnlockedUpgrading() })
+}
+
+// CompanionUnlockedUpgrading says "Mac unlocked — switching to Mac Companion."
+// in the language of msgs.
+//
+// Toast shown when a temporary unlock session automatically upgrades to Mac
+// Companion.
+func (msgs Messages) CompanionUnlockedUpgrading() string {
+	return Catalog.Format(msgs.locale, "companionUnlockedUpgrading", nil)
+}
+
+// CompanionScreenLockedNoARD says "This Mac is locked. macOS blocks screen capture on the lock screen — unlock it locally or enable macOS Screen Shari…"
+// in the language the app shows.
+//
+// Error shown when connecting to a locked Mac Companion host and macOS
+// Screen Sharing (port 5900) is unavailable.
+func CompanionScreenLockedNoARD() string {
+	return i18n.Say(func(l string) string { return In(l).CompanionScreenLockedNoARD() })
+}
+
+// CompanionScreenLockedNoARD says "This Mac is locked. macOS blocks screen capture on the lock screen — unlock it locally or enable macOS Screen Shari…"
+// in the language of msgs.
+//
+// Error shown when connecting to a locked Mac Companion host and macOS
+// Screen Sharing (port 5900) is unavailable.
+func (msgs Messages) CompanionScreenLockedNoARD() string {
+	return Catalog.Format(msgs.locale, "companionScreenLockedNoARD", nil)
+}
