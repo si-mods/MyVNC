@@ -795,5 +795,11 @@
   "macHostPort": "Port",
   "@macHostPort": { "description": "Label for the Mac Companion TCP port input." },
   "macHostPortHint": "TCP port between 1024 and 65535 (default 5910).",
-  "@macHostPortHint": { "description": "Hint under the Mac Companion Port input." }
+  "@macHostPortHint": { "description": "Hint under the Mac Companion Port input." },
+  "companionLockedFallback": "Mac is locked — sign in via Screen Sharing; switching to Mac Companion once unlocked.",
+  "@companionLockedFallback": { "description": "Toast shown when a Mac Companion connection bridges to macOS Screen Sharing so the user can unlock the Mac." },
+  "companionUnlockedUpgrading": "Mac unlocked — switching to Mac Companion.",
+  "@companionUnlockedUpgrading": { "description": "Toast shown when a temporary unlock session automatically upgrades to Mac Companion." },
+  "companionScreenLockedNoARD": "This Mac is locked. macOS blocks screen capture on the lock screen — unlock it locally or enable macOS Screen Sharing to unlock remotely.",
+  "@companionScreenLockedNoARD": { "description": "Error shown when connecting to a locked Mac Companion host and macOS Screen Sharing (port 5900) is unavailable." }
 }

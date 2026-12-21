@@ -49,6 +49,7 @@ public struct Caps: OptionSet, Equatable, Sendable {
     public static let windowGather   = Caps(rawValue: 1 << 6)
     public static let coreHIDTouch   = Caps(rawValue: 1 << 7)
     public static let clipboard      = Caps(rawValue: 1 << 8)
+    public static let screenLocked   = Caps(rawValue: 1 << 9)
 }
 
 // MARK: - Message Types

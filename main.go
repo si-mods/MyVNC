@@ -239,29 +239,31 @@ type app struct {
 	credHas  bool   // a password is stored for credFor
 
 	// Platform hooks; nil in tests but post.
-	post           func(func())
-	postFrame      func(func())
-	win            *mygo.Window
-	kb             *keymap.Keyboard
-	sc             *keymap.Shortcuts
-	winHooked      bool // true when the Win32 keyboard hook is active
-	forcePureRDP   bool // forces pure-Go RDP even on Windows (for tests)
-	rdpDial        func(ctx context.Context, network, addr string) (net.Conn, error)
-	companionProbe func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error)
-	companionDial  func(ctx context.Context, network, addr string) (net.Conn, error)
-	newRDP         func() (*win32.RDP, error)
-	rdpConnect     func(r *win32.RDP, host string, port int, user, pass, domain string) error
-	setFullScreen  func(bool)
-	grab           func(on bool) // the keyboard grab of Win, Alt+Tab…
-	beep           func()
-	localLED       func() uint32
-	setLED         func(uint32) error
-	displays       func() []string
-	importFile     func()
-	exportFile     func()
-	importRDP      func()
-	exportRDP      func(server string)
-	setLocale      func(tag string) // "" follows the system
+	post                    func(func())
+	postFrame               func(func())
+	win                     *mygo.Window
+	kb                      *keymap.Keyboard
+	sc                      *keymap.Shortcuts
+	winHooked               bool // true when the Win32 keyboard hook is active
+	forcePureRDP            bool // forces pure-Go RDP even on Windows (for tests)
+	rdpDial                 func(ctx context.Context, network, addr string) (net.Conn, error)
+	companionProbe          func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error)
+	companionDial           func(ctx context.Context, network, addr string) (net.Conn, error)
+	companionARDPort        int           // override port 5900 for lock-screen ARD unlock bridge (tests)
+	companionUnlockInterval time.Duration // override poll interval for lock-screen unlock watcher (tests)
+	newRDP                  func() (*win32.RDP, error)
+	rdpConnect              func(r *win32.RDP, host string, port int, user, pass, domain string) error
+	setFullScreen           func(bool)
+	grab                    func(on bool) // the keyboard grab of Win, Alt+Tab…
+	beep                    func()
+	localLED                func() uint32
+	setLED                  func(uint32) error
+	displays                func() []string
+	importFile              func()
+	exportFile              func()
+	importRDP               func()
+	exportRDP               func(server string)
+	setLocale               func(tag string) // "" follows the system
 
 	perf *perfTest // -perftest, else nil
 	hd   *hiddenDesktopCtrl

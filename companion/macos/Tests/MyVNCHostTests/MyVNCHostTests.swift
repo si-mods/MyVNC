@@ -456,6 +456,26 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertGreaterThan(boundPort, 0)
     }
 
+    func testScreenLockedCapEncodingRoundTrip() throws {
+        let welcome = Welcome(
+            version: WireConstants.protocolVersion,
+            caps: [.h264, .hevc, .screenLocked],
+            pixelW: 1920,
+            pixelH: 1080,
+            scaleMilli: 1000,
+            refreshHz: 60,
+            serverNonce: Data(repeating: 0x11, count: 32),
+            hostName: "LockedMac",
+            osVersion: "macOS 15.0"
+        )
+        let frameData = try welcome.encodeFrame()
+        let fb = FrameBuffer()
+        fb.append(frameData)
+        let frame = try XCTUnwrap(try fb.nextFrame())
+        let decoded = try Welcome.decodePayload(frame.payload)
+        XCTAssertTrue(decoded.caps.contains(.screenLocked))
+    }
+
     // MARK: - Window Gather Geometry
 
     func testWindowGatherGeometry() {

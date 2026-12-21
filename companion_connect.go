@@ -19,7 +19,19 @@ import (
 	"github.com/si-mods/MyVNC/viewer"
 )
 
-const companionProbeTimeout = 250 * time.Millisecond
+const (
+	companionProbeTimeout       = 250 * time.Millisecond
+	companionDirectProbeTimeout = 1500 * time.Millisecond
+	companionUnlockPollInterval = 2 * time.Second
+)
+
+type companionOutcome uint8
+
+const (
+	companionOutcomeDone companionOutcome = iota
+	companionOutcomeFallbackARD
+	companionOutcomeScreenLocked
+)
 
 type companionConnectParams struct {
 	cfg        viewer.Config
@@ -100,10 +112,19 @@ func (a *app) probeAndConnect(t *tab, target viewer.Target, server, mode string,
 			return
 		}
 		if perr == nil && info != nil {
+			if info.Welcome.Caps&companion.CapScreenLocked != 0 {
+				lg.Info("companion host screen is locked; bridging via VNC/ARD to unlock")
+				a.bridgeLockedToARD(ctx, t, target, server, compAddr, mode == "auto", compParams, rfbParams)
+				return
+			}
 			lg.Info("companion probe succeeded; upgrading connection")
-			if a.runCompanion(ctx, t, server, compAddr, info, mode == "auto", compParams) {
+			switch a.runCompanion(ctx, t, server, compAddr, info, mode == "auto", true, compParams) {
+			case companionOutcomeFallbackARD:
 				lg.Info("companion declined; falling back to VNC/ARD")
 				a.runRFB(ctx, t, server, rfbParams)
+			case companionOutcomeScreenLocked:
+				lg.Info("companion host locked during handshake; bridging via VNC/ARD to unlock")
+				a.bridgeLockedToARD(ctx, t, target, server, compAddr, mode == "auto", compParams, rfbParams)
 			}
 			return
 		}
@@ -136,26 +157,136 @@ func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr st
 		t.errKind = errKindNone
 	}
 	compParams := a.prepareCompanion(t, a.cfg)
-	var rfbParams rfbConnectParams
-	if fallbackToARD {
-		rfbParams = a.prepareRFB(t, target, server, again)
+	ardPort := a.companionARDPort
+	if ardPort <= 0 {
+		ardPort = 5900
 	}
+	ardTarget := target
+	if target.Scheme == viewer.SchemeCompanion {
+		ardTarget = viewer.Target{Scheme: viewer.SchemeVNC, Host: target.Host, Port: ardPort}
+	}
+	rfbParams := a.prepareRFB(t, ardTarget, server, again)
 	t.openSize = viewer.TargetSize(float32(compParams.initW), float32(compParams.initH), 1)
 	t.openDensity = compParams.initDens
 
 	go func() {
 		defer cancel()
-		if a.runCompanion(ctx, t, server, compAddr, probed, fallbackToARD, compParams) && fallbackToARD {
-			a.runRFB(ctx, t, server, rfbParams)
+		info := probed
+		if info == nil {
+			pctx, pcancel := context.WithTimeout(ctx, companionDirectProbeTimeout)
+			pinfo, perr := compParams.probeFn(pctx, compAddr, companion.Options{
+				ClientName:    compParams.clientName,
+				LogicalWidth:  compParams.logicalW,
+				LogicalHeight: compParams.logicalH,
+				ScaleMilli:    compParams.scaleMilli,
+				MaxFPS:        compParams.maxFPS,
+				DialContext:   compParams.dialFn,
+			})
+			pcancel()
+			if ctx.Err() != nil {
+				a.post(func() { a.connected(t, nil, server, compAddr, "", "", nil) })
+				return
+			}
+			if perr == nil && pinfo != nil {
+				info = pinfo
+			}
+		}
+		if info != nil && info.Welcome.Caps&companion.CapScreenLocked != 0 {
+			a.bridgeLockedToARD(ctx, t, target, server, compAddr, fallbackToARD, compParams, rfbParams)
+			return
+		}
+		switch a.runCompanion(ctx, t, server, compAddr, info, fallbackToARD, true, compParams) {
+		case companionOutcomeFallbackARD:
+			if fallbackToARD {
+				a.runRFB(ctx, t, server, rfbParams)
+			}
+		case companionOutcomeScreenLocked:
+			a.bridgeLockedToARD(ctx, t, target, server, compAddr, fallbackToARD, compParams, rfbParams)
 		}
 	}()
 }
 
+// bridgeLockedToARD connects via macOS Screen Sharing (ARD/VNC) when the Mac
+// Companion host reports CGSSessionScreenIsLocked, because macOS WindowServer
+// suspends ScreenCaptureKit and blocks user-session CGEvent input on the Lock
+// Screen. Once the user unlocks the Mac, watchCompanionUnlock automatically
+// upgrades the tab to Mac Companion.
+func (a *app) bridgeLockedToARD(ctx context.Context, t *tab, target viewer.Target, server, compAddr string, fallbackToARD bool, compParams companionConnectParams, rfbParams rfbConnectParams) {
+	rfbParams.lockedBridge = true
+	a.post(func() { a.notify(locales.CompanionLockedFallback()) })
+	go a.watchCompanionUnlock(ctx, t, target, server, compAddr, fallbackToARD, compParams)
+	a.runRFB(ctx, t, server, rfbParams)
+}
+
+func (a *app) watchCompanionUnlock(ctx context.Context, t *tab, target viewer.Target, server, compAddr string, fallbackToARD bool, p companionConnectParams) {
+	interval := a.companionUnlockInterval
+	if interval <= 0 {
+		interval = companionUnlockPollInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			readyCh := make(chan bool, 1)
+			a.post(func() {
+				readyCh <- a.has(t) && t.sess != nil && !t.sess.IsCompanion()
+			})
+			select {
+			case ready := <-readyCh:
+				if !ready {
+					continue
+				}
+			case <-ctx.Done():
+				return
+			}
+
+			pctx, pcancel := context.WithTimeout(ctx, companionProbeTimeout)
+			info, err := p.probeFn(pctx, compAddr, companion.Options{
+				ClientName:    p.clientName,
+				LogicalWidth:  p.logicalW,
+				LogicalHeight: p.logicalH,
+				ScaleMilli:    p.scaleMilli,
+				MaxFPS:        p.maxFPS,
+				DialContext:   p.dialFn,
+			})
+			pcancel()
+			if err != nil || info == nil || info.Welcome.Caps&companion.CapScreenLocked != 0 {
+				continue
+			}
+
+			// The Mac is now unlocked; upgrade the temporary ARD session to Mac Companion.
+			done := make(chan bool, 1)
+			a.post(func() {
+				if !a.has(t) || t.sess == nil || t.sess.IsCompanion() {
+					done <- false
+					return
+				}
+				old := t.sess
+				a.endSession(t)
+				old.Close()
+				a.notify(locales.CompanionUnlockedUpgrading())
+				a.connectCompanion(t, target, server, compAddr, info, fallbackToARD, false)
+				done <- true
+			})
+			select {
+			case upgraded := <-done:
+				if upgraded {
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
+}
+
 // runCompanion runs the Mac Companion connect, auth prompt, retry, and session
-// loop on a background goroutine. It returns true when fallbackToARD is enabled
-// and the user canceled the pairing token prompt so the caller can fall back to
-// VNC/ARD cleanly.
-func (a *app) runCompanion(ctx context.Context, t *tab, server, compAddr string, probed *companion.ProbeInfo, fallbackToARD bool, p companionConnectParams) (fallback bool) {
+// loop on a background goroutine.
+func (a *app) runCompanion(ctx context.Context, t *tab, server, compAddr string, probed *companion.ProbeInfo, fallbackToARD, bridgeLocked bool, p companionConnectParams) companionOutcome {
 	lg := a.log.With("addr", compAddr, "proto", "companion")
 	if probed != nil {
 		lg.Info("connecting to Mac Companion", "server", server, "host", probed.Welcome.HostName, "refreshHz", probed.Welcome.RefreshHz)
@@ -194,21 +325,21 @@ func (a *app) runCompanion(ctx context.Context, t *tab, server, compAddr string,
 	if token == "" {
 		tok, err := promptToken(false)
 		if errors.Is(err, errAuthCanceled) && fallbackToARD {
-			return true
+			return companionOutcomeFallbackARD
 		}
 		if err != nil {
 			if ctx.Err() != nil {
 				err = nil
 			}
 			a.post(func() { a.connected(t, nil, server, compAddr, "", "", err) })
-			return false
+			return companionOutcomeDone
 		}
 		if tok == "" {
 			if fallbackToARD {
-				return true
+				return companionOutcomeFallbackARD
 			}
 			a.post(func() { a.connected(t, nil, server, compAddr, "", "", companion.ErrAuthFailed) })
-			return false
+			return companionOutcomeDone
 		}
 		token, typed = tok, true
 	}
@@ -247,22 +378,28 @@ func (a *app) runCompanion(ctx context.Context, t *tab, server, compAddr string,
 	}
 
 	s, err := viewer.ConnectCompanion(ctx, compAddr, buildOpt(token), p.cfg.DecoderMode(), a.post)
+	if errors.Is(err, companion.ErrScreenLocked) && bridgeLocked {
+		return companionOutcomeScreenLocked
+	}
 	if errors.Is(err, companion.ErrAuthFailed) && fromStore && !typed {
 		lg.Info("stored companion token rejected; asking")
 		tok, perr := promptToken(true)
 		if errors.Is(perr, errAuthCanceled) && fallbackToARD {
-			return true
+			return companionOutcomeFallbackARD
 		}
 		if perr != nil {
 			err = perr
 		} else if tok == "" {
 			if fallbackToARD {
-				return true
+				return companionOutcomeFallbackARD
 			}
 			err = companion.ErrAuthFailed
 		} else {
 			token, typed, fromStore = tok, true, false
 			s, err = viewer.ConnectCompanion(ctx, compAddr, buildOpt(token), p.cfg.DecoderMode(), a.post)
+			if errors.Is(err, companion.ErrScreenLocked) && bridgeLocked {
+				return companionOutcomeScreenLocked
+			}
 		}
 	}
 
@@ -285,13 +422,13 @@ func (a *app) runCompanion(ctx context.Context, t *tab, server, compAddr string,
 	}
 	a.post(func() { a.connected(t, s, server, compAddr, "", token, err) })
 	if s == nil {
-		return false
+		return companionOutcomeDone
 	}
 	lg.Info("connected", "security", s.SecurityKind(), "encrypted", s.Encrypted(), "refreshHz", s.CompanionRefreshHz())
 	err = s.Run()
 	lg.Info("session ended", "err", err)
 	a.post(func() { a.disconnected(t, s, err) })
-	return false
+	return companionOutcomeDone
 }
 
 // handleGatherResult reports the outcome of a Mac Companion GatherWindows

@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -217,6 +218,10 @@ func Dial(ctx context.Context, addr string, opt Options, h Handler) (*Client, er
 		cleanup()
 		return nil, err
 	}
+	if welcome.Caps&CapScreenLocked != 0 {
+		cleanup()
+		return nil, ErrScreenLocked
+	}
 
 	opt.phase("authenticating")
 	token := opt.Token
@@ -262,6 +267,9 @@ func Dial(ctx context.Context, addr string, opt Options, h Handler) (*Client, er
 	}
 	if !res.OK {
 		cleanup()
+		if strings.HasPrefix(res.Reason, "screen_locked") {
+			return nil, ErrScreenLocked
+		}
 		return nil, &AuthError{Reason: res.Reason}
 	}
 	expectedServerProof := ComputeServerProof(token, clientNonce, welcome.ServerNonce)

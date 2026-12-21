@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -274,7 +275,8 @@ func TestMacHostRealBinaryHandshake(t *testing.T) {
 		t.Fatalf("probe fingerprint = %q, want %q", gotProbeFP, wantFP)
 	}
 
-	// Verify full TLS 1.3 + mutual HMAC-SHA256 authentication with exact TOFU certificate.
+	// Verify full TLS 1.3 + mutual HMAC-SHA256 authentication (or ErrScreenLocked
+	// when the test Mac's screen is currently locked).
 	client, err := companion.Dial(ctx, addr, companion.Options{
 		Token:         req.Token,
 		ClientName:    "MyVNC-Test",
@@ -289,11 +291,18 @@ func TestMacHostRealBinaryHandshake(t *testing.T) {
 			return nil
 		},
 	}, nil)
-	if err != nil {
-		_ = h1.Stop()
-		t.Fatalf("companion.Dial(%s): %v", addr, err)
+	if probe.Welcome.Caps&companion.CapScreenLocked != 0 {
+		if !errors.Is(err, companion.ErrScreenLocked) {
+			_ = h1.Stop()
+			t.Fatalf("locked host Dial(%s) err = %v, want companion.ErrScreenLocked", addr, err)
+		}
+	} else {
+		if err != nil {
+			_ = h1.Stop()
+			t.Fatalf("companion.Dial(%s): %v", addr, err)
+		}
+		_ = client.Close()
 	}
-	_ = client.Close()
 
 	if err := h1.Stop(); err != nil {
 		t.Fatalf("stop #1: %v", err)

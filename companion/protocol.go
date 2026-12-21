@@ -71,6 +71,7 @@ const (
 	CapWindowGather   Caps = 1 << 6
 	CapCoreHIDTouch   Caps = 1 << 7
 	CapClipboard      Caps = 1 << 8
+	CapScreenLocked   Caps = 1 << 9
 )
 
 // Message types carried in the MYC1 frame header Type field.
@@ -150,6 +151,7 @@ var (
 	ErrUnsupportedVersion  = errors.New("companion: unsupported protocol version")
 	ErrUnexpectedMessage   = errors.New("companion: unexpected message type")
 	ErrAuthFailed          = errors.New("companion: authentication failed")
+	ErrScreenLocked        = errors.New("companion: host screen is locked")
 	ErrServerAuthFailed    = errors.New("companion: server proof verification failed")
 	ErrCertificateRejected = errors.New("companion: server certificate rejected")
 	ErrClosed              = errors.New("companion: connection closed")
