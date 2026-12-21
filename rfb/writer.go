@@ -317,24 +317,21 @@ func ardAutoFBUpdate(enable bool, w, h int) []byte {
 // Input
 
 // Apple's wheel event, message 0x17 version 1 subtype 11, what the Mac's
-// own Screen Sharing client sends instead of wheel button bits; RDM 2023.3
-// and open-screen-sharing confirm it. screensharingd turns one click of
-// the standard pointer mask into about a line, while its native wheel
-// path takes lines directly — the difference seen as "scrolling is
-// unusable" on every VNC client against macOS 14.4+ (TigerVNC #1741).
-// Wire (big-endian; verified against ScreenSharing
-// 776.27 / macOS 27.0.1 in open-screen-sharing input.go):
+// own Screen Sharing client sends instead of wheel button bits.
+// All three groups use X then Y on the wire, unlike CGEvent's axes.
+// See github.com/andrewtheguy/zdesk/blob/main/docs/apple-vnc-889.md
+// ("A Mac scrolls by a distance"). Wire format (big-endian):
 //
 //	0x00 u8  type = 0x17
 //	0x01 u8  pad
 //	0x02 u16 length = 4 + len(body)
 //	0x04 u16 version = 1
 //	0x06 u16 subtype = 11 (eventScrollWheel)
-//	0x08 i16 deltaAxis1 (wheel lines, vertical; +up on the wire)
-//	0x0a i16 deltaAxis2 (horizontal)
+//	0x08 i16 deltaX (wheel lines, +left)
+//	0x0a i16 deltaY (wheel lines, +up)
 //	0x0c i16 pad
-//	0x0e i32 fixed axis1  (lines << 16)
-//	0x12 i32 fixed axis2
+//	0x0e i32 fixed X (lines << 16)
+//	0x12 i32 fixed Y
 //	0x16 i32 pad
 //	0x1a i32 pointDX (points)
 //	0x1e i32 pointDY
@@ -344,7 +341,9 @@ func ardAutoFBUpdate(enable bool, w, h int) []byte {
 //	0x2e u32 count (0 continuous, 1 discrete)
 //	0x32 u32 flags (bit 1 continuous)
 //	0x36 u16 x, u16 y (wire position)
-const applePointsPerLine = 10
+
+// ApplePointsPerLine is the distance in points of one macOS scroll line.
+const ApplePointsPerLine = 10
 
 // AppleWheel sends the Mac a native wheel event of lines at wire pixel x,
 // y. lines may be fractional; positive lines scroll up on the wire. The
@@ -356,7 +355,21 @@ func (c *Client) AppleWheel(lines float64, x, y int) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.writeLocked(appleWheelMsg(lines, 1, 0, x, y))
+	return c.writeLocked(appleWheelMsg(0, lines, 1, 0, x, y))
+}
+
+// AppleWheelPoints sends precise movement (left/up positive) with no
+// gesture phase. One message carries both axes and the cursor position.
+func (c *Client) AppleWheelPoints(dx, dy, x, y int) error {
+	if !c.AppleWheelAvailable() {
+		return ErrNoAppleWheel
+	}
+	toLines := func(points int) float64 {
+		return max(math.MinInt16, min(math.MaxInt16, float64(points)/ApplePointsPerLine))
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writeLocked(appleWheelMsg(toLines(dx), toLines(dy), 0, 2, x, y))
 }
 
 // ErrNoAppleWheel is AppleWheel's refusal when the server never
@@ -380,8 +393,8 @@ func (c *Client) AppleScrollPhase(lines float64, phase uint32, x, y int) error {
 	if !c.AppleWheelAvailable() {
 		return ErrNoAppleWheel
 	}
-	points := math.Round(lines * applePointsPerLine)
-	wheel := appleWheelContinuous(lines, x, y)
+	points := math.Round(lines * ApplePointsPerLine)
+	wheel := appleWheelMsg(0, lines, 0, 2, x, y)
 	gesture := appleGestureScroll(0, points, phase, x, y)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -390,8 +403,9 @@ func (c *Client) AppleScrollPhase(lines float64, phase uint32, x, y int) error {
 
 // appleGestureScroll frames Apple's gesture scroll event, 0x17 subtype 8:
 // the float32 point deltas and phase that ride beside a continuous wheel
-// event. screensharingd's verified input path is this pair — the wheel
-// event alone parsed but scrolled nothing on macOS 27.2 (2026-10-20).
+// event, as the Mac's own trackpad path pairs them. The wheel event alone
+// is enough to scroll: an earlier test that saw it scroll nothing had the
+// horizontal and vertical fields swapped.
 func appleGestureScroll(deltaX, deltaY float64, phase uint32, x, y int) []byte {
 	body := be.AppendUint32(nil, math.Float32bits(float32(deltaX)))
 	body = be.AppendUint32(body, math.Float32bits(float32(deltaY)))
@@ -404,31 +418,29 @@ func appleGestureScroll(deltaX, deltaY float64, phase uint32, x, y int) []byte {
 
 // appleWheelMsg frames an Apple 0x17 subtype-11 scroll wheel event (discrete
 // when count=1, flags=0; continuous when count=0, flags=2).
-func appleWheelMsg(lines float64, count, flags uint32, x, y int) []byte {
+func appleWheelMsg(horizontal, vertical float64, count, flags uint32, x, y int) []byte {
 	fixed := func(v float64) uint32 { return uint32(int32(v * 65536)) }
-	points := func(v float64) uint32 { return uint32(int32(math.Round(v * applePointsPerLine))) }
-	// open-screen-sharing scrollWheelMessage, byte for byte: three u16
-	// axes, then ten u32s, then the position.
-	body := be.AppendUint16(nil, uint16(clampInt16(lines))) // axis1: vertical lines
-	body = be.AppendUint16(body, 0)                         // axis2: horizontal lines
-	body = be.AppendUint16(body, 0)                         // pad
-	body = be.AppendUint32(body, fixed(lines))              // fixed axis1
-	body = be.AppendUint32(body, 0)                         // fixed axis2
-	body = be.AppendUint32(body, 0)                         // pad
-	body = be.AppendUint32(body, points(lines))             // pointDX
-	body = be.AppendUint32(body, 0)                         // pointDY
-	body = be.AppendUint32(body, 0)                         // pad
-	body = be.AppendUint32(body, 0)                         // gesture phase
-	body = be.AppendUint32(body, 0)                         // momentum phase
-	body = be.AppendUint32(body, count)                     // count: 0 continuous, 1 discrete
-	body = be.AppendUint32(body, flags)                     // flags: bit 1 continuous
+	points := func(v float64) uint32 { return uint32(int32(math.Round(v * ApplePointsPerLine))) }
+	whole := func(lines float64) uint16 {
+		if flags&2 != 0 {
+			lines = math.Trunc(lines)
+		}
+		return uint16(clampInt16(lines))
+	}
+	body := be.AppendUint16(nil, whole(horizontal))
+	body = be.AppendUint16(body, whole(vertical))
+	body = be.AppendUint16(body, 0)
+	body = be.AppendUint32(body, fixed(horizontal))
+	body = be.AppendUint32(body, fixed(vertical))
+	body = be.AppendUint32(body, 0)
+	body = be.AppendUint32(body, points(horizontal))
+	body = be.AppendUint32(body, points(vertical))
+	body = be.AppendUint32(body, 0)
+	body = be.AppendUint32(body, 0)     // gesture phase
+	body = be.AppendUint32(body, 0)     // momentum phase
+	body = be.AppendUint32(body, count) // count: 0 continuous, 1 discrete
+	body = be.AppendUint32(body, flags) // flags: bit 1 continuous
 	return appleEventMessage(1, 11, appendPosition(body, x, y))
-}
-
-// appleWheelContinuous frames the continuous wheel event (flags bit 1,
-// count 0) that carries the same points.
-func appleWheelContinuous(lines float64, x, y int) []byte {
-	return appleWheelMsg(lines, 0, 2, x, y)
 }
 
 func clampInt16(v float64) int16 {

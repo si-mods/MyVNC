@@ -52,17 +52,17 @@ func TestAppleWheelMessage(t *testing.T) {
 		t.Errorf("subtype %d", got)
 	}
 	// Body: three i16 axes, ten u32 fields, then the position.
-	if got := int16(binary.BigEndian.Uint16(b[8:])); got != 4 { // round(3.5)
-		t.Errorf("axis1 %d lines, want 4", got)
+	if got := int16(binary.BigEndian.Uint16(b[10:])); got != 4 { // round(3.5)
+		t.Errorf("vertical %d lines, want 4", got)
 	}
-	if got := int16(binary.BigEndian.Uint16(b[10:])); got != 0 {
-		t.Errorf("axis2 %d, want 0", got)
+	if got := int16(binary.BigEndian.Uint16(b[8:])); got != 0 {
+		t.Errorf("horizontal %d, want 0", got)
 	}
-	if got := binary.BigEndian.Uint32(b[14:]); got != 3.5*65536 {
-		t.Errorf("fixed axis1 %d, want %d", got, uint32(3.5*65536))
+	if got := binary.BigEndian.Uint32(b[18:]); got != 3.5*65536 {
+		t.Errorf("fixed vertical %d, want %d", got, uint32(3.5*65536))
 	}
-	if got := binary.BigEndian.Uint32(b[26:]); got != 35 { // 3.5 lines * 10 points, rounded
-		t.Errorf("pointDX %d, want 35", got)
+	if got := binary.BigEndian.Uint32(b[30:]); got != 35 {
+		t.Errorf("pointDY %d, want 35", got)
 	}
 	if got := binary.BigEndian.Uint32(b[46:]); got != 1 {
 		t.Errorf("count %d, want 1 (discrete)", got)
@@ -77,10 +77,31 @@ func TestAppleWheelMessage(t *testing.T) {
 		t.Errorf("y %d, want 20", got)
 	}
 	// What every other field must be: zero.
-	for _, off := range []int{18, 22, 30, 34, 38, 42} {
+	for _, off := range []int{14, 22, 26, 34, 38, 42} {
 		if got := binary.BigEndian.Uint32(b[off:]); got != 0 {
 			t.Errorf("field at %d = %d, want 0", off, got)
 		}
+	}
+}
+
+// A 40-point scroll right and 25 up. Check the entire native event
+// against the measured wire layout, including sign, axis order and flags.
+func TestAppleWheelPoints(t *testing.T) {
+	h := newHandler()
+	c, s := dialARD(t, h)
+	done := make(chan error, 1)
+	go func() { done <- c.AppleWheelPoints(-40, 25, 1000, 700) }()
+	want := []byte{
+		0x17, 0, 0, 54, 0, 1, 0, 11,
+		0xff, 0xfc, 0, 2, 0, 0,
+		0xff, 0xfc, 0, 0, 0, 2, 0x80, 0, 0, 0, 0, 0,
+		0xff, 0xff, 0xff, 0xd8, 0, 0, 0, 25, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
+		3, 0xe8, 2, 0xbc,
+	}
+	s.expect(want)
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -161,6 +182,9 @@ func TestAppleWheelNotAdvertised(t *testing.T) {
 	h := newHandler()
 	c, s := dialARD(t, h)
 	c.ardCommands[0x17>>3] &^= 0x80 >> (0x17 & 7)
+	if err := c.AppleWheelPoints(0, 30, 0, 0); !errors.Is(err, ErrNoAppleWheel) {
+		t.Fatalf("points sent without the capability: %v", err)
+	}
 	if err := c.AppleWheel(3, 0, 0); !errors.Is(err, ErrNoAppleWheel) {
 		t.Fatalf("sent without the capability: %v", err)
 	}
