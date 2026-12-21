@@ -403,8 +403,9 @@ func (c *Client) AppleScrollPhase(lines float64, phase uint32, x, y int) error {
 
 // appleGestureScroll frames Apple's gesture scroll event, 0x17 subtype 8:
 // the float32 point deltas and phase that ride beside a continuous wheel
-// event. screensharingd's verified input path is this pair — the wheel
-// event alone parsed but scrolled nothing on macOS 27.2 (2026-10-20).
+// event, as the Mac's own trackpad path pairs them. The wheel event alone
+// is enough to scroll: an earlier test that saw it scroll nothing had the
+// horizontal and vertical fields swapped.
 func appleGestureScroll(deltaX, deltaY float64, phase uint32, x, y int) []byte {
 	body := be.AppendUint32(nil, math.Float32bits(float32(deltaX)))
 	body = be.AppendUint32(body, math.Float32bits(float32(deltaY)))
