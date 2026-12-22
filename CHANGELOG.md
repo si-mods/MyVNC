@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.10.2
+
+- Fix macOS shutdown deadlock with Mac Companion Host (#154): eliminated a deterministic main-thread deadlock when quitting MyVNC or toggling/restarting Mac Companion Host while `myvnc-host` is running (broadcast-closed `waitDone` for concurrent `Wait`/`Stop` plus `SIGTERM` → `SIGKILL` escalation on startup cancellation and early exit).
+- Harden RDP & Hidden Desktop shutdown paths (#154): bounded `rdp.Client.Close()` against stalled TCP writes so closing a dead RDP session cannot block the UI thread on `writeMu`, and closed a socket-tracking race in `hiddendesktop.Server.Serve`.
+
 ## 0.10.1
 
 - macOS MDP Main Display promotion & auto-gather (#152): virtual displays are now promoted to macOS Main Display (origin `(0, 0)`) on connect so the Menu Bar and Dock immediately move onto the remote screen, open windows are auto-gathered onto the virtual display, and both window frames and original physical display layout are restored on disconnect.
