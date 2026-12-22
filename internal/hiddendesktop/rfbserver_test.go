@@ -261,3 +261,29 @@ func TestRFBServerWithRealMyVNCClient(t *testing.T) {
 		t.Fatalf("Flush after ClipboardText: %v", err)
 	}
 }
+
+func TestServerTrackConnRejectsAfterCloseAllConns(t *testing.T) {
+	srv, err := NewServer(newFakeBackend(64, 64, color.RGBA{A: 255}), ServerConfig{AllowNoAuth: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, s1 := net.Pipe()
+	defer c1.Close()
+	defer s1.Close()
+	c2, s2 := net.Pipe()
+	defer c2.Close()
+	defer s2.Close()
+
+	if !srv.trackConn(s1, true) {
+		t.Fatal("expected trackConn before close to succeed")
+	}
+	srv.closeAllConns()
+	if srv.trackConn(s2, true) {
+		t.Fatal("expected trackConn after closeAllConns to be rejected")
+	}
+	// s1 must have been closed by closeAllConns.
+	buf := make([]byte, 1)
+	if _, err := c1.Read(buf); err == nil {
+		t.Fatal("expected c1 to observe EOF/closed after closeAllConns")
+	}
+}

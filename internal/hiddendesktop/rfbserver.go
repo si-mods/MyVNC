@@ -63,8 +63,9 @@ type Server struct {
 	cfg     ServerConfig
 	log     *slog.Logger
 
-	mu    sync.Mutex
-	conns map[net.Conn]struct{}
+	mu     sync.Mutex
+	closed bool
+	conns  map[net.Conn]struct{}
 }
 
 // NewServer constructs an RFB 3.8 server over backend.
@@ -104,10 +105,18 @@ func NewServer(backend Backend, cfg ServerConfig) (*Server, error) {
 
 // Serve accepts VNC clients on ln until ctx is cancelled or ln is closed.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	s.mu.Lock()
+	s.closed = false
+	s.mu.Unlock()
+	stopDone := make(chan struct{})
+	defer close(stopDone)
 	go func() {
-		<-ctx.Done()
-		_ = ln.Close()
-		s.closeAllConns()
+		select {
+		case <-ctx.Done():
+			_ = ln.Close()
+			s.closeAllConns()
+		case <-stopDone:
+		}
 	}()
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -119,7 +128,10 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 			}
 			return err
 		}
-		s.trackConn(conn, true)
+		if !s.trackConn(conn, true) {
+			_ = conn.Close()
+			return nil
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -131,18 +143,23 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
-func (s *Server) trackConn(c net.Conn, add bool) {
+func (s *Server) trackConn(c net.Conn, add bool) bool {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if add {
+		if s.closed {
+			return false
+		}
 		s.conns[c] = struct{}{}
-	} else {
-		delete(s.conns, c)
+		return true
 	}
-	s.mu.Unlock()
+	delete(s.conns, c)
+	return true
 }
 
 func (s *Server) closeAllConns() {
 	s.mu.Lock()
+	s.closed = true
 	for c := range s.conns {
 		_ = c.Close()
 	}

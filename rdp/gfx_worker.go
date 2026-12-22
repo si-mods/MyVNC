@@ -260,10 +260,7 @@ func (c *Client) gfxFailure() error {
 // interruptRead makes a pending read return, so that Run sees the graphics
 // goroutine failed. A read timeout leaves the connection usable.
 func (c *Client) interruptRead() {
-	c.writeMu.Lock()
-	conn := c.conn
-	c.writeMu.Unlock()
-	if conn != nil {
+	if conn := c.currentConn(); conn != nil {
 		_ = conn.SetReadDeadline(time.Unix(1, 0))
 	}
 }
