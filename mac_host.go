@@ -200,13 +200,17 @@ func findMacHostBinary() (string, error) {
 	return "", errors.New("bundled myvnc-host helper not found")
 }
 
+const macHostStopGrace = 3 * time.Second
+
 type realMacHostProcess struct {
 	cmd         *exec.Cmd
 	stdinMu     sync.Mutex
 	stdin       io.WriteCloser
 	stdinClosed bool
 	ready       macHostReady
-	waitC       chan error
+	waitDone    chan struct{}
+	waitErr     error
+	stopGrace   time.Duration
 
 	stopOnce sync.Once
 }
@@ -214,7 +218,19 @@ type realMacHostProcess struct {
 func (p *realMacHostProcess) Ready() macHostReady { return p.ready }
 
 func (p *realMacHostProcess) Wait() error {
-	return <-p.waitC
+	<-p.waitDone
+	return p.waitErr
+}
+
+func (p *realMacHostProcess) closeStdin() {
+	p.stdinMu.Lock()
+	p.stdinClosed = true
+	stdin := p.stdin
+	p.stdin = nil
+	p.stdinMu.Unlock()
+	if stdin != nil {
+		_ = stdin.Close()
+	}
 }
 
 func (p *realMacHostProcess) SendCommand(cmd string) error {
@@ -232,26 +248,35 @@ func (p *realMacHostProcess) SendCommand(cmd string) error {
 	return err
 }
 
+func terminateProcessAndWait(proc *os.Process, waitDone <-chan struct{}, grace time.Duration) {
+	select {
+	case <-waitDone:
+		return
+	default:
+	}
+	if proc != nil {
+		terminateMacHostProcess(proc)
+	}
+	if grace <= 0 {
+		grace = macHostStopGrace
+	}
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-waitDone:
+		return
+	case <-timer.C:
+	}
+	if proc != nil {
+		_ = proc.Kill()
+	}
+	<-waitDone
+}
+
 func (p *realMacHostProcess) Stop() error {
 	p.stopOnce.Do(func() {
-		p.stdinMu.Lock()
-		p.stdinClosed = true
-		stdin := p.stdin
-		p.stdinMu.Unlock()
-		if stdin != nil {
-			_ = stdin.Close()
-		}
-		if p.cmd.Process != nil {
-			terminateMacHostProcess(p.cmd.Process)
-		}
-		select {
-		case <-p.waitC:
-		case <-time.After(3 * time.Second):
-			if p.cmd.Process != nil {
-				_ = p.cmd.Process.Kill()
-			}
-			<-p.waitC
-		}
+		p.closeStdin()
+		terminateProcessAndWait(p.cmd.Process, p.waitDone, p.stopGrace)
 	})
 	return nil
 }
@@ -292,7 +317,10 @@ func spawnMacHostProcess(ctx context.Context, req macHostStartReq) (macHostHandl
 
 	cmd := exec.Command(bin, args...)
 	cmd.Env = append(os.Environ(), "MYVNC_COMPANION_TOKEN="+req.Token)
+	return spawnMacHostCommand(ctx, cmd, req, macHostStopGrace)
+}
 
+func spawnMacHostCommand(ctx context.Context, cmd *exec.Cmd, req macHostStartReq, stopGrace time.Duration) (macHostHandle, error) {
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -372,9 +400,15 @@ func spawnMacHostProcess(ctx context.Context, req macHostStartReq) (macHostHandl
 		}
 	}()
 
-	waitC := make(chan error, 1)
+	p := &realMacHostProcess{
+		cmd:       cmd,
+		stdin:     stdin,
+		waitDone:  make(chan struct{}),
+		stopGrace: stopGrace,
+	}
 	go func() {
-		waitC <- cmd.Wait()
+		p.waitErr = cmd.Wait()
+		close(p.waitDone)
 	}()
 
 	lastErr := func(fallback error) error {
@@ -393,29 +427,22 @@ func spawnMacHostProcess(ctx context.Context, req macHostStartReq) (macHostHandl
 
 	select {
 	case r := <-readyCh:
-		return &realMacHostProcess{
-			cmd:   cmd,
-			stdin: stdin,
-			ready: r,
-			waitC: waitC,
-		}, nil
+		p.ready = r
+		return p, nil
 	case err := <-readErrCh:
-		_ = stdin.Close()
-		<-waitC
+		p.closeStdin()
+		terminateProcessAndWait(cmd.Process, p.waitDone, stopGrace)
 		return nil, lastErr(fmt.Errorf("myvnc-host exited before ready: %w", err))
 	case <-ctx.Done():
-		_ = stdin.Close()
-		if cmd.Process != nil {
-			terminateMacHostProcess(cmd.Process)
-		}
-		<-waitC
+		p.closeStdin()
+		terminateProcessAndWait(cmd.Process, p.waitDone, stopGrace)
 		return nil, ctx.Err()
 	case <-startTimer.C:
-		_ = stdin.Close()
+		p.closeStdin()
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
-		<-waitC
+		<-p.waitDone
 		return nil, lastErr(errors.New("timed out waiting for myvnc-host to start"))
 	}
 }
@@ -665,6 +692,10 @@ func (a *app) startMacHost() {
 			return
 		}
 
+		if ctx.Err() != nil {
+			_ = h.Stop()
+			return
+		}
 		r := h.Ready()
 		a.log.Info("mac host ready", "port", r.Port, "screenRecording", r.ScreenRecording, "accessibility", r.Accessibility, "ardConflict", r.ARDConflict)
 		if ctx.Err() == nil {
@@ -704,6 +735,7 @@ func (a *app) startMacHost() {
 		}
 
 		if ctx.Err() != nil {
+			_ = h.Stop()
 			return
 		}
 		a.post(func() {

@@ -1103,3 +1103,45 @@ func TestHandleVirtualChannelConcurrentSetDesktopSize(t *testing.T) {
 	_ = clientPipe.Close()
 	<-drainDone
 }
+
+func TestClientCloseUnblocksStalledWrite(t *testing.T) {
+	clientPipe, serverPipe := net.Pipe()
+	defer serverPipe.Close()
+
+	c := newActiveTestClient(clientPipe, newTestHandler())
+
+	// net.Pipe has zero buffering, so writing with nobody reading serverPipe
+	// blocks inside conn.Write while holding c.writeMu.
+	writeStarted := make(chan struct{})
+	writeDone := make(chan error, 1)
+	go func() {
+		close(writeStarted)
+		writeDone <- c.writeRaw([]byte("stalled-packet"))
+	}()
+	<-writeStarted
+	// Give the goroutine a brief moment to enter writeRaw and block in conn.Write.
+	time.Sleep(30 * time.Millisecond)
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- c.Close()
+	}()
+
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Client.Close() deadlocked while a stalled writer held writeMu")
+	}
+
+	select {
+	case err := <-writeDone:
+		if err == nil {
+			t.Fatal("expected stalled writeRaw to fail after Close")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled writeRaw did not unblock after Client.Close()")
+	}
+}

@@ -7,10 +7,15 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -316,8 +321,15 @@ func TestMacHostRealBinaryHandshake(t *testing.T) {
 		_ = client.Close()
 	}
 
+	h1Wait := make(chan error, 1)
+	go func() { h1Wait <- h1.Wait() }()
 	if err := h1.Stop(); err != nil {
 		t.Fatalf("stop #1: %v", err)
+	}
+	select {
+	case <-h1Wait:
+	case <-time.After(5 * time.Second):
+		t.Fatal("h1.Wait() deadlocked concurrently with h1.Stop()")
 	}
 
 	// Restart with the same IdentityDir and verify stable TOFU fingerprint.
@@ -518,4 +530,171 @@ func TestSettingsMacHostYoseiControls(t *testing.T) {
 	}
 
 	_ = lastHandle
+}
+
+const macHostHelperEnv = "MYVNC_TEST_MACHOST_HELPER_MODE"
+
+// TestMacHostHelperProcess acts as a lightweight subprocess stand-in for
+// myvnc-host so realMacHostProcess lifecycle and shutdown contracts are
+// exercised against real OS processes on every platform.
+func TestMacHostHelperProcess(t *testing.T) {
+	mode := os.Getenv(macHostHelperEnv)
+	if mode == "" {
+		return
+	}
+	switch mode {
+	case "graceful":
+		sigCh := make(chan os.Signal, 1)
+		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+		fmt.Println(`{"event":"ready","port":5910,"fingerprint":"AA:BB:CC:DD"}`)
+		stdinEOF := make(chan struct{})
+		go func() {
+			_, _ = io.Copy(io.Discard, os.Stdin)
+			close(stdinEOF)
+		}()
+		select {
+		case <-stdinEOF:
+		case <-sigCh:
+		}
+		os.Exit(0)
+	case "ignore_term":
+		signal.Ignore(os.Interrupt, syscall.SIGTERM)
+		fmt.Println(`{"event":"ready","port":5910,"fingerprint":"AA:BB:CC:DD"}`)
+		time.Sleep(time.Hour)
+	case "stall_before_ready":
+		signal.Ignore(os.Interrupt, syscall.SIGTERM)
+		time.Sleep(time.Hour)
+	case "exit_before_ready":
+		fmt.Fprintln(os.Stderr, "simulated helper startup failure")
+		os.Exit(1)
+	default:
+		os.Exit(2)
+	}
+}
+
+func macHostHelperCommand(mode string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestMacHostHelperProcess$")
+	cmd.Env = append(os.Environ(), macHostHelperEnv+"="+mode)
+	return cmd
+}
+
+func TestRealMacHostProcessConcurrentWaitAndStop(t *testing.T) {
+	for iter := range 10 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		h, err := spawnMacHostCommand(ctx, macHostHelperCommand("graceful"), macHostStartReq{}, 250*time.Millisecond)
+		cancel()
+		if err != nil {
+			t.Fatalf("iter %d: spawnMacHostCommand: %v", iter, err)
+		}
+
+		// Mirror startMacHost: multiple goroutines wait while Stop runs concurrently.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			var wg sync.WaitGroup
+			for range 3 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_ = h.Wait()
+				}()
+			}
+			for range 2 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_ = h.Stop()
+				}()
+			}
+			wg.Wait()
+		}()
+
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("iter %d: realMacHostProcess deadlocked during concurrent Wait and Stop", iter)
+		}
+	}
+}
+
+func TestAppStopMacHostWithRealProcessNoDeadlock(t *testing.T) {
+	a := newTestApp(t)
+	a.mh.supported = true
+	a.mh.runner = func(ctx context.Context, req macHostStartReq) (macHostHandle, error) {
+		return spawnMacHostCommand(ctx, macHostHelperCommand("graceful"), req, 250*time.Millisecond)
+	}
+
+	// Repeatedly start, restart, and stop with a real subprocess to verify the
+	// win.OnClosed -> stopMacHost path never deadlocks.
+	for iter := range 5 {
+		a.startMacHost()
+		a.until("real helper running", func() bool { return a.mh.running && a.mh.port == 5910 })
+
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			a.stopMacHost()
+		}()
+		select {
+		case <-stopped:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("iter %d: a.stopMacHost() deadlocked with realMacHostProcess", iter)
+		}
+		if a.mh.running || a.mh.starting {
+			t.Fatalf("iter %d: expected stopped state, running=%v starting=%v", iter, a.mh.running, a.mh.starting)
+		}
+	}
+}
+
+func TestRealMacHostProcessForceKillsStubbornChild(t *testing.T) {
+	t.Run("stop escalates to SIGKILL", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h, err := spawnMacHostCommand(ctx, macHostHelperCommand("ignore_term"), macHostStartReq{}, 100*time.Millisecond)
+		if err != nil {
+			t.Fatalf("spawnMacHostCommand: %v", err)
+		}
+		waitDone := make(chan error, 1)
+		go func() { waitDone <- h.Wait() }()
+
+		stopDone := make(chan error, 1)
+		go func() { stopDone <- h.Stop() }()
+
+		select {
+		case err := <-stopDone:
+			if err != nil {
+				t.Fatalf("Stop: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("Stop timed out on child ignoring SIGTERM")
+		}
+		select {
+		case <-waitDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("Wait did not unblock after force-kill")
+		}
+	})
+
+	t.Run("startup cancel escalates to SIGKILL", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(80*time.Millisecond, cancel)
+
+		start := time.Now()
+		_, err := spawnMacHostCommand(ctx, macHostHelperCommand("stall_before_ready"), macHostStartReq{}, 100*time.Millisecond)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if d := time.Since(start); d > 3*time.Second {
+			t.Fatalf("startup cancel took too long: %v", d)
+		}
+	})
+
+	t.Run("exit before ready returns stderr message", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, err := spawnMacHostCommand(ctx, macHostHelperCommand("exit_before_ready"), macHostStartReq{}, 100*time.Millisecond)
+		if err == nil || !strings.Contains(err.Error(), "simulated helper startup failure") {
+			t.Fatalf("err = %v, want stderr message", err)
+		}
+	})
 }

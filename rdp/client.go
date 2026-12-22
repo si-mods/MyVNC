@@ -117,6 +117,7 @@ type Client struct {
 	lastRead      time.Time // when the last read from the connection returned
 	autoDetect    autoDetect
 
+	connMu    sync.Mutex
 	writeMu   sync.Mutex
 	kbd       rdpKeyboard
 	mouse     rdpMouse
@@ -249,7 +250,7 @@ func (c *Client) negotiateAndAuth(
 			_ = tc.SetReadBuffer(4 << 20)
 			_ = tc.SetWriteBuffer(1 << 20)
 		}
-		c.conn = rawConn
+		c.setConn(rawConn)
 
 		if opt.OnPhase != nil {
 			opt.OnPhase("negotiating")
@@ -325,7 +326,7 @@ func (c *Client) negotiateAndAuth(
 				return fmt.Errorf("%w: %v", ErrCertificateRejected, err)
 			}
 		}
-		c.conn = tlsConn
+		c.setConn(tlsConn)
 		c.inbound = nil
 		c.inboundBuf = nil
 
@@ -1186,9 +1187,38 @@ func (c *Client) ClipboardText(text string) error {
 	return nil
 }
 
+const rdpCloseWriteTimeout = 200 * time.Millisecond
+
+func (c *Client) currentConn() net.Conn {
+	c.connMu.Lock()
+	conn := c.conn
+	c.connMu.Unlock()
+	return conn
+}
+
+func (c *Client) setConn(conn net.Conn) {
+	c.connMu.Lock()
+	c.conn = conn
+	c.connMu.Unlock()
+}
+
+func (c *Client) takeConn() net.Conn {
+	c.connMu.Lock()
+	conn := c.conn
+	c.conn = nil
+	c.connMu.Unlock()
+	return conn
+}
+
 func (c *Client) Close() error {
 	if c.closed.Swap(true) {
 		return nil
+	}
+	if conn := c.currentConn(); conn != nil {
+		// Bound both any in-flight write holding writeMu and the best-effort
+		// disconnect PDUs below so Close never stalls the caller (e.g. UI
+		// shutdown over a dead TCP connection).
+		_ = conn.SetWriteDeadline(time.Now().Add(rdpCloseWriteTimeout))
 	}
 	c.writeMu.Lock()
 	evs := append(c.kbd.releaseAll(), c.mouse.releaseAll()...)
@@ -1202,10 +1232,7 @@ func (c *Client) Close() error {
 }
 
 func (c *Client) closeConn() error {
-	c.writeMu.Lock()
-	conn := c.conn
-	c.conn = nil
-	c.writeMu.Unlock()
+	conn := c.takeConn()
 	if conn != nil {
 		return conn.Close()
 	}
@@ -1231,13 +1258,12 @@ func (c *Client) sendInputEvents(events []inputEvent) error {
 
 func (c *Client) writeRaw(b []byte) error {
 	c.writeMu.Lock()
-	conn := c.conn
+	defer c.writeMu.Unlock()
+	conn := c.currentConn()
 	if conn == nil {
-		c.writeMu.Unlock()
 		return ErrConnectionClosed
 	}
 	_, err := conn.Write(b)
-	c.writeMu.Unlock()
 	return err
 }
 
@@ -1254,9 +1280,7 @@ func (c *Client) sendIO(payload []byte) error {
 }
 
 func (c *Client) readMore(bufSize int) error {
-	c.writeMu.Lock()
-	conn := c.conn
-	c.writeMu.Unlock()
+	conn := c.currentConn()
 	if conn == nil {
 		return ErrConnectionClosed
 	}
@@ -1343,9 +1367,7 @@ func (c *Client) readMoreOrFlush() error {
 		c.flushUpdates()
 		return c.readMore(64 * 1024)
 	}
-	c.writeMu.Lock()
-	conn := c.conn
-	c.writeMu.Unlock()
+	conn := c.currentConn()
 	if conn == nil {
 		return ErrConnectionClosed
 	}
