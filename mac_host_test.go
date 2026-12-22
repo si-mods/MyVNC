@@ -560,10 +560,10 @@ func TestMacHostHelperProcess(t *testing.T) {
 	case "ignore_term":
 		signal.Ignore(os.Interrupt, syscall.SIGTERM)
 		fmt.Println(`{"event":"ready","port":5910,"fingerprint":"AA:BB:CC:DD"}`)
-		select {}
+		time.Sleep(time.Hour)
 	case "stall_before_ready":
 		signal.Ignore(os.Interrupt, syscall.SIGTERM)
-		select {}
+		time.Sleep(time.Hour)
 	case "exit_before_ready":
 		fmt.Fprintln(os.Stderr, "simulated helper startup failure")
 		os.Exit(1)
