@@ -154,6 +154,23 @@ public final class TLSIdentity {
         in persistDir: URL?,
         commonName: String = "MyVNC Companion"
     ) throws -> TLSIdentity {
+        try retryingImport { try loadOrGenerateOnce(in: persistDir, commonName: commonName) }
+    }
+
+    /// macOS now and then reports a successful import without the identity. A new
+    /// keychain gets it; without another try, sharing would not start.
+    static func retryingImport<T>(attempts: Int = 3, _ body: () throws -> T) throws -> T {
+        for _ in 1..<attempts {
+            do {
+                return try body()
+            } catch TLSIdentityError.missingIdentity {
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+        }
+        return try body()
+    }
+
+    private static func loadOrGenerateOnce(in persistDir: URL?, commonName: String) throws -> TLSIdentity {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent("myvnc-tls-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(

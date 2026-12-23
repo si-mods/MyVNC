@@ -3,6 +3,10 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## Unreleased
+
+- Sharing a Mac no longer fails to start when macOS briefly does not hand over the connection's certificate; MyVNC asks again. Update MyVNC on the Mac.
+
 ## 0.10.7
 
 - Closing MyVNC on a shared Mac no longer cuts off the devices connected to it. While the Mac Companion Host is on, the close button, Command-W and Command-Q only put the window away: sharing goes on, and an icon in the menu bar shows the address and brings the window back. "Quit and Stop Sharing" in its menu ends it. Without sharing, MyVNC quits as before.
