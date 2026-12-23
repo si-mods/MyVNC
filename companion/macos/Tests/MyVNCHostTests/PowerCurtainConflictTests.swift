@@ -503,6 +503,16 @@ final class PowerCurtainConflictTests: XCTestCase {
         XCTAssertFalse(AppKitCurtainBackend.isLocalEscape(event))
     }
 
+    func testIdentityImportIsTriedAgain() throws {
+        var calls = 0
+        XCTAssertEqual(try TLSIdentity.retryingImport { () throws -> Int in
+            calls += 1
+            if calls < 3 { throw TLSIdentityError.missingIdentity }
+            return calls
+        }, 3)
+        XCTAssertThrowsError(try TLSIdentity.retryingImport { () throws -> Int in throw TLSIdentityError.missingIdentity })
+    }
+
     // MARK: - ScreenSharingDetector
 
     func testScreenSharingDetectorPositiveHighPerformanceVirtualDisplay() {
