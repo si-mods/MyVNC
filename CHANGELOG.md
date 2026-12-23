@@ -3,7 +3,7 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
-## Unreleased
+## 0.10.5
 
 - MDP sessions adapt the video bitrate to the connection. Before, the Mac sent about 12 Mbit/s whatever the link: on a slower one, such as a VPN or weak Wi-Fi, the picture fell further and further behind, and on a fast one quality stayed below what was possible. The viewing computer now measures the delay and asks for up to 40 Mbit/s or as little as the link carries. It works with older versions on the Mac, and the bitrate limit in Settings now applies to MDP too.
 - When the connection cannot keep up, the Mac skips pictures instead of queueing them, so a slow link shows fewer pictures and not old ones. The last picture before the screen stops changing always arrives. Update MyVNC on the Mac.
