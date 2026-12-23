@@ -6,6 +6,7 @@ from it and fails when the file exists but has no section for the version in `my
 ## Unreleased
 
 - `MyVNC --mcp` connects to MDP hosts: an agent can see and operate a Mac Companion with the same tools as a VNC or ARD session (`protocol: "mdp"`). The pairing code comes from `MYVNC_MCP_PAIRING_CODE`, and the Mac's certificate must be one you trusted in MyVNC or named by its fingerprint. When MyVNC on the Mac lacks the Accessibility permission, the input tools say so instead of reporting success.
+- Fix black bars, and a wrong scale, after an MDP window was enlarged: the Mac host brought its virtual display back at the size from the start of the session. Update MyVNC on the Mac.
 
 ## 0.10.5
 
