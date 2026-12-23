@@ -208,3 +208,10 @@ ones, was considered and measured against this: with scrolling text the first
 pictures after a pause are 7 to 40 ms late, so there is nothing to gain, and
 each still would cost 0.6 to 1 MB. Below 8 Mbit/s a step can take the link for
 half a second. VideoToolbox does not keep to `DataRateLimits` for these steps.
+
+Over UDP a lost datagram costs a round trip, and every picture behind it waits.
+From 0.2% loss on a way of 20 ms and more the Mac adds one parity datagram to
+each 10 (from 1% to each 5) datagrams of a picture or of sound (`ParityPlan` in
+`MediaPath.swift`). The client's reports tell the loss. Measured with scrolling
+text at 100 ms and 2% loss: 4 to 49 pictures a second became 47 to 51, and the
+usual delay of a picture fell from about 100 to 15 ms. A local network gets none.

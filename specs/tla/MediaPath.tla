@@ -5,7 +5,8 @@
    The host alone chooses the path. A Switch message travels in the TCP stream,
    after the last picture sent there. Each picture has a number and refers to
    the one before, except a keyframe. Over UDP pictures get lost, arrive in any
-   order and are sent again until the host forgets them. The client decodes in
+   order and are sent again until the host forgets them; one that parity repairs
+   counts as arrived. The client decodes in
    order, and asks for a keyframe when it cannot go on.
 
    Epochs number the paths. The code has none: a Switch gives the number of the

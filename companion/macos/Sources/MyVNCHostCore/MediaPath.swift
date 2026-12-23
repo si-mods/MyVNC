@@ -17,6 +17,8 @@ enum MediaWire {
     static let probe: UInt8 = 3
     static let status: UInt8 = 4
     static let train: UInt8 = 5
+    static let parity: UInt8 = 6
+    static let parityHeader = 12
     /// Enough to time a fast link, and 0.3 s of a 1 Mbit/s one.
     static let trainLength: UInt8 = 32
 }
@@ -79,6 +81,8 @@ struct MediaReport: Equatable {
     var videoDone: UInt32
     var audioDone: UInt32
     var asks: [Ask]
+    /// Datagrams received; nil from a client without parity.
+    var received: UInt64?
 
     /// Decodes a datagram's content, type included.
     init?(_ plain: Data) {
@@ -96,6 +100,7 @@ struct MediaReport: Equatable {
                     first: try r.readUInt16(), count: try r.readUInt16()
                 ))
             }
+            received = try? r.readUInt64()
         } catch {
             return nil
         }
@@ -121,10 +126,17 @@ struct MediaPath {
     /// each `mark` interval.
     private var marks: [(counter: UInt64, at: TimeInterval)] = []
 
+    /// The lowest round trip of late; rises slowly, to follow a changed way.
+    private(set) var roundTrip: TimeInterval = 0
+
     enum Step: Equatable { case none, probe(UInt64), up }
 
     mutating func reported(_ report: MediaReport, at now: TimeInterval) -> Step {
         reportAt = now
+        if let mark = marks.last(where: { $0.counter <= report.highest }) {
+            let sample = now - mark.at
+            roundTrip = roundTrip == 0 ? sample : min(sample, roundTrip + 0.0005)
+        }
         marks.removeAll { $0.counter <= report.highest }
         guard !onUDP, now >= retryAt else { return .none }
         if probe != 0, report.echo == probe {
@@ -180,6 +192,37 @@ struct MediaPacer {
     }
 }
 
+/// Decides how much parity items get. It costs a tenth or a fifth more data and
+/// saves a round trip for each loss, so a short way or one that loses nothing
+/// goes without.
+struct ParityPlan {
+    static let minRoundTrip: TimeInterval = 0.02
+    static let minLoss = 0.002
+    static let heavyLoss = 0.01
+    private static let window: UInt64 = 100 // datagrams
+
+    /// The share of datagrams lost, quick to rise and slow to fall.
+    private(set) var loss = 0.0
+    private var highest: UInt64 = 0
+    private var received: UInt64 = 0
+
+    mutating func reported(highest: UInt64, received: UInt64) {
+        guard highest >= self.highest + Self.window, received >= self.received else { return }
+        let sent = Double(highest - self.highest), got = Double(received - self.received)
+        // The first window has the time before the path was up in it.
+        if self.highest > 0 { loss = max(max(0, sent - got) / sent, loss * 0.97) }
+        self.highest = highest
+        self.received = received
+    }
+
+    /// Parity datagrams for an item of so many pieces.
+    func groups(pieces: Int, roundTrip: TimeInterval) -> Int {
+        guard loss >= Self.minLoss, roundTrip >= Self.minRoundTrip else { return 0 }
+        let size = loss >= Self.heavyLoss ? 5 : 10
+        return min(255, (pieces + size - 1) / size)
+    }
+}
+
 /// The UDP path of one session. Its state belongs to the socket's queue; the
 /// methods for the server only hand work to it.
 final class MediaSession {
@@ -197,13 +240,34 @@ final class MediaSession {
     var loses: (() -> Bool)?
     /// The client measures the link. Set before the offer is sent.
     var measuresLink = false
+    /// The client understands parity. Set before the offer is sent.
+    var takesParity = false
 
     private struct Item {
         let payload: Data
         var at: TimeInterval
-        var count: Int { max(1, (payload.count + MediaWire.maxPiece - 1) / MediaWire.maxPiece) }
+        var groups = 0
+        /// Parity has the longer header.
+        var pieceSize: Int { groups > 0 ? MediaWire.maxPlain - MediaWire.parityHeader : MediaWire.maxPiece }
+        var count: Int { max(1, (payload.count + pieceSize - 1) / pieceSize) }
+
+        func piece(_ index: Int) -> Data {
+            let start = payload.startIndex + index * pieceSize
+            return payload[start..<min(start + pieceSize, payload.endIndex)]
+        }
+
+        func parity(_ group: Int) -> Data {
+            var sum = [UInt8](repeating: 0, count: min(pieceSize, payload.count))
+            for index in stride(from: group, to: count, by: groups) {
+                piece(index).withUnsafeBytes { bytes in
+                    for i in 0..<bytes.count { sum[i] ^= bytes[i] }
+                }
+            }
+            return Data(sum)
+        }
     }
 
+    /// From `count` of the item on, the index is that of a parity group.
     private struct Piece { let stream: UInt8, number: UInt32, index: Int }
 
     private let socket: MediaSocket
@@ -213,6 +277,7 @@ final class MediaSession {
     private var newest: UInt64 = 0 // counter of the client's newest report
     private var path = MediaPath()
     private var pacer = MediaPacer()
+    private var plan = ParityPlan()
     private var items: [[UInt32: Item]] = [[:], [:]]
     private var tips: [UInt32] = [0, 0] // last items handed over
     private var again: [Piece] = []
@@ -252,10 +317,11 @@ final class MediaSession {
     private func send(_ payload: Data, stream: UInt8, number: UInt32) {
         socket.queue.async { [self] in
             guard path.onUDP else { return } // the server learns it in a moment
-            let item = Item(payload: payload, at: SendGate.now())
+            var item = Item(payload: payload, at: SendGate.now())
+            if takesParity { item.groups = plan.groups(pieces: item.count, roundTrip: path.roundTrip) }
             items[Int(stream)][number] = item
             tips[Int(stream)] = number
-            let pieces = (0..<item.count).map { Piece(stream: stream, number: number, index: $0) }
+            let pieces = (0..<(item.count + item.groups)).map { Piece(stream: stream, number: number, index: $0) }
             if stream == 1 {
                 again.append(contentsOf: pieces) // sound goes before pictures
             } else {
@@ -299,6 +365,7 @@ final class MediaSession {
             return
         }
         guard path.onUDP else { return }
+        if let received = report.received { plan.reported(highest: report.highest, received: received) }
         if report.videoDone > lastDone {
             lastDone = report.videoDone
             onVideoDone?(lastDone)
@@ -338,14 +405,22 @@ final class MediaSession {
             }
             drop(resend)
             items[Int(piece.stream)][piece.number]?.at = now
-            let start = item.payload.startIndex + piece.index * MediaWire.maxPiece
             var w = ByteWriter(capacity: MediaWire.maxPlain)
-            w.writeUInt8(MediaWire.piece)
+            let parity = piece.index >= item.count
+            w.writeUInt8(parity ? MediaWire.parity : MediaWire.piece)
             w.writeUInt8(piece.stream)
             w.writeUInt32(piece.number)
-            w.writeUInt16(UInt16(piece.index))
-            w.writeUInt16(UInt16(item.count))
-            w.writeData(item.payload[start..<min(start + MediaWire.maxPiece, item.payload.endIndex)])
+            if parity {
+                w.writeUInt8(UInt8(piece.index - item.count))
+                w.writeUInt8(UInt8(item.groups))
+                w.writeUInt16(UInt16(item.count))
+                w.writeUInt16(UInt16(item.piece(item.count - 1).count))
+                w.writeData(item.parity(piece.index - item.count))
+            } else {
+                w.writeUInt16(UInt16(piece.index))
+                w.writeUInt16(UInt16(item.count))
+                w.writeData(item.piece(piece.index))
+            }
             transmit(w.data, at: now)
             sentAny = true
         }

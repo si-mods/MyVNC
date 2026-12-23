@@ -66,6 +66,8 @@ public struct Caps: OptionSet, Equatable, Sendable {
     public static let linkProbe       = Caps(rawValue: 1 << 17)
     /// The viewer decodes `AudioFormat.aac`.
     public static let audioAAC        = Caps(rawValue: 1 << 18)
+    /// The viewer repairs losses from parity datagrams.
+    public static let parity          = Caps(rawValue: 1 << 19)
 }
 
 // MARK: - Message Types

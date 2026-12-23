@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 )
@@ -283,5 +284,78 @@ func TestMediaReceiverWaitsForASlowKeyframe(t *testing.T) {
 	}
 	if keys != 0 || r.needKey || r.video.next != 2 {
 		t.Fatalf("%d requests, needKey %v, next %d", keys, r.needKey, r.video.next)
+	}
+}
+
+// testParity is what the host adds to pieces.
+func testParity(stream uint8, n uint32, pieces [][]byte, groups int) [][]byte {
+	const head = mediaPieceHeader - 1
+	var out [][]byte
+	for g := range groups {
+		b := binary.BigEndian.AppendUint32([]byte{stream}, n)
+		b = append(b, byte(g), byte(groups))
+		b = binary.BigEndian.AppendUint16(b, uint16(len(pieces)))
+		b = binary.BigEndian.AppendUint16(b, uint16(len(pieces[len(pieces)-1])-head))
+		x := make([]byte, len(pieces[0])-head)
+		for i := g; i < len(pieces); i += groups {
+			for j, v := range pieces[i][head:] {
+				x[j] ^= v
+			}
+		}
+		out = append(out, append(b, x...))
+	}
+	return out
+}
+
+func TestMediaParity(t *testing.T) {
+	var got []byte
+	start := func() *mediaReceiver {
+		got = nil
+		r := newMediaReceiver(func(b []byte) { got = b }, func([]byte) {})
+		r.switched(MediaSwitch{UDP: true, NextVideo: 1, NextAudio: 1})
+		r.needKey = true
+		return r
+	}
+	want := testPicture(1, true, 11*mediaMaxPiece+500)
+	for i := 20; i < len(want); i++ {
+		want[i] = byte(i * i >> 3)
+	}
+	pieces := testPieces(streamVideo, 1, want)
+	parity := testParity(streamVideo, 1, pieces, 3)
+	now := time.Unix(100, 0)
+	for _, lost := range [][]int{{}, {0}, {len(pieces) - 1}, {3, 4, 5}, {0, 1}} {
+		r := start()
+		for i, b := range pieces {
+			if !slices.Contains(lost, i) {
+				r.piece(now, b)
+			}
+		}
+		for _, b := range parity {
+			r.parity(now, b)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("lost %v of %d: %d of %d bytes", lost, len(pieces), len(got), len(want))
+		}
+		if r.held != 0 {
+			t.Errorf("lost %v: %d bytes held", lost, r.held)
+		}
+	}
+
+	// Two of a group: one comes again, and the parity gives the other.
+	r := start()
+	for _, b := range parity {
+		r.parity(now, b)
+	}
+	for i, b := range pieces {
+		if i != 2 && i != 5 {
+			r.piece(now, b)
+		}
+	}
+	if got != nil {
+		t.Fatal("delivered with two gaps")
+	}
+	r.piece(now, pieces[5])
+	if !bytes.Equal(got, want) {
+		t.Fatal("not repaired after one piece came again")
 	}
 }
