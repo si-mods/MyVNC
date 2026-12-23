@@ -621,8 +621,8 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             ? kCVPixelFormatType_32BGRA
             : kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         streamConfig.showsCursor = showsCursor
-        // Three pictures in the encoder, one held by the gate, one kept to refine,
-        // two to capture into: without a free one, the last picture before the
+        // Two pictures in the encoder, one held, one kept to refine, three to
+        // capture into: without a free one, the last picture before the
         // screen stops is lost.
         streamConfig.queueDepth = 7
         streamConfig.capturesAudio = captureAudio
@@ -661,7 +661,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             lock.unlock()
             updateBitrate(kbps: kbps)
         }
-        if let ready = hold.offer(sampleBuffer, open: admitsPicture?() ?? true) {
+        if let ready = hold.offer(sampleBuffer, open: canEncode()) {
             budget.pictureAdmitted()
             encodeVideoSampleBuffer(ready)
         } else {
@@ -696,15 +696,39 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         captureQueue.asyncAfter(deadline: .now() + .milliseconds(10)) { [weak self] in
             guard let self else { return }
             self.holdPollScheduled = false
-            guard self.hold.held != nil else { return }
-            if let ready = self.hold.poll(open: self.admitsPicture?() ?? true) {
-                self.budget.pictureAdmitted()
-                self.encodeVideoSampleBuffer(ready)
-            } else {
-                self.scheduleHoldPoll()
-            }
+            self.pollHold()
         }
     }
+
+    private func pollHold() {
+        guard hold.held != nil else { return }
+        if let ready = hold.poll(open: canEncode()) {
+            budget.pictureAdmitted()
+            encodeVideoSampleBuffer(ready)
+        } else {
+            scheduleHoldPoll()
+        }
+    }
+
+    /// Whether a picture may go to the encoder now. The hardware slows down after
+    /// a few seconds of work; without a limit pictures queue up in it, each later
+    /// than the one before.
+    private func canEncode() -> Bool {
+        lock.lock()
+        let room = recovery.waiting < Self.encoderDepth
+        lock.unlock()
+        return room && (admitsPicture?() ?? true)
+    }
+
+    /// Tests.
+    var picturesInEncoder: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return recovery.waiting
+    }
+
+    /// Two keep the hardware busy; more only wait in it.
+    private static let encoderDepth = 2
 
     private func sampleBufferHasScreenActivity(_ sampleBuffer: CMSampleBuffer) -> Bool {
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
@@ -749,7 +773,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             return
         }
         // A closed gate means that the link has no room; try again later.
-        if hold.held == nil, admitsPicture?() ?? true {
+        if hold.held == nil, canEncode() {
             setRefining(true)
             refiner.passDone()
             encode(picture, pts: CMClockGetTime(CMClockGetHostTimeClock()), duration: .invalid)
@@ -949,6 +973,11 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_709_2)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+        // Costs about 3 dB while the picture moves, and works only before the
+        // first picture. Without it the hardware does 4K at half of 60 fps.
+        if width * height * fps > Self.fullQualityPixelRate {
+            VTSessionSetProperty(session, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
+        }
         let profile = switch (codec, chroma) {
         case (.hevc, .yuv444): hevcMain444
         case (.hevc, _): kVTProfileLevel_HEVC_Main_AutoLevel
@@ -971,6 +1000,10 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         VTCompressionSessionPrepareToEncodeFrames(session)
         return session
     }
+
+    /// Pixels a second the hardware encodes at full quality: 2560x1440 at 60 fps
+    /// on an M2 Pro, with some room.
+    private static let fullQualityPixelRate = 250_000_000
 
     /// VideoToolbox has this profile, but no public constant for it.
     private static let hevcMain444 = "HEVC_Main444_AutoLevel" as CFString
@@ -1033,7 +1066,9 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     private static let vtOutputCallback: VTCompressionOutputCallback = { refcon, frameRefcon, status, _, sampleBuffer in
         guard let refcon else { return }
         let encoder = Unmanaged<ScreenCaptureEncoder>.fromOpaque(refcon).takeUnretainedValue()
-        guard encoder.accepts(status: status, epoch: Int(bitPattern: frameRefcon)), let sampleBuffer else { return }
+        let accepted = encoder.accepts(status: status, epoch: Int(bitPattern: frameRefcon))
+        encoder.captureQueue.async { [weak encoder] in encoder?.pollHold() }
+        guard accepted, let sampleBuffer else { return }
         encoder.handleEncodedSampleBuffer(sampleBuffer)
     }
 

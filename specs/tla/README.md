@@ -3,7 +3,7 @@
 | Model | Code | Configurations |
 |---|---|---|
 | `SendGate.tla` | `SendGate.swift`, `ScreenCaptureEncoder.swift` | `SendGate.cfg`: the client answers pings. `SendGateSilent.cfg`: it never does. |
-| `Curtain.tla` | `CurtainManager.swift` | `Curtain.cfg` |
+| `Curtain.tla` | `CurtainManager.swift`, `CurtainGuard.swift` | `Curtain.cfg` |
 | `EncoderRecovery.tla` | `EncoderRecovery.swift`, `ScreenCaptureEncoder.swift` | `EncoderRecovery.cfg` |
 | `MediaPath.tla` | `MediaPath.swift`, `companion/media.go` | `MediaPath.cfg` |
 

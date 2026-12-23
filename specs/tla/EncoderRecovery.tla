@@ -9,7 +9,7 @@
    to try the hardware. An old session may still answer after its end. Such a
    picture refers to pictures that the client does not get, so it must not be
    sent.                                                                     *)
-EXTENDS Naturals, Sequences
+EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS MaxPic,    \* pictures captured in a behavior
           MaxEpoch,  \* no probe of the hardware from this session on
@@ -35,7 +35,10 @@ Init == /\ mode = "hw" /\ epoch = 1 /\ stalled = FALSE /\ recent = FALSE
 
 Submit(e, n, r) == Append(queue, [e |-> e, n |-> n, r |-> r])
 
-Capture == /\ next <= MaxPic
+\* At most two pictures are in the encoder; the newest waits outside.
+InEncoder == Cardinality({i \in 1..Len(queue) : queue[i].e = epoch})
+
+Capture == /\ next <= MaxPic /\ InEncoder < 2
            /\ queue' = Submit(epoch, next, refs)
            /\ latest' = next /\ next' = next + 1 /\ refs' = refs + 1
            /\ UNCHANGED <<mode, epoch, stalled, recent, broken, sent, faults>>

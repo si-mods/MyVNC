@@ -74,7 +74,7 @@ private final class MockFallbackHandler: LidAwakeFallbackHandler {
     }
 }
 
-private final class MockCurtainWindow: CurtainWindowHandle {
+final class MockCurtainWindow: CurtainWindowHandle {
     let windowID: CGWindowID
     let displayID: CGDirectDisplayID
     let message: String
@@ -101,7 +101,7 @@ private final class MockCurtainWindow: CurtainWindowHandle {
     }
 }
 
-private final class MockCurtainBackend: CurtainWindowBackend {
+final class MockCurtainBackend: CurtainWindowBackend {
     var displays: [CurtainDisplayDescriptor]
     private var nextWindowID: CGWindowID = 1000
     private(set) var createdWindows: [MockCurtainWindow] = []

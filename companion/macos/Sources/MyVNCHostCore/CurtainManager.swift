@@ -280,6 +280,7 @@ public final class CurtainManager {
     private let backend: CurtainWindowBackend
     private let lockScreenHandler: () -> Bool
     private let isScreenLocked: () -> Bool
+    private let guardian: CurtainGuard?
 
     private var windowsByDisplay: [CGDirectDisplayID: CurtainWindowHandle] = [:]
     private var _isActive: Bool = false
@@ -302,8 +303,10 @@ public final class CurtainManager {
     public init(
         backend: CurtainWindowBackend? = nil,
         lockScreenHandler: (() -> Bool)? = nil,
-        isScreenLocked: @escaping () -> Bool = CompanionServer.defaultIsScreenLocked
+        isScreenLocked: @escaping () -> Bool = CompanionServer.defaultIsScreenLocked,
+        guardian: CurtainGuard? = nil
     ) {
+        self.guardian = guardian
         self.backend = backend ?? AppKitCurtainBackend()
         self.lockScreenHandler = lockScreenHandler ?? CurtainManager.lockScreenImmediate
         self.isScreenLocked = isScreenLocked
@@ -442,6 +445,7 @@ public final class CurtainManager {
             if let old = windowsByDisplay.updateValue(handle, forKey: displayID) { spare.append(old) }
         }
         defer { spare.forEach { $0.close() } }
+        guardian?.set(covered: !windowsByDisplay.isEmpty)
         var ids = Set<CGWindowID>()
         for handle in windowsByDisplay.values where handle.windowID != kCGNullWindowID {
             ids.insert(handle.windowID)
@@ -457,6 +461,7 @@ public final class CurtainManager {
         _isActive = false
         let handles = Array(windowsByDisplay.values)
         windowsByDisplay.removeAll()
+        guardian?.set(covered: false)
         lock.unlock()
         guard active else { return }
 
@@ -516,6 +521,13 @@ public final class CurtainManager {
         let mine = activation
         lock.unlock()
         waitForLock(tries: lockMacNow() ? 30 : 0, activation: mine)
+    }
+
+    /// The same for a host that is about to end: returns once the Mac is locked,
+    /// or after a second. Does nothing when no display is covered.
+    func lockBeforeExit() {
+        guard !coveredDisplayIDs.isEmpty, !isScreenLocked(), lockMacNow() else { return }
+        for _ in 0..<20 where !isScreenLocked() { Thread.sleep(forTimeInterval: 0.05) }
     }
 
     private func waitForLock(tries: Int, activation mine: Int) {
