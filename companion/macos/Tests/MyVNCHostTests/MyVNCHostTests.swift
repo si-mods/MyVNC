@@ -429,6 +429,29 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertEqual(origins[2]?.y, 0)
     }
 
+    /// Creates a real virtual display, so it runs only on request:
+    /// MYVNC_TEST_VIRTUAL_DISPLAY=1 swift test
+    func testVirtualDisplayBecomesMainAndRestores() throws {
+        guard ProcessInfo.processInfo.environment["MYVNC_TEST_VIRTUAL_DISPLAY"] == "1" else {
+            throw XCTSkip("set MYVNC_TEST_VIRTUAL_DISPLAY=1 to rearrange this Mac's displays")
+        }
+        let before = CGMainDisplayID()
+        for _ in 0..<5 {
+            let manager = VirtualDisplayManager(enabled: true)
+            manager.onLog = { print("display: \($0)") }
+            defer { manager.teardown() }
+            let made = manager.configure(logicalW: 1948, logicalH: 1108, scaleMilli: 1000, refreshHz: 60)
+            XCTAssertTrue(made.isVirtual)
+            XCTAssertEqual(CGMainDisplayID(), made.displayID)
+            XCTAssertEqual(CGDisplayBounds(made.displayID).origin, .zero)
+            let resized = manager.configure(logicalW: 1600, logicalH: 900, scaleMilli: 1000, refreshHz: 60)
+            XCTAssertEqual(CGMainDisplayID(), resized.displayID)
+            manager.teardown()
+            Thread.sleep(forTimeInterval: 0.5)
+            XCTAssertEqual(CGMainDisplayID(), before)
+        }
+    }
+
     func testModifierKeyCodeFlagMapping() {
         XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x37), .maskCommand)
         XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x36), .maskCommand)

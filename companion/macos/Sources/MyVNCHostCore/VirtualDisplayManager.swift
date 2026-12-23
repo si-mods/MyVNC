@@ -91,6 +91,9 @@ public struct DisplayConfigurationResult: Equatable, Sendable {
 /// Manages lifecycle of an optional CGVirtualDisplay, falling back cleanly to
 /// CGMainDisplayID() when disabled or unavailable on the running macOS host.
 public final class VirtualDisplayManager {
+    /// Receives diagnostics; set before the first configure.
+    public var onLog: ((String) -> Void)?
+
     private let lock = NSLock()
     private let enabled: Bool
     private let displayName: String
@@ -156,6 +159,8 @@ public final class VirtualDisplayManager {
             refreshHz: Int(refreshHz)
         )
 
+        let logicalWidth = Int32(max(1, Int((Double(target.pixelWidth) / target.scaleFactor).rounded())))
+
         if enabled && MVVirtualDisplayHandle.isSupported() {
             if let existing = handle,
                existing.applyWidth(
@@ -169,6 +174,7 @@ public final class VirtualDisplayManager {
                     _activeDisplayID = id
                     _isVirtual = true
                     _currentGeometry = target
+                    promoteVirtualDisplayToMainLocked(id, virtualLogicalWidth: logicalWidth)
                     return DisplayConfigurationResult(displayID: id, geometry: target, isVirtual: true)
                 }
             }
@@ -188,7 +194,6 @@ public final class VirtualDisplayManager {
                 _activeDisplayID = created.displayID
                 _isVirtual = true
                 _currentGeometry = target
-                let logicalWidth = Int32(max(1, Int((Double(target.pixelWidth) / target.scaleFactor).rounded())))
                 promoteVirtualDisplayToMainLocked(created.displayID, virtualLogicalWidth: logicalWidth)
                 return DisplayConfigurationResult(
                     displayID: created.displayID,
@@ -240,16 +245,32 @@ public final class VirtualDisplayManager {
         return origins
     }
 
+    /// Makes the virtual display the Main Display, which brings the Menu Bar and
+    /// Dock onto it. A new display reports itself online before this process may
+    /// configure it: CGConfigureDisplayOrigin then fails with "Invalid display",
+    /// and moving only the other displays would leave the old Main Display. So
+    /// an attempt moves all or none, and is repeated until macOS reports the
+    /// new Main Display.
     private func promoteVirtualDisplayToMainLocked(_ virtualID: CGDirectDisplayID, virtualLogicalWidth: Int32) {
-        // Wait briefly for WindowServer to mark the newly created CGVirtualDisplay online.
-        for _ in 0..<10 {
-            if CGDisplayIsOnline(virtualID) != 0 {
-                break
+        let deadline = Date().addingTimeInterval(1.5)
+        var attempts = 0
+        while CGMainDisplayID() != virtualID {
+            guard Date() < deadline else {
+                onLog?("Virtual display \(virtualID) did not become the Main Display after \(attempts) attempts; Menu Bar and Dock stay on display \(CGMainDisplayID())")
+                return
             }
-            Thread.sleep(forTimeInterval: 0.05)
+            if attempts > 0 {
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            attempts += 1
+            arrangeVirtualDisplayAsMainLocked(virtualID, virtualLogicalWidth: virtualLogicalWidth)
         }
-        guard CGDisplayIsOnline(virtualID) != 0 else { return }
+        if attempts > 0 {
+            onLog?("Virtual display \(virtualID) is the Main Display (attempts: \(attempts))")
+        }
+    }
 
+    private func arrangeVirtualDisplayAsMainLocked(_ virtualID: CGDirectDisplayID, virtualLogicalWidth: Int32) {
         var displayCount: UInt32 = 0
         var activeIDs = [CGDirectDisplayID](repeating: 0, count: 16)
         guard CGGetActiveDisplayList(UInt32(activeIDs.count), &activeIDs, &displayCount) == .success else {
@@ -257,26 +278,27 @@ public final class VirtualDisplayManager {
         }
         let onlineIDs = Array(activeIDs.prefix(Int(displayCount)))
         if previousMainDisplayID == nil {
-            let currentMain = CGMainDisplayID()
-            if currentMain != virtualID {
-                previousMainDisplayID = currentMain
-            }
+            previousMainDisplayID = CGMainDisplayID()
             savedDisplayOrigins.removeAll()
             for id in onlineIDs where id != virtualID {
                 savedDisplayOrigins[id] = CGDisplayBounds(id).origin
             }
         }
 
-        let existing = onlineIDs.map { ($0, CGDisplayBounds($0)) }
         let origins = Self.computeMainDisplayOrigins(
             virtualID: virtualID,
             virtualLogicalWidth: virtualLogicalWidth,
-            existingDisplays: existing
+            existingDisplays: onlineIDs.map { ($0, CGDisplayBounds($0)) }
         )
 
         var cfg: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&cfg) == .success, let cfg else { return }
-        for (id, pt) in origins {
+        guard CGConfigureDisplayOrigin(cfg, virtualID, 0, 0) == .success else {
+            // Completing, unlike canceling, refreshes this process's display list.
+            CGCompleteDisplayConfiguration(cfg, .forSession)
+            return
+        }
+        for (id, pt) in origins where id != virtualID {
             CGConfigureDisplayOrigin(cfg, id, pt.x, pt.y)
         }
         CGCompleteDisplayConfiguration(cfg, .forSession)

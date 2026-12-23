@@ -192,6 +192,7 @@ public final class CompanionServer {
         self.curtainManager = curtainManager
         self.screenSharingDetector = screenSharingDetector
         self.pairingManager = pairingManager ?? PairingManager(persistentToken: config.token)
+        displayManager.onLog = { [weak self] in self?.log($0) }
     }
 
     deinit {

@@ -372,4 +372,10 @@ if options.stdinEOF {
     }
 }
 
-dispatchMain()
+// A real run loop, not dispatchMain(): CoreGraphics delivers display changes
+// through it. Without them this process keeps a stale display list and cannot
+// arrange the virtual display of a later session. The port keeps it running.
+RunLoop.main.add(NSMachPort(), forMode: .common)
+while true {
+    RunLoop.main.run()
+}
