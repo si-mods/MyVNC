@@ -7,7 +7,10 @@ import XCTest
 /// whole path against the Go client (viewer/synthetic_host_test.go). It needs
 /// no Screen Recording permission. Opt-in: MYVNC_TEST_SYNTHETIC_HOST is the
 /// number of seconds to serve, MYVNC_TEST_PORT the port. With
-/// MYVNC_TEST_NO_GATE=1 the host sends without a limit.
+/// MYVNC_TEST_NO_GATE=1 the host sends without a limit. MYVNC_TEST_UDP_LOSS is
+/// the share of datagrams to lose in percent, MYVNC_TEST_UDP_KBPS a rate above
+/// which they are lost, and MYVNC_TEST_UDP_DEAD=5-9 the seconds of a session in
+/// which all are.
 final class SyntheticHostTests: XCTestCase {
     func testServeSyntheticHost() throws {
         let env = ProcessInfo.processInfo.environment
@@ -28,6 +31,23 @@ final class SyntheticHostTests: XCTestCase {
         ))
         server.screenLockedProvider = { false }
         server.enableCapturePipeline = false
+        let loss = env["MYVNC_TEST_UDP_LOSS"].flatMap(Double.init) ?? 0
+        let kbps = env["MYVNC_TEST_UDP_KBPS"].flatMap(Double.init) ?? 0
+        let dead = (env["MYVNC_TEST_UDP_DEAD"] ?? "").split(separator: "-").compactMap { Double($0) }
+        var begin: TimeInterval?, bucket = 40_000.0, last: TimeInterval = 0
+        server.losesDatagram = {
+            let now = SendGate.now()
+            let second = now - (begin ?? now)
+            begin = begin ?? now
+            if dead.count == 2, second >= dead[0], second < dead[1] { return true }
+            if kbps > 0 {
+                bucket = min(40_000, bucket + (now - last) * kbps * 125)
+                last = now
+                if bucket < 1200 { return true }
+                bucket -= 1200
+            }
+            return Double.random(in: 0..<100) < loss
+        }
         defer { server.stop() }
 
         let pictures = (0..<60).compactMap { Self.picture(tick: $0) }

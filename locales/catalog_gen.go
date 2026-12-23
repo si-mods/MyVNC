@@ -5957,7 +5957,7 @@ func (msgs Messages) MacHostPort() string {
 	return Catalog.Format(msgs.locale, "macHostPort", nil)
 }
 
-// MacHostPortHint says "TCP port between 1024 and 65535 (default 5910)."
+// MacHostPortHint says "Port between 1024 and 65535 (default 5910), for TCP and UDP."
 // in the language the app shows.
 //
 // Hint under the Mac Companion Port input.
@@ -5965,7 +5965,7 @@ func MacHostPortHint() string {
 	return i18n.Say(func(l string) string { return In(l).MacHostPortHint() })
 }
 
-// MacHostPortHint says "TCP port between 1024 and 65535 (default 5910)."
+// MacHostPortHint says "Port between 1024 and 65535 (default 5910), for TCP and UDP."
 // in the language of msgs.
 //
 // Hint under the Mac Companion Port input.

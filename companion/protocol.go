@@ -81,6 +81,7 @@ const (
 	CapARDConflict     Caps = 1 << 13 // Apple Screen Sharing High Performance is currently holding host displays
 	CapCursorShape     Caps = 1 << 14 // cursor shapes travel as MsgCursorShape instead of in the video
 	CapHEVC444         Caps = 1 << 15 // viewer decodes HEVC 4:4:4 on its GPU; CapChroma444 does not say so, as viewers up to 0.10.6 always set it
+	CapUDPMedia        Caps = 1 << 16 // pictures and sound can travel over encrypted UDP, see media.go
 )
 
 // LockBlocked reports a host that is locked and cannot serve its lock screen.
@@ -111,6 +112,8 @@ const (
 	MsgFeedback         uint8 = 0x41
 	MsgPing             uint8 = 0x50
 	MsgPong             uint8 = 0x51
+	MsgMediaOffer       uint8 = 0x60 // Server -> Client: UDP port and keys for pictures and sound
+	MsgMediaSwitch      uint8 = 0x61 // Server -> Client: pictures and sound change path here
 )
 
 // Video codec identifiers.

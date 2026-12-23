@@ -2,10 +2,10 @@ package viewer
 
 import "time"
 
-// Adaptive video bitrate for a Mac Companion session. The video shares one TCP
-// connection with everything else, so a link that is too slow shows as delay,
-// never as loss: pictures wait in the Mac's buffers. The client sees that
-// delay, picks the target and reports it in Feedback.TargetBitrateKbps, which
+// Adaptive video bitrate for a Mac Companion session. Over TCP a link that is
+// too slow shows as delay, never as loss: pictures wait in the Mac's buffers.
+// Over UDP a router with short queues drops datagrams instead. The client sees
+// both, picks the target and reports it in Feedback.TargetBitrateKbps, which
 // every host version follows.
 const (
 	compRateStart  = 12000 // kbit/s, what a host starts at
@@ -21,6 +21,8 @@ const (
 	compRateStuck  = 4                     // cuts without effect before the path itself counts as slower
 	compRateDrain  = 20 * time.Millisecond // a queue this much shorter than a window ago is draining
 	compRateBase   = 30 * time.Second      // half the life of the delay baseline
+	compRateLossy  = 80                    // per mille lost that means congestion; Wi-Fi loses less
+	compRateClean  = 20                    // per mille lost that allows an increase
 )
 
 // companionRate turns the arrival of pictures into a target bitrate. One
@@ -40,6 +42,7 @@ type companionRate struct {
 	congested, stuckCuts int           // congested windows and cuts in a row
 	lastStanding         time.Duration
 	lastCut, quietFrom   time.Time // last cut, last sign of congestion
+	loss                 int       // datagrams lost in the window, per mille
 }
 
 func newCompanionRate(maxKbps int) *companionRate {
@@ -48,6 +51,11 @@ func newCompanionRate(maxKbps int) *companionRate {
 		limit = min(max(maxKbps, compRateMin), limit)
 	}
 	return &companionRate{target: min(compRateStart, limit), max: limit}
+}
+
+// due reports whether a picture at now ends the window.
+func (r *companionRate) due(now time.Time) bool {
+	return !r.lastAt.IsZero() && now.Sub(r.winAt) >= compRateEvery
 }
 
 // observe records a picture of n bytes captured at pts, on the Mac's clock,
@@ -106,6 +114,14 @@ func (r *companionRate) step(now time.Time, dt time.Duration) {
 	change := standing - r.lastStanding
 	r.lastStanding = standing
 	delivered := int(float64(r.bytes) * 8 / 1000 / dt.Seconds())
+	if r.loss >= compRateLossy && standing < compRateHigh {
+		if now.Sub(r.lastCut) >= 2*compRateEvery { // the last cut shows by then
+			r.target = max(min(r.target, max(delivered, r.target/2))*85/100, compRateMin)
+			r.lastCut = now
+		}
+		r.quietFrom = now
+		return
+	}
 	switch {
 	case standing >= compRateHigh:
 		r.congested++
@@ -144,7 +160,7 @@ func (r *companionRate) step(now time.Time, dt time.Duration) {
 		r.congested, r.stuckCuts = 0, 0
 		// A steady delay under compRateHigh is the encoder's: a queue would grow.
 		// Increase only on demand: a still screen says nothing about the link.
-		if now.Sub(r.quietFrom) >= compRateQuiet && delivered*10 >= r.target*7 {
+		if now.Sub(r.quietFrom) >= compRateQuiet && r.loss <= compRateClean && delivered*10 >= r.target*7 {
 			if r.lastCut.IsZero() {
 				r.target = min(r.target*108/100+100, r.max)
 			} else { // the limit is known to be near: approach it slowly

@@ -1,0 +1,474 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+/// Pictures and sound over encrypted UDP. See `companion/media.go` for the
+/// protocol and `specs/tla/MediaPath.tla` for the model.
+enum MediaWire {
+    static let maxDatagram = 1200 // fits a tunnel of the usual size
+    static let headerSize = 12 // session, counter
+    static let tagSize = 16
+    static let maxPlain = maxDatagram - headerSize - tagSize
+    static let pieceHeader = 10
+    static let maxPiece = maxPlain - pieceHeader
+
+    static let piece: UInt8 = 1
+    static let tip: UInt8 = 2
+    static let probe: UInt8 = 3
+    static let status: UInt8 = 4
+}
+
+/// Encrypts datagrams of one direction. The counter is the nonce, so each
+/// direction has its own key. Not thread-safe.
+struct MediaSeal {
+    private let key: SymmetricKey
+    private let session: UInt32
+    private(set) var counter: UInt64 = 0
+
+    init(key: Data, session: UInt32) {
+        self.key = SymmetricKey(data: key)
+        self.session = session
+    }
+
+    mutating func seal(_ plain: Data) -> Data? {
+        counter += 1
+        var w = ByteWriter(capacity: MediaWire.maxDatagram)
+        w.writeUInt32(session)
+        w.writeUInt64(counter)
+        let header = w.data
+        guard let nonce = Self.nonce(header),
+              let box = try? AES.GCM.seal(plain, using: key, nonce: nonce, authenticating: header) else { return nil }
+        return header + box.ciphertext + box.tag
+    }
+
+    func open(_ datagram: Data) -> (counter: UInt64, plain: Data)? {
+        let datagram = Data(datagram)
+        guard datagram.count >= MediaWire.headerSize + MediaWire.tagSize else { return nil }
+        let header = datagram.prefix(MediaWire.headerSize)
+        var r = ByteReader(header)
+        guard let id = try? r.readUInt32(), id == session, let counter = try? r.readUInt64(),
+              let nonce = Self.nonce(header),
+              let box = try? AES.GCM.SealedBox(
+                  nonce: nonce,
+                  ciphertext: datagram.dropFirst(MediaWire.headerSize).dropLast(MediaWire.tagSize),
+                  tag: datagram.suffix(MediaWire.tagSize)
+              ),
+              let plain = try? AES.GCM.open(box, using: key, authenticating: header) else { return nil }
+        return (counter, plain)
+    }
+
+    private static func nonce(_ header: Data) -> AES.GCM.Nonce? {
+        try? AES.GCM.Nonce(data: Data(count: 4) + header.suffix(8))
+    }
+}
+
+/// What the client received, and what it asks for again.
+struct MediaReport: Equatable {
+    struct Ask: Equatable {
+        var stream: UInt8
+        var number: UInt32
+        var first: UInt16
+        var count: UInt16 // 0 for the whole item
+    }
+
+    var echo: UInt64
+    var highest: UInt64
+    var videoDone: UInt32
+    var audioDone: UInt32
+    var asks: [Ask]
+
+    /// Decodes a datagram's content, type included.
+    init?(_ plain: Data) {
+        var r = ByteReader(plain)
+        do {
+            guard try r.readUInt8() == MediaWire.status else { return nil }
+            echo = try r.readUInt64()
+            highest = try r.readUInt64()
+            videoDone = try r.readUInt32()
+            audioDone = try r.readUInt32()
+            asks = []
+            for _ in 0..<(try r.readUInt8()) {
+                asks.append(Ask(
+                    stream: try r.readUInt8(), number: try r.readUInt32(),
+                    first: try r.readUInt16(), count: try r.readUInt16()
+                ))
+            }
+        } catch {
+            return nil
+        }
+    }
+}
+
+/// Chooses the path. UDP is used once a probe, a datagram of full size, came
+/// back in a report, and given up when reports stop or say that nothing arrives.
+struct MediaPath {
+    static let silence: TimeInterval = 1
+    static let firstRetry: TimeInterval = 5
+    static let lastRetry: TimeInterval = 300
+    /// UDP that worked for this long starts over with `firstRetry`.
+    static let stable: TimeInterval = 60
+
+    private(set) var onUDP = false
+    private var probe: UInt64 = 0 // the outstanding one, 0 for none
+    private var retry = MediaPath.firstRetry
+    private var retryAt = -TimeInterval.infinity
+    private var upAt: TimeInterval = 0
+    private var reportAt: TimeInterval = 0
+    /// Datagrams sent and not reported yet: counter and time, at most one for
+    /// each `mark` interval.
+    private var marks: [(counter: UInt64, at: TimeInterval)] = []
+
+    enum Step: Equatable { case none, probe(UInt64), up }
+
+    mutating func reported(_ report: MediaReport, at now: TimeInterval) -> Step {
+        reportAt = now
+        marks.removeAll { $0.counter <= report.highest }
+        guard !onUDP, now >= retryAt else { return .none }
+        if probe != 0, report.echo == probe {
+            (onUDP, probe, upAt) = (true, 0, now)
+            marks = []
+            return .up
+        }
+        if probe == 0 { probe = UInt64.random(in: 1...UInt64.max) }
+        return .probe(probe)
+    }
+
+    mutating func sent(_ counter: UInt64, at now: TimeInterval) {
+        if let last = marks.last, now - last.at < 0.05 { return }
+        marks.append((counter, now))
+    }
+
+    /// Returns true when UDP must be given up.
+    mutating func failed(at now: TimeInterval) -> Bool {
+        guard onUDP else { return false }
+        let unheard = marks.first.map { now - $0.at > Self.silence } ?? false
+        guard now - reportAt > Self.silence || unheard else { return false }
+        if now - upAt >= Self.stable { retry = Self.firstRetry }
+        onUDP = false
+        retryAt = now + retry
+        retry = min(retry * 2, Self.lastRetry)
+        return true
+    }
+}
+
+/// Spreads datagrams over time: a large picture sent at once overflows the
+/// buffers on the way.
+struct MediaPacer {
+    static let burst: TimeInterval = 0.004
+    static let minBurst = 24_000.0
+
+    private var bytesPerSecond = 6_000_000.0
+    private var tokens = MediaPacer.minBurst
+    private var at: TimeInterval = 0
+
+    /// Pictures differ in size, so the pace is well above the video bitrate.
+    mutating func setBitrate(kbps: Int) { bytesPerSecond = Double(max(kbps * 4, 8000)) * 125 }
+
+    mutating func take(_ bytes: Int, at now: TimeInterval) -> Bool {
+        tokens = min(tokens + max(0, now - at) * bytesPerSecond, max(Self.minBurst, bytesPerSecond * Self.burst))
+        at = now
+        guard tokens > 0 else { return false }
+        tokens -= Double(bytes)
+        return true
+    }
+}
+
+/// The UDP path of one session. Its state belongs to the socket's queue; the
+/// methods for the server only hand work to it.
+final class MediaSession {
+    /// Items are kept this long, to be sent again.
+    static let keep: TimeInterval = 1.5
+    static let beat: TimeInterval = 0.05
+
+    let id: UInt32
+    let offer: MediaOffer
+    /// The path changed. Called on the socket's queue.
+    var onPath: ((Bool) -> Void)?
+    /// The client has every picture up to this number, or needs none of them.
+    var onVideoDone: ((UInt32) -> Void)?
+    /// Tests: whether to lose a datagram.
+    var loses: (() -> Bool)?
+
+    private struct Item {
+        let payload: Data
+        let at: TimeInterval
+        var count: Int { max(1, (payload.count + MediaWire.maxPiece - 1) / MediaWire.maxPiece) }
+    }
+
+    private struct Piece { let stream: UInt8, number: UInt32, index: Int }
+
+    private let socket: MediaSocket
+    private var out: MediaSeal
+    private let incoming: MediaSeal
+    private var peer: Data?
+    private var newest: UInt64 = 0 // counter of the client's newest report
+    private var path = MediaPath()
+    private var pacer = MediaPacer()
+    private var items: [[UInt32: Item]] = [[:], [:]]
+    private var tips: [UInt32] = [0, 0] // last items handed over
+    private var again: [Piece] = []
+    private var fresh: [Piece] = []
+    private var freshHead = 0
+    private var pumpScheduled = false
+    private var beatTimer: DispatchSourceTimer?
+    private var lastDone: UInt32 = 0
+
+    fileprivate init(socket: MediaSocket, id: UInt32, keys: (Data, Data)) {
+        self.socket = socket
+        self.id = id
+        offer = MediaOffer(port: socket.port, session: id, hostToClient: keys.0, clientToHost: keys.1)
+        out = MediaSeal(key: keys.0, session: id)
+        incoming = MediaSeal(key: keys.1, session: id)
+    }
+
+    // MARK: For the server
+
+    func setBitrate(kbps: Int) { socket.queue.async { self.pacer.setBitrate(kbps: kbps) } }
+    func sendVideo(_ payload: Data, number: UInt32) { send(payload, stream: 0, number: number) }
+    func sendAudio(_ payload: Data, number: UInt32) { send(payload, stream: 1, number: number) }
+
+    func close() {
+        socket.queue.async { [self] in
+            onPath = nil
+            onVideoDone = nil
+            beatTimer?.cancel()
+            beatTimer = nil
+            clear()
+            socket.sessions[id] = nil
+        }
+    }
+
+    // MARK: On the queue
+
+    private func send(_ payload: Data, stream: UInt8, number: UInt32) {
+        socket.queue.async { [self] in
+            guard path.onUDP else { return } // the server learns it in a moment
+            let item = Item(payload: payload, at: SendGate.now())
+            items[Int(stream)][number] = item
+            tips[Int(stream)] = number
+            let pieces = (0..<item.count).map { Piece(stream: stream, number: number, index: $0) }
+            if stream == 1 {
+                again.append(contentsOf: pieces) // sound goes before pictures
+            } else {
+                fresh.append(contentsOf: pieces)
+            }
+            pump()
+        }
+    }
+
+    private func clear() {
+        items = [[:], [:]]
+        again = []
+        fresh = []
+        freshHead = 0
+    }
+
+    fileprivate func received(_ datagram: Data, from address: Data) {
+        guard let (counter, plain) = incoming.open(datagram), counter > newest,
+              let report = MediaReport(plain) else { return }
+        newest = counter
+        peer = address // it moves with the client's network
+        let now = SendGate.now()
+        startBeat()
+        switch path.reported(report, at: now) {
+        case .none:
+            break
+        case .probe(let nonce):
+            var w = ByteWriter(capacity: MediaWire.maxPlain)
+            w.writeUInt8(MediaWire.probe)
+            w.writeUInt64(nonce)
+            w.writeData(Data(count: MediaWire.maxPlain - 9))
+            transmit(w.data, at: now)
+            return
+        case .up:
+            clear()
+            onPath?(true)
+            return
+        }
+        guard path.onUDP else { return }
+        if report.videoDone > lastDone {
+            lastDone = report.videoDone
+            onVideoDone?(lastDone)
+        }
+        for (stream, done) in [report.videoDone, report.audioDone].enumerated() {
+            for number in items[stream].keys where number <= done { items[stream][number] = nil }
+        }
+        for ask in report.asks where ask.stream < 2 {
+            guard let item = items[Int(ask.stream)][ask.number] else { continue }
+            let first = Int(ask.first)
+            let end = ask.count == 0 ? item.count : min(item.count, first + Int(ask.count))
+            guard first < end else { continue }
+            again.append(contentsOf: (first..<end).map { Piece(stream: ask.stream, number: ask.number, index: $0) })
+        }
+        pump()
+    }
+
+    private func pump() {
+        guard !pumpScheduled else { return }
+        let now = SendGate.now()
+        var sentAny = false
+        while true {
+            let resend = !again.isEmpty
+            guard resend || freshHead < fresh.count else { break }
+            let piece = resend ? again[0] : fresh[freshHead]
+            guard let item = items[Int(piece.stream)][piece.number] else {
+                drop(resend)
+                continue
+            }
+            guard pacer.take(MediaWire.maxDatagram, at: now) else {
+                pumpScheduled = true
+                socket.queue.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self] in
+                    self?.pumpScheduled = false
+                    self?.pump()
+                }
+                return
+            }
+            drop(resend)
+            let start = item.payload.startIndex + piece.index * MediaWire.maxPiece
+            var w = ByteWriter(capacity: MediaWire.maxPlain)
+            w.writeUInt8(MediaWire.piece)
+            w.writeUInt8(piece.stream)
+            w.writeUInt32(piece.number)
+            w.writeUInt16(UInt16(piece.index))
+            w.writeUInt16(UInt16(item.count))
+            w.writeData(item.payload[start..<min(start + MediaWire.maxPiece, item.payload.endIndex)])
+            transmit(w.data, at: now)
+            sentAny = true
+        }
+        if sentAny { sendTip(at: now) } // shows a loss at the very end
+    }
+
+    private func drop(_ resend: Bool) {
+        if resend {
+            again.removeFirst()
+        } else {
+            freshHead += 1
+            if freshHead == fresh.count {
+                fresh.removeAll(keepingCapacity: true)
+                freshHead = 0
+            }
+        }
+    }
+
+    private func sendTip(at now: TimeInterval) {
+        var w = ByteWriter(capacity: 9)
+        w.writeUInt8(MediaWire.tip)
+        w.writeUInt32(tips[0])
+        w.writeUInt32(tips[1])
+        transmit(w.data, at: now)
+    }
+
+    private func transmit(_ plain: Data, at now: TimeInterval) {
+        guard let peer, let datagram = out.seal(plain) else { return }
+        if path.onUDP { path.sent(out.counter, at: now) }
+        if loses?() == true { return }
+        socket.send(datagram, to: peer)
+    }
+
+    private func startBeat() {
+        guard beatTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: socket.queue)
+        timer.schedule(deadline: .now() + Self.beat, repeating: Self.beat, leeway: .milliseconds(5))
+        timer.setEventHandler { [weak self] in self?.onBeat() }
+        beatTimer = timer
+        timer.resume()
+    }
+
+    private func onBeat() {
+        let now = SendGate.now()
+        if path.failed(at: now) {
+            clear()
+            onPath?(false)
+        }
+        guard path.onUDP else { return }
+        for stream in 0..<2 {
+            for (number, item) in items[stream] where now - item.at > Self.keep { items[stream][number] = nil }
+        }
+        if again.isEmpty, freshHead == fresh.count { sendTip(at: now) }
+    }
+}
+
+/// The host's UDP socket, on the port number of the TCP listener.
+final class MediaSocket {
+    let port: UInt16
+    fileprivate let queue = DispatchQueue(label: "com.myvnc.host.media", qos: .userInteractive)
+    fileprivate var sessions: [UInt32: MediaSession] = [:]
+    private let fd: Int32
+    private let source: DispatchSourceRead
+
+    init?(port: UInt16) {
+        let fd = socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { return nil }
+        var off: Int32 = 0
+        var size: Int32 = 2 << 20
+        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout<Int32>.size))
+        _ = fcntl(fd, F_SETFL, O_NONBLOCK)
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var address = sockaddr_in6()
+        address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        address.sin6_family = sa_family_t(AF_INET6)
+        address.sin6_port = port.bigEndian
+        address.sin6_addr = in6addr_any
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+            }
+        }
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        self.port = port
+        self.fd = fd
+        source.setCancelHandler { Darwin.close(fd) }
+        source.setEventHandler { [weak self] in self?.read() }
+        source.resume()
+        if bound != 0 {
+            source.cancel()
+            return nil
+        }
+    }
+
+    deinit { source.cancel() }
+
+    func close() {
+        source.cancel()
+        for session in queue.sync(execute: { Array(sessions.values) }) { session.close() }
+    }
+
+    func makeSession() -> MediaSession? {
+        var bytes = [UInt8](repeating: 0, count: 64)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { return nil }
+        return queue.sync {
+            var id = UInt32.random(in: 1...UInt32.max)
+            while sessions[id] != nil { id = UInt32.random(in: 1...UInt32.max) }
+            let session = MediaSession(socket: self, id: id, keys: (Data(bytes[0..<32]), Data(bytes[32..<64])))
+            sessions[id] = session
+            return session
+        }
+    }
+
+    private func read() {
+        var buffer = [UInt8](repeating: 0, count: 2048)
+        for _ in 0..<64 {
+            var address = sockaddr_storage()
+            var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
+            let n = withUnsafeMutablePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(fd, &buffer, buffer.count, 0, $0, &length) }
+            }
+            guard n > 0 else { return }
+            guard n >= MediaWire.headerSize else { continue }
+            let id = buffer[0..<4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+            let from = withUnsafeBytes(of: &address) { Data($0.prefix(Int(length))) }
+            sessions[id]?.received(Data(buffer[0..<n]), from: from)
+        }
+    }
+
+    fileprivate func send(_ datagram: Data, to address: Data) {
+        // A full buffer loses the datagram, and the client asks for it again.
+        datagram.withUnsafeBytes { bytes in
+            address.withUnsafeBytes { raw in
+                _ = sendto(fd, bytes.baseAddress, bytes.count, 0,
+                           raw.baseAddress?.assumingMemoryBound(to: sockaddr.self), socklen_t(raw.count))
+            }
+        }
+    }
+}

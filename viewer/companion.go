@@ -22,7 +22,8 @@ const defaultCompanionCaps = companion.CapH264 |
 	companion.CapWindowGather |
 	companion.CapCoreHIDTouch |
 	companion.CapClipboard |
-	companion.CapCursorShape
+	companion.CapCursorShape |
+	companion.CapUDPMedia
 
 // decodes444 reports whether a GPU decodes HEVC 4:4:4 in mode m. In software it
 // is too slow for a desktop's size and frame rate.
@@ -126,6 +127,12 @@ func connectCompanion(ctx context.Context, addr string, opt companion.Options, d
 // IsCompanion reports whether this Session is backed by a Mac Companion client.
 func (s *Session) IsCompanion() bool {
 	return s.compClient.Load() != nil
+}
+
+// CompanionUDP reports whether the Mac's pictures and sound arrive over UDP now.
+func (s *Session) CompanionUDP() bool {
+	cc := s.compClient.Load()
+	return cc != nil && cc.MediaUDP()
 }
 
 // CompanionHostName returns the host name reported in the Mac Companion Welcome message.
@@ -277,11 +284,14 @@ func (s *Session) companionFeedback(now time.Time, f companion.VideoFrame) {
 		return
 	}
 	before := r.target
+	if cc := s.compClient.Load(); cc != nil && r.due(now) {
+		r.loss = cc.MediaLoss()
+	}
 	if !r.observe(now, time.Duration(f.PTSUs)*time.Microsecond, len(f.Data)) {
 		return
 	}
 	if r.target < before && s.compLog != nil {
-		s.compLog.Info("companion: link congested, bitrate lowered", "kbps", r.target, "from", before, "delayMs", r.lastStanding.Milliseconds())
+		s.compLog.Info("companion: link congested, bitrate lowered", "kbps", r.target, "from", before, "delayMs", r.lastStanding.Milliseconds(), "lossPermille", r.loss)
 	}
 	target := r.target
 	if c := int(s.n.mediaCapKbps.Load()); c > 0 {
