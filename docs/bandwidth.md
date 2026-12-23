@@ -35,7 +35,8 @@ older version on the other side.
 Before the first picture the Mac sends 32 datagrams at once (`linkProbe`). The
 slowest part of the way spreads them out, so their arrival tells its speed. The
 client starts at 70% of that, at most 24 Mbit/s, and the first picture waits up
-to 0.6 s for it. Over TCP alone the start is 12 Mbit/s.
+to 0.6 s for it. Over TCP alone the start is 12 Mbit/s. Later the target passes
+90% of the measured speed only as far as pictures really arrive that fast.
 
 `viewer/companionrate.go`, on the client, picks the bitrate:
 
@@ -200,3 +201,10 @@ and AV1 screen tools save 2-4x over generic HEVC for text and UI.
   back to software.
 - No stock RFB server sends either. This is future-proofing for a native
   PiKVM/NanoKVM-style transport, not a change a stock server can use.
+
+A still picture is encoded again in small steps, each on top of the one before
+(`StillRefiner`). A second encoder for still pictures, apart from the moving
+ones, was considered and measured against this: with scrolling text the first
+pictures after a pause are 7 to 40 ms late, so there is nothing to gain, and
+each still would cost 0.6 to 1 MB. Below 8 Mbit/s a step can take the link for
+half a second. VideoToolbox does not keep to `DataRateLimits` for these steps.

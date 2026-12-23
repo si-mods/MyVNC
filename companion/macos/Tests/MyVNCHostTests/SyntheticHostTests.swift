@@ -10,7 +10,8 @@ import XCTest
 /// MYVNC_TEST_NO_GATE=1 the host sends without a limit. MYVNC_TEST_UDP_LOSS is
 /// the share of datagrams to lose in percent, MYVNC_TEST_UDP_KBPS a rate above
 /// which they are lost, and MYVNC_TEST_UDP_DEAD=5-9 the seconds of a session in
-/// which all are.
+/// which all are. MYVNC_TEST_STILL=1 refines the picture in each pause.
+/// MYVNC_TEST_TEXT=1 scrolls a page of text up and down.
 final class SyntheticHostTests: XCTestCase {
     func testServeSyntheticHost() throws {
         let env = ProcessInfo.processInfo.environment
@@ -50,12 +51,13 @@ final class SyntheticHostTests: XCTestCase {
         }
         defer { server.stop() }
 
-        let pictures = (0..<60).compactMap { Self.picture(tick: $0) }
+        let text = env["MYVNC_TEST_TEXT"] == "1"
+        let pictures = (0..<60).compactMap { text ? NarrowLinkTests.drawPage($0) : Self.picture(tick: $0) }
         XCTAssertEqual(pictures.count, 60)
         try server.start()
 
         var encoder: ScreenCaptureEncoder?
-        var tick = 0
+        var tick = 0, moved = 0
         let end = Date().addingTimeInterval(seconds)
         while Date() < end {
             Thread.sleep(forTimeInterval: 1.0 / 60)
@@ -66,8 +68,12 @@ final class SyntheticHostTests: XCTestCase {
                 try active.startWithoutCapture()
             }
             tick += 1
-            // Motion for five seconds, then one: still pictures are not captured.
-            if tick % 360 < 300, let sample = Self.sample(pictures[tick % pictures.count]) {
+            if env["MYVNC_TEST_STILL"] == "1", tick % 370 == 331 { active.refineStill() }
+            // Motion for five seconds, then a pause of one: still pictures are not
+            // captured. It goes on where it stopped, away from the jump at the end
+            // of the pictures.
+            if tick % 370 < 310, let sample = Self.sample(pictures[text ? 59 - abs(59 - moved % 118) : moved % 60]) {
+                moved += 1
                 active.feed(sample)
             }
         }
