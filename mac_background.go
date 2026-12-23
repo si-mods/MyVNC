@@ -132,7 +132,7 @@ func (a *app) wireBackground(win *mygo.Window, hidden bool) {
 			mygo.Separator(),
 			{Label: locales.TrayOpen(), Click: func(*mygo.MenuItem, *mygo.Window) { a.toFront() }},
 			mygo.Separator(),
-			{Role: mygo.RoleQuit, Label: locales.TrayQuit()},
+			{Label: locales.TrayQuit(), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 		}))
 	}
 	mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
