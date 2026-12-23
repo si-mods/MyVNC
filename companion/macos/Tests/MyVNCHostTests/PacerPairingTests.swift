@@ -32,22 +32,20 @@ final class PacerPairingTests: XCTestCase {
 
         XCTAssertEqual(pacer.currentTargetFPS, 120)
         XCTAssertEqual(pacer.currentTier, .active)
-        XCTAssertFalse(pacer.settledKeyframePending)
-        XCTAssertTrue(pacer.crispFrameSentForCurrentSettle)
+        XCTAssertFalse(pacer.settlePending)
+        XCTAssertTrue(pacer.settled)
 
         // Still active at 2.9s
         let stillActive = pacer.tick(at: t0.addingTimeInterval(2.9))
         XCTAssertNil(stillActive.targetFPS)
-        XCTAssertFalse(stillActive.requestCrispKeyframe)
-        XCTAssertEqual(stillActive.bitrateMultiplier, 1.0)
+        XCTAssertFalse(stillActive.refineStill)
         XCTAssertEqual(pacer.currentTargetFPS, 120)
         XCTAssertEqual(pacer.currentTier, .active)
 
         // Transitions to idle (30 fps) at 3.0s
         let toIdle = pacer.tick(at: t0.addingTimeInterval(3.0))
         XCTAssertEqual(toIdle.targetFPS, 30)
-        XCTAssertFalse(toIdle.requestCrispKeyframe)
-        XCTAssertEqual(toIdle.bitrateMultiplier, 1.0)
+        XCTAssertFalse(toIdle.refineStill)
         XCTAssertEqual(pacer.currentTargetFPS, 30)
         XCTAssertEqual(pacer.currentTier, .idle)
 
@@ -59,8 +57,7 @@ final class PacerPairingTests: XCTestCase {
         // Transitions to deep idle (15 fps) at 15.0s
         let toDeepIdle = pacer.tick(at: t0.addingTimeInterval(15.0))
         XCTAssertEqual(toDeepIdle.targetFPS, 15)
-        XCTAssertFalse(toDeepIdle.requestCrispKeyframe)
-        XCTAssertEqual(toDeepIdle.bitrateMultiplier, 1.0)
+        XCTAssertFalse(toDeepIdle.refineStill)
         XCTAssertEqual(pacer.currentTargetFPS, 15)
         XCTAssertEqual(pacer.currentTier, .deepIdle)
 
@@ -68,156 +65,133 @@ final class PacerPairingTests: XCTestCase {
         let wakeTime = t0.addingTimeInterval(20.0)
         let wakeAction = pacer.recordUserInput(at: wakeTime)
         XCTAssertEqual(wakeAction.targetFPS, 120)
-        XCTAssertFalse(wakeAction.requestCrispKeyframe)
-        XCTAssertEqual(wakeAction.bitrateMultiplier, 1.0)
+        XCTAssertFalse(wakeAction.refineStill)
         XCTAssertEqual(pacer.currentTargetFPS, 120)
         XCTAssertEqual(pacer.currentTier, .active)
         XCTAssertEqual(pacer.lastInputTime, wakeTime)
-        XCTAssertFalse(pacer.settledKeyframePending)
-        XCTAssertFalse(pacer.crispFrameSentForCurrentSettle)
+        XCTAssertFalse(pacer.settlePending)
+        XCTAssertFalse(pacer.settled)
 
         // Second immediate input does not re-emit targetFPS
         let secondInput = pacer.recordUserInput(at: wakeTime.addingTimeInterval(0.05))
         XCTAssertNil(secondInput.targetFPS)
-        XCTAssertFalse(secondInput.requestCrispKeyframe)
+        XCTAssertFalse(secondInput.refineStill)
     }
 
-    func testPacerCrispSettledKeyframeFiresExactlyOnceAndCancelsOnNewInput() {
+    func testPacerRefinesOnceAndCancelsOnNewInput() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
-        var pacer = AdaptiveFramePacer(maxFPS: 120, settleDelaySeconds: 0.35, crispBitrateBoostFactor: 1.5, now: t0)
+        var pacer = AdaptiveFramePacer(maxFPS: 120, settleDelaySeconds: 0.35, now: t0)
 
         // User scrolls and content changes
         _ = pacer.recordUserInput(at: t0.addingTimeInterval(1.0))
         _ = pacer.recordFrameActivity(changed: true, at: t0.addingTimeInterval(1.05))
         XCTAssertEqual(pacer.lastInputTime, t0.addingTimeInterval(1.0))
         XCTAssertEqual(pacer.lastContentChangeTime, t0.addingTimeInterval(1.05))
-        XCTAssertFalse(pacer.crispFrameSentForCurrentSettle)
+        XCTAssertFalse(pacer.settled)
 
         // At +0.20s after last change: settle is pending, keyframe not yet requested
         let preSettle = pacer.tick(at: t0.addingTimeInterval(1.25))
-        XCTAssertFalse(preSettle.requestCrispKeyframe)
-        XCTAssertEqual(preSettle.bitrateMultiplier, 1.0)
-        XCTAssertTrue(pacer.settledKeyframePending)
-        XCTAssertFalse(pacer.crispFrameSentForCurrentSettle)
+        XCTAssertFalse(preSettle.refineStill)
+        XCTAssertTrue(pacer.settlePending)
+        XCTAssertFalse(pacer.settled)
 
         // New user input at +0.25s cancels the pending settle
         let cancelAction = pacer.recordUserInput(at: t0.addingTimeInterval(1.30))
-        XCTAssertFalse(cancelAction.requestCrispKeyframe)
-        XCTAssertFalse(pacer.settledKeyframePending)
-        XCTAssertFalse(pacer.crispFrameSentForCurrentSettle)
+        XCTAssertFalse(cancelAction.refineStill)
+        XCTAssertFalse(pacer.settlePending)
+        XCTAssertFalse(pacer.settled)
 
         // At 1.45s (0.40s after original frame change, but only 0.15s after new input): must NOT fire yet
         let stillWaiting = pacer.tick(at: t0.addingTimeInterval(1.45))
-        XCTAssertFalse(stillWaiting.requestCrispKeyframe)
-        XCTAssertEqual(stillWaiting.bitrateMultiplier, 1.0)
-        XCTAssertTrue(pacer.settledKeyframePending)
+        XCTAssertFalse(stillWaiting.refineStill)
+        XCTAssertTrue(pacer.settlePending)
 
         // At 1.64s (0.34s after input at 1.30s): still before 0.35s threshold
         let almostSettled = pacer.tick(at: t0.addingTimeInterval(1.64))
-        XCTAssertFalse(almostSettled.requestCrispKeyframe)
-        XCTAssertTrue(pacer.settledKeyframePending)
+        XCTAssertFalse(almostSettled.refineStill)
+        XCTAssertTrue(pacer.settlePending)
 
-        // At 1.65s (exactly 0.35s after input at 1.30s): fires crisp keyframe with 1.5x boost
+        // At 1.65s (exactly 0.35s after input at 1.30s): asks to refine the picture
         let settled = pacer.tick(at: t0.addingTimeInterval(1.65))
-        XCTAssertTrue(settled.requestCrispKeyframe)
-        XCTAssertEqual(settled.bitrateMultiplier, 1.5)
+        XCTAssertTrue(settled.refineStill)
         XCTAssertNil(settled.targetFPS)
-        XCTAssertFalse(pacer.settledKeyframePending)
-        XCTAssertTrue(pacer.crispFrameSentForCurrentSettle)
+        XCTAssertFalse(pacer.settlePending)
+        XCTAssertTrue(pacer.settled)
 
-        // Subsequent ticks and unchanged frames must NEVER spam crisp keyframes
+        // Subsequent ticks and unchanged frames must NEVER ask again
         for offset in [1.66, 2.0, 4.3, 10.0, 20.0] {
             let later = pacer.tick(at: t0.addingTimeInterval(offset))
-            XCTAssertFalse(later.requestCrispKeyframe, "Unexpected crisp keyframe at offset \(offset)")
-            XCTAssertEqual(later.bitrateMultiplier, 1.0)
+            XCTAssertFalse(later.refineStill, "Unexpected refinement at offset \(offset)")
         }
         let unchangedFrame = pacer.recordFrameActivity(changed: false, at: t0.addingTimeInterval(21.0))
-        XCTAssertFalse(unchangedFrame.requestCrispKeyframe)
-        XCTAssertEqual(unchangedFrame.bitrateMultiplier, 1.0)
+        XCTAssertFalse(unchangedFrame.refineStill)
 
-        // New content change from deep idle wakes back to maxFPS and allows one new crisp settle
+        // New content change from deep idle wakes back to maxFPS and allows one new settle
         let contentWake = pacer.recordFrameActivity(changed: true, at: t0.addingTimeInterval(25.0))
         XCTAssertEqual(contentWake.targetFPS, 120)
-        XCTAssertFalse(contentWake.requestCrispKeyframe)
-        XCTAssertFalse(pacer.crispFrameSentForCurrentSettle)
+        XCTAssertFalse(contentWake.refineStill)
+        XCTAssertFalse(pacer.settled)
 
         let secondSettle = pacer.recordFrameActivity(changed: false, at: t0.addingTimeInterval(25.35))
-        XCTAssertTrue(secondSettle.requestCrispKeyframe)
-        XCTAssertEqual(secondSettle.bitrateMultiplier, 1.5)
-        XCTAssertTrue(pacer.crispFrameSentForCurrentSettle)
+        XCTAssertTrue(secondSettle.refineStill)
+        XCTAssertTrue(pacer.settled)
 
         let afterSecondSettle = pacer.tick(at: t0.addingTimeInterval(25.70))
-        XCTAssertFalse(afterSecondSettle.requestCrispKeyframe)
+        XCTAssertFalse(afterSecondSettle.refineStill)
     }
 
-    func testPacerConfigClampingAndBitrateBoostClamping() {
+    func testPacerConfigClamping() {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 
-        // Out-of-range FPS and boost values are safely clamped
+        // Out-of-range FPS values are safely clamped
         let lowPacer = AdaptiveFramePacer(
             maxFPS: 10,
             idleFPS: 60,
             deepIdleFPS: 45,
-            crispBitrateBoostFactor: 0.5,
-            maxBitrateKbps: 25_000,
             now: t0
         )
         XCTAssertEqual(lowPacer.config.maxFPS, 30)
         XCTAssertEqual(lowPacer.config.idleFPS, 30)
         XCTAssertEqual(lowPacer.config.deepIdleFPS, 30)
-        XCTAssertEqual(lowPacer.config.crispBitrateBoostFactor, 1.0)
-        XCTAssertEqual(lowPacer.config.maxBitrateKbps, 25_000)
 
         var highPacer = AdaptiveFramePacer(
             maxFPS: 240,
             idleFPS: 30,
             deepIdleFPS: 15,
-            crispBitrateBoostFactor: 1.5,
-            maxBitrateKbps: 40_000,
             now: t0
         )
         XCTAssertEqual(highPacer.config.maxFPS, 120)
 
         _ = highPacer.recordFrameActivity(changed: true, at: t0)
         let crisp = highPacer.tick(at: t0.addingTimeInterval(0.4))
-        XCTAssertTrue(crisp.requestCrispKeyframe)
-        XCTAssertEqual(crisp.bitrateMultiplier, 1.5)
+        XCTAssertTrue(crisp.refineStill)
 
-        // Unclamped boost within ceiling: 12_000 * 1.5 = 18_000
-        XCTAssertEqual(highPacer.effectiveBitrateKbps(baseBitrateKbps: 12_000, for: crisp), 18_000)
-        // Clamped to maxBitrateKbps: 30_000 * 1.5 = 45_000 -> 40_000
-        XCTAssertEqual(highPacer.effectiveBitrateKbps(baseBitrateKbps: 30_000, for: crisp), 40_000)
-        // Custom caller cap also respected
-        XCTAssertEqual(crisp.boostedBitrateKbps(baseBitrateKbps: 20_000, maxBitrateKbps: 24_000), 24_000)
 
-        // Non-crisp action keeps base bitrate (still clamped to maxBitrateKbps)
         let steady = highPacer.tick(at: t0.addingTimeInterval(0.5))
-        XCTAssertFalse(steady.requestCrispKeyframe)
-        XCTAssertEqual(highPacer.effectiveBitrateKbps(baseBitrateKbps: 12_000, for: steady), 12_000)
+        XCTAssertFalse(steady.refineStill)
 
         // Dynamic maxFPS update clamps currentTargetFPS immediately
         let lowered = highPacer.updateMaxFPS(60, at: t0.addingTimeInterval(0.6))
         XCTAssertEqual(lowered.targetFPS, 60)
         XCTAssertEqual(highPacer.currentTargetFPS, 60)
 
-        // Direct jump from active into idle while settle is pending emits both FPS change and crisp keyframe once
+        // Direct jump from active into idle while settle is pending emits both FPS change and refinement once
         var jumpPacer = AdaptiveFramePacer(maxFPS: 120, now: t0)
         _ = jumpPacer.recordUserInput(at: t0)
         let jumped = jumpPacer.tick(at: t0.addingTimeInterval(4.0))
         XCTAssertEqual(jumped.targetFPS, 30)
-        XCTAssertTrue(jumped.requestCrispKeyframe)
-        XCTAssertEqual(jumped.bitrateMultiplier, 1.5)
-        XCTAssertTrue(jumpPacer.crispFrameSentForCurrentSettle)
+        XCTAssertTrue(jumped.refineStill)
+        XCTAssertTrue(jumpPacer.settled)
 
         // Out-of-order timestamps never crash or regress state
         let stale = jumpPacer.tick(at: t0.addingTimeInterval(-5.0))
-        XCTAssertFalse(stale.requestCrispKeyframe)
+        XCTAssertFalse(stale.refineStill)
 
         // Reset restores active maxFPS and clean settled state
         jumpPacer.reset(at: t0.addingTimeInterval(10.0))
         XCTAssertEqual(jumpPacer.currentTargetFPS, 120)
-        XCTAssertFalse(jumpPacer.settledKeyframePending)
-        XCTAssertTrue(jumpPacer.crispFrameSentForCurrentSettle)
+        XCTAssertFalse(jumpPacer.settlePending)
+        XCTAssertTrue(jumpPacer.settled)
     }
 
     // MARK: - PairingManager Tests

@@ -41,7 +41,7 @@ private func printUsage() {
       --curtain               Cover physical displays with a black privacy curtain during sessions
       --lock-on-disconnect    Lock this Mac automatically when a remote session disconnects
       --lid-awake             Keep clamshell MacBook awake during active remote sessions
-      --no-adaptive-fps       Disable adaptive idle frame pacing and crisp settled keyframes
+      --no-adaptive-fps       Disable adaptive idle frame pacing and the refinement of still pictures
       --json-status           Emit newline-delimited JSON status events on stdout
       --stdin-eof             Read JSON control commands on stdin and shut down cleanly on EOF
       --check-permissions     Print JSON Screen Recording & Accessibility permission status and exit

@@ -124,7 +124,7 @@ type Config struct {
 	MacHostLockOnDisconnect bool   `json:",omitempty"` // lock Mac automatically when MDP session disconnects
 	MacHostLidAwake         bool   `json:",omitempty"` // keep clamshell MacBook awake during MDP session (power helper)
 	MacHostLaunchAtLogin    bool   `json:",omitempty"` // register LaunchAgent for login start & crash keepalive
-	MacHostAdaptiveFPS      *bool  `json:",omitempty"` // nil defaults to true (idle 30fps + crisp settled frame)
+	MacHostAdaptiveFPS      *bool  `json:",omitempty"` // nil defaults to true (idle 30fps + refined still picture)
 }
 
 // Computer is what the home view knows of a server.
@@ -285,7 +285,7 @@ func (c *Config) EffectiveMacHostFPS() int {
 }
 
 // EffectiveMacHostAdaptiveFPS reports whether the macOS Companion Host uses
-// adaptive idle frame pacing and crisp settled keyframes (defaults to true
+// adaptive idle frame pacing and refinement of a still picture (defaults to true
 // when MacHostAdaptiveFPS is nil).
 func (c *Config) EffectiveMacHostAdaptiveFPS() bool {
 	if c.MacHostAdaptiveFPS == nil {

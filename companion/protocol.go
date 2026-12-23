@@ -80,6 +80,7 @@ const (
 	CapDirectUnlock    Caps = 1 << 12 // host serves its lock screen, so the user unlocks it within the session
 	CapARDConflict     Caps = 1 << 13 // Apple Screen Sharing High Performance is currently holding host displays
 	CapCursorShape     Caps = 1 << 14 // cursor shapes travel as MsgCursorShape instead of in the video
+	CapHEVC444         Caps = 1 << 15 // viewer decodes HEVC 4:4:4 on its GPU; CapChroma444 does not say so, as viewers up to 0.10.6 always set it
 )
 
 // LockBlocked reports a host that is locked and cannot serve its lock screen.
