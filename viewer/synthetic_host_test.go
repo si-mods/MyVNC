@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/x509"
+	"image"
 	"net"
 	"os"
 	"slices"
@@ -122,9 +123,13 @@ func TestSyntheticHost(t *testing.T) {
 	}
 }
 
+// nopDecoder gives a small picture for each unit: without one, the pipe would
+// ask for key pictures.
 type nopDecoder struct{}
 
-func (nopDecoder) Decode([]byte, int64) ([]mf.Frame, error) { return nil, nil }
-func (nopDecoder) DecodeHidden([]byte, int64) (int, error)  { return 0, nil }
-func (nopDecoder) Info() mf.Info                            { return mf.Info{} }
-func (nopDecoder) Close()                                   {}
+func (nopDecoder) Decode([]byte, int64) ([]mf.Frame, error) {
+	return []mf.Frame{{RGBA: image.NewRGBA(image.Rect(0, 0, 16, 8))}}, nil
+}
+func (nopDecoder) DecodeHidden([]byte, int64) (int, error) { return 1, nil }
+func (nopDecoder) Info() mf.Info                           { return mf.Info{} }
+func (nopDecoder) Close()                                  {}

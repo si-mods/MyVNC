@@ -67,7 +67,8 @@ older version on the other side.
 `TestSyntheticHost` (`viewer/synthetic_host_test.go`) and
 `testServeSyntheticHost` measure both over a slow link. At 4 Mbit/s with
 720p60 the median delay after ten seconds was about 0.1 s, against 6 s and
-growing before. With `MYVNC_TEST_TOKEN` the test measures a real host.
+growing before. With real capture of a 1080p60 display full of motion, a
+4 Mbit/s link settled at 20 to 28 pictures a second and about 0.1 s. With `MYVNC_TEST_TOKEN` the test measures a real host.
 
 ## Decode capacity (High Performance)
 
