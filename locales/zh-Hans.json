@@ -450,7 +450,7 @@
   "macHostLidAwake": "合盖保持唤醒",
   "macHostLidAwakeHint": "在远程 MDP 会话期间阻止合盖的 MacBook 进入睡眠。",
   "macHostCurtain": "隐私黑屏幕布",
-  "macHostCurtainHint": "远程会话期间用黑色幕布遮盖物理显示器，同时不影响远程画面捕获。",
+  "macHostCurtainHint": "远程会话期间，Mac 自己的屏幕显示为黑色。在它的键盘上按 Esc 会锁定 Mac，输入密码即可在本机使用。",
   "macHostLockOnDisconnect": "断开时锁定 Mac",
   "macHostLockOnDisconnectHint": "最后一个远程会话断开时自动锁定这台 Mac（多设备接管时不会锁屏）。",
   "macHostAdaptiveFPS": "自适应帧率与静止清晰帧",

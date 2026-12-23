@@ -272,8 +272,8 @@ func TestConfigCompanionDefaultsAndNormalization(t *testing.T) {
 
 func TestConfigMacHostOptionsAndAdaptiveFPS(t *testing.T) {
 	def := DefaultConfig()
-	if def.MacHostCurtain || def.MacHostLockOnDisconnect || def.MacHostLidAwake || def.MacHostLaunchAtLogin {
-		t.Fatalf("expected new MacHost boolean options to default to false, got %+v", def)
+	if def.MacHostCurtain != nil || !def.EffectiveMacHostCurtain() || def.MacHostLockOnDisconnect || def.MacHostLidAwake || def.MacHostLaunchAtLogin {
+		t.Fatalf("expected the curtain on and the other new MacHost options off, got %+v", def)
 	}
 	if def.MacHostAdaptiveFPS != nil {
 		t.Fatalf("expected DefaultConfig().MacHostAdaptiveFPS == nil, got %v", *def.MacHostAdaptiveFPS)
@@ -312,8 +312,8 @@ func TestConfigMacHostOptionsAndAdaptiveFPS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig(legacy): %v", err)
 	}
-	if legacy.MacHostCurtain || legacy.MacHostLockOnDisconnect || legacy.MacHostLidAwake || legacy.MacHostLaunchAtLogin {
-		t.Fatalf("legacy config should default new booleans to false: %+v", legacy)
+	if !legacy.EffectiveMacHostCurtain() || legacy.MacHostLockOnDisconnect || legacy.MacHostLidAwake || legacy.MacHostLaunchAtLogin {
+		t.Fatalf("legacy config should turn on the curtain only: %+v", legacy)
 	}
 	if legacy.MacHostAdaptiveFPS != nil || !legacy.EffectiveMacHostAdaptiveFPS() {
 		t.Fatalf("legacy config should default AdaptiveFPS to nil/true")
@@ -322,7 +322,7 @@ func TestConfigMacHostOptionsAndAdaptiveFPS(t *testing.T) {
 	// Explicit false for MacHostAdaptiveFPS and true for new booleans round-trip accurately.
 	off := false
 	c := DefaultConfig()
-	c.MacHostCurtain = true
+	c.MacHostCurtain = &off
 	c.MacHostLockOnDisconnect = true
 	c.MacHostLidAwake = true
 	c.MacHostLaunchAtLogin = true
@@ -335,7 +335,7 @@ func TestConfigMacHostOptionsAndAdaptiveFPS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig(custom): %v", err)
 	}
-	if !got.MacHostCurtain || !got.MacHostLockOnDisconnect || !got.MacHostLidAwake || !got.MacHostLaunchAtLogin {
+	if got.EffectiveMacHostCurtain() || !got.MacHostLockOnDisconnect || !got.MacHostLidAwake || !got.MacHostLaunchAtLogin {
 		t.Fatalf("custom MacHost booleans did not persist: %+v", got)
 	}
 	if got.MacHostAdaptiveFPS == nil || *got.MacHostAdaptiveFPS || got.EffectiveMacHostAdaptiveFPS() {

@@ -120,7 +120,7 @@ type Config struct {
 	MacHostFPS              int    // 60 or 120
 	MacHostVirtualDisplay   bool   // create virtual display (default true)
 	MacHostAudio            bool   // stream system audio (default true)
-	MacHostCurtain          bool   `json:",omitempty"` // cover physical Mac displays during remote MDP session
+	MacHostCurtain          *bool  `json:",omitempty"` // cover physical Mac displays during remote MDP session; nil means true
 	MacHostLockOnDisconnect bool   `json:",omitempty"` // lock Mac automatically when MDP session disconnects
 	MacHostLidAwake         bool   `json:",omitempty"` // keep clamshell MacBook awake during MDP session (power helper)
 	MacHostLaunchAtLogin    bool   `json:",omitempty"` // register LaunchAgent for login start & crash keepalive
@@ -292,6 +292,13 @@ func (c *Config) EffectiveMacHostAdaptiveFPS() bool {
 		return true
 	}
 	return *c.MacHostAdaptiveFPS
+}
+
+// EffectiveMacHostCurtain reports whether the Mac's own displays are covered
+// during a session. On unless switched off: a remote session must not show
+// what happens to whoever is near the Mac.
+func (c *Config) EffectiveMacHostCurtain() bool {
+	return c.MacHostCurtain == nil || *c.MacHostCurtain
 }
 
 // Scalings are the ways the remote screen fits the window.

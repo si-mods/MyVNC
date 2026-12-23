@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Darwin
@@ -381,8 +382,14 @@ if options.stdinEOF {
 
 // A real run loop, not dispatchMain(): CoreGraphics delivers display changes
 // through it. Without them this process keeps a stale display list and cannot
-// arrange the virtual display of a later session. The port keeps it running.
+// arrange the virtual display of a later session. And the run loop of an
+// application: without its events AppKit misses the display changes too, and the
+// privacy curtain stays where a display was. The port keeps the loop running.
 RunLoop.main.add(NSMachPort(), forMode: .common)
+if CGSessionCopyCurrentDictionary() != nil {
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    NSApplication.shared.run()
+}
 while true {
     RunLoop.main.run()
 }

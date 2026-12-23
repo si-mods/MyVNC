@@ -132,6 +132,7 @@ type macHostCtrl struct {
 	ardConflict        bool
 	lidAwakeActive     bool
 	adaptiveFPS        bool
+	curtain            bool
 	oneTimeCode        string
 	oneTimeExpiresAt   time.Time
 	pairingLockedOut   bool
@@ -153,6 +154,7 @@ func newMacHostCtrl(supported bool, port int) *macHostCtrl {
 		installAgent:   installMacHostLaunchAgent,
 		uninstallAgent: uninstallMacHostLaunchAgent,
 		adaptiveFPS:    true,
+		curtain:        true,
 		portText:       strconv.Itoa(port),
 	}
 }
@@ -641,7 +643,7 @@ func (a *app) startMacHost() {
 		FPS:              a.cfg.EffectiveMacHostFPS(),
 		VirtualDisplay:   a.cfg.MacHostVirtualDisplay,
 		Audio:            a.cfg.MacHostAudio,
-		Curtain:          a.cfg.MacHostCurtain,
+		Curtain:          a.cfg.EffectiveMacHostCurtain(),
 		LockOnDisconnect: a.cfg.MacHostLockOnDisconnect,
 		LidAwake:         a.cfg.MacHostLidAwake,
 		AdaptiveFPS:      a.cfg.EffectiveMacHostAdaptiveFPS(),
@@ -1132,7 +1134,11 @@ func (a *app) macHostView(k *colors) {
 
 	a.settingSwitch(k, locales.MacHostLaunchAtLogin(), locales.MacHostLaunchAtLoginHint(), &a.cfg.MacHostLaunchAtLogin, a.toggleMacHostLaunchAtLogin)
 	a.settingSwitch(k, locales.MacHostLidAwake(), locales.MacHostLidAwakeHint(), &a.cfg.MacHostLidAwake, a.restartMacHostIfRunning)
-	a.settingSwitch(k, locales.MacHostCurtain(), locales.MacHostCurtainHint(), &a.cfg.MacHostCurtain, a.restartMacHostIfRunning)
+	a.settingSwitch(k, locales.MacHostCurtain(), locales.MacHostCurtainHint(), &a.mh.curtain, func() {
+		v := a.mh.curtain
+		a.cfg.MacHostCurtain = &v
+		a.restartMacHostIfRunning()
+	})
 	a.settingSwitch(k, locales.MacHostLockOnDisconnect(), locales.MacHostLockOnDisconnectHint(), &a.cfg.MacHostLockOnDisconnect, a.restartMacHostIfRunning)
 	a.settingSwitch(k, locales.MacHostAdaptiveFPS(), locales.MacHostAdaptiveFPSHint(), &a.mh.adaptiveFPS, func() {
 		v := a.mh.adaptiveFPS

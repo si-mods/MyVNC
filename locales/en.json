@@ -855,7 +855,7 @@
   "@macHostLidAwakeHint": { "description": "Hint under the Keep awake with lid closed toggle." },
   "macHostCurtain": "Privacy curtain",
   "@macHostCurtain": { "description": "Toggle to cover physical Mac displays with a black curtain during remote MDP sessions." },
-  "macHostCurtainHint": "Cover physical displays with a black curtain during remote sessions while keeping capture clear.",
+  "macHostCurtainHint": "During a remote session, the Mac's own displays are black. Esc on its keyboard locks the Mac, for you to sign in there.",
   "@macHostCurtainHint": { "description": "Hint under the Privacy curtain toggle." },
   "macHostLockOnDisconnect": "Lock Mac on disconnect",
   "@macHostLockOnDisconnect": { "description": "Toggle to lock the Mac screen automatically when the final remote MDP session disconnects." },

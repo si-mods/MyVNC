@@ -789,8 +789,7 @@ final class MyVNCHostTests: XCTestCase {
             func activeDisplays() -> [CurtainDisplayDescriptor] { [] }
             func makeCurtainWindow(
                 for display: CurtainDisplayDescriptor,
-                message: String,
-                onEscapeUnlock: (() -> Void)?
+                message: String
             ) -> CurtainWindowHandle? { nil }
         }
 

@@ -7,6 +7,8 @@ from it and fails when the file exists but has no section for the version in `my
 
 - Closing MyVNC on a shared Mac no longer cuts off the devices connected to it. While the Mac Companion Host is on, the close button, Command-W and Command-Q only put the window away: sharing goes on, and an icon in the menu bar shows the address and brings the window back. "Quit and Stop Sharing" in its menu ends it. Without sharing, MyVNC quits as before.
 - "Launch at login & keep running" starts MyVNC in the menu bar, without its window. Turning it on no longer starts a second MyVNC, which failed on the port in use and switched sharing off, and turning it off no longer ends a MyVNC started at login.
+- The Mac's own displays are black during an MDP session, so nobody near the Mac sees what you do. This privacy curtain was off unless switched on in Settings → Share This Mac, and even when on it could miss the display: once the virtual display took its place on the desktop, the curtain stayed behind on the wrong one. Now it is on by default, and follows every display that moves or is plugged in.
+- Esc on the Mac's keyboard locks the Mac instead of opening the desktop to whoever is there; signing in at the Mac takes the curtain away. Esc pressed in the remote session no longer counts. With "Lock Mac on disconnect", the curtain now stays until the Mac is locked. Update MyVNC on the Mac.
 
 ## 0.10.6
 
