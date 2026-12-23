@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/rfb"
 	"github.com/si-mods/MyVNC/viewer"
@@ -42,6 +43,10 @@ type conn struct {
 	xf      *viewer.Transfers // file transfers; used under mu
 	xfCh    chan struct{}     // a token when a transfer changed
 	refused int               // SetDesktopSize refusals
+	mdp     bool              // a Mac Companion session
+	clipSet bool              // clip holds the server's text; under mu
+	noInput bool              // the Mac host lacks the permission to inject input; under mu
+	laidAt  image.Point       // the size of the last display answer; under mu
 
 	fm    sync.Mutex
 	snap  *image.RGBA // the whole framebuffer, copied from the read goroutine
@@ -144,8 +149,8 @@ func (c *conn) changeDisplay(w, h int, need bool, ask func()) (rw, rh int, state
 	c.gm.Unlock()
 	rw, rh, state = c.changeDisplayWait(w, h, need, ask)
 	d := inputReady
-	if state == refusedSize || state == ended {
-		d = 0 // nothing was laid out
+	if c.mdp || state == refusedSize || state == ended {
+		d = 0 // the Mac Companion injects input itself; or nothing was laid out
 	}
 	time.AfterFunc(d, func() { close(g) })
 	return rw, rh, state
@@ -207,12 +212,41 @@ wait:
 			break
 		}
 	}
-	if need {
+	if c.mdp {
+		// The answer comes before the new video, and pictures of the old
+		// size may still follow it.
+		c.waitSize(settleCap)
+		since = time.Time{}
+	} else if need {
 		since = time.Now() // what came before the answer was not the painting
 	}
 	c.settle(since)
 	rw, rh = c.size()
 	return rw, rh, laid
+}
+
+// waitSize waits, at most d, for a picture of the size the Mac answered.
+func (c *conn) waitSize(d time.Duration) {
+	end := time.NewTimer(d)
+	defer end.Stop()
+	c.mu.Lock()
+	want := c.laidAt
+	c.mu.Unlock()
+	for {
+		c.fm.Lock()
+		ok, tick := c.snap != nil && c.snap.Rect.Size() == want, c.tick
+		c.fm.Unlock()
+		if ok {
+			return
+		}
+		select {
+		case <-tick:
+		case <-c.done:
+			return
+		case <-end.C:
+			return
+		}
+	}
 }
 
 // settle waits for an update after since and then settleWait without one,
@@ -393,27 +427,39 @@ func dial(addr, user, pass string, types []uint32, log *slog.Logger) (*conn, err
 		cancel()
 		return nil, err
 	}
-	c.s = s
 	s.OnFrame = c.onFrame
+	c.run(s)
+	return c, nil
+}
+
+// run takes the session's callbacks and starts its read loop.
+func (c *conn) run(s *viewer.Session) {
+	c.s = s
 	s.OnName = func(n string) { c.name = n }
 	s.OnClipboard = func(t string) {
-		c.clip = t
+		c.clip, c.clipSet = t, true
 		select {
 		case c.clipCh <- struct{}{}:
 		default:
 		}
 	}
-	s.OnDisplayLaid = func(int, int) {
+	s.OnDisplayLaid = func(w, h int) {
+		c.mu.Lock() // not posted: it runs on the read goroutine
+		c.laidAt = image.Pt(w, h)
+		c.mu.Unlock()
 		select {
 		case c.laidCh <- struct{}{}:
 		default:
 		}
 	}
 	s.OnResizeRefused = func() { c.refused++ }
+	// The Mac Companion gathers windows at each connect, and its answer
+	// says whether it has the Accessibility permission, which input needs
+	// too: without it the Mac drops input without a word.
+	s.OnGatherResult = func(r companion.GatherResult) { c.noInput = r.Status == companion.GatherNoPermission }
 	go func() {
 		c.err = s.Run()
 		close(c.done)
-		cancel()
+		c.cancel()
 	}()
-	return c, nil
 }

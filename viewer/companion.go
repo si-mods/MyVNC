@@ -28,6 +28,17 @@ const defaultCompanionCaps = companion.CapH264 |
 // HMAC-SHA256 authentication and returns a Session backed by it.
 // post runs UI-thread callbacks.
 func ConnectCompanion(ctx context.Context, addr string, opt companion.Options, dec mf.Mode, post func(func())) (*Session, error) {
+	return connectCompanion(ctx, addr, opt, dec, post, nil)
+}
+
+// ConnectCompanionHeadless is ConnectCompanion without a window or sound:
+// onFrame is the Session's OnFrame and gets each picture, on the decoding
+// goroutine. post must run its function at once.
+func ConnectCompanionHeadless(ctx context.Context, addr string, opt companion.Options, dec mf.Mode, post func(func()), onFrame func(*image.RGBA, []image.Rectangle)) (*Session, error) {
+	return connectCompanion(ctx, addr, opt, dec, post, onFrame)
+}
+
+func connectCompanion(ctx context.Context, addr string, opt companion.Options, dec mf.Mode, post func(func()), onFrame func(*image.RGBA, []image.Rectangle)) (*Session, error) {
 	if opt.Caps == 0 {
 		opt.Caps = defaultCompanionCaps
 	}
@@ -42,15 +53,18 @@ func ConnectCompanion(ctx context.Context, addr string, opt companion.Options, d
 	// Keep the video pipe uncapped at 120 Hz so minor network jitter does not
 	// cause fpsThrottled/allowShow to drop alternate frames.
 	pipeMaxFPS := 0
-	if targetFPS < 120 {
+	// Without a window every picture counts: the last one before the screen
+	// stops must not fall to the cap.
+	if targetFPS < 120 && onFrame == nil {
 		pipeMaxFPS = targetFPS
 	}
 
 	s := &Session{
-		post: post,
-		free: make(chan struct{}, 1),
-		wake: make(chan struct{}, 1),
-		done: make(chan struct{}),
+		post:    post,
+		free:    make(chan struct{}, 1),
+		wake:    make(chan struct{}, 1),
+		done:    make(chan struct{}),
+		OnFrame: onFrame,
 	}
 	s.free <- struct{}{}
 	s.n.encoding.Store(-1)
@@ -68,7 +82,7 @@ func ConnectCompanion(ctx context.Context, addr string, opt companion.Options, d
 		showShared: s.ShowMediaShared,
 		showNV12:   s.ShowMediaYUV,
 		showAYUV:   s.ShowMediaAYUV,
-		rotated:    func() bool { return s.rotation.Load() != 0 },
+		rotated:    func() bool { return onFrame != nil || s.rotation.Load() != 0 }, // as RGBA
 	}, func(err error) {
 		if s.post != nil {
 			s.post(func() {
@@ -267,7 +281,7 @@ func (s *Session) companionFeedback(now time.Time, f companion.VideoFrame) {
 }
 
 func (s *Session) onCompanionAudio(f companion.AudioFrame) {
-	if f.Format != 0 && f.Format != companion.AudioPCM16LE {
+	if s.OnFrame != nil || f.Format != 0 && f.Format != companion.AudioPCM16LE {
 		return
 	}
 	rate := int(f.SampleRate)
@@ -323,6 +337,9 @@ func (s *Session) onCompanionDisplayChanged(d companion.DisplayChanged) {
 	s.compVirtual.Store(d.Virtual)
 	if d.PixelW > 0 && d.PixelH > 0 {
 		s.fbSize.Store(int64(d.PixelW)<<32 | int64(d.PixelH))
+	}
+	if s.OnFrame != nil {
+		s.DisplayLaid(int(d.PixelW), int(d.PixelH))
 	}
 	if s.post != nil {
 		s.post(func() {})

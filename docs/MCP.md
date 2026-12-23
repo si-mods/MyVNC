@@ -3,8 +3,8 @@
 `MyVNC.exe --mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio.
 It is the primary way for an agent to operate a Mac or VNC desktop: the
 picture, mouse and keyboard, clipboard and file transfer. It holds one
-long-lived session (Standard mode, no video decoding) and
-serves screenshots straight from the latest framebuffer, so a screenshot
+long-lived session (Standard mode without video decoding, or the decoded
+video of MyVNC's own Mac Companion protocol, MDP) and serves screenshots straight from the latest framebuffer, so a screenshot
 costs no network round trip.
 
 It is the same `MyVNC.exe` as the app, so it updates itself with the app
@@ -41,6 +41,7 @@ already open stays open until `disconnect`.
 | Variable | Meaning |
 | --- | --- |
 | `MYVNC_MCP_PASSWORD` | The server password. The only way to give it: it is never a tool argument and never logged. |
+| `MYVNC_MCP_PAIRING_CODE` | The pairing code of a Mac Companion, for `protocol: "mdp"`: on the Mac, Settings -> Share This Mac. As the password: the environment only, never logged. The password is never sent to a Mac Companion, nor the code to a VNC server. |
 | `MYVNC_MCP_READONLY=1` | `click`, `move`, `drag`, `scroll`, `type_text`, `key`, `clipboard_set`, `set_display`, `upload` and `download` return an error. `connect`, `screenshot`, `status` and `clipboard_get` still work. |
 | `MYVNC_MCP_FILES_DIR` | The one local directory file transfer may read and write. Unset: `upload` and `download` return `files_disabled`. |
 | `MYVNC_MCP_MAX_FILE_MB` | Size cap of one transfer, default 256. |
@@ -72,7 +73,7 @@ a point (px, py) of the image is framebuffer `region origin + (px, py) / scale`.
 
 | Tool | Arguments |
 | --- | --- |
-| `connect` | `host`, `port` (5900), `user`, `security` (`auto`, `ard`, `vnc`, `none`, `secure`), `virtual_display` (default true) |
+| `connect` | `host`, `protocol` (`vnc`, default, or `mdp`), `port` (5900; 5910 for `mdp`), `cert_sha256` (`mdp`), `user`, `security` (`auto`, `ard`, `vnc`, `none`, `secure`), `virtual_display` (default true) |
 | `disconnect` | |
 | `status` | |
 | `screenshot` | `scale` (0 to 1, default 0.5), `region` `{x,y,w,h}`, `format` (`jpeg` q70, default, or `png`) |
@@ -127,6 +128,36 @@ there after `disconnect`. Do not run the agent on a Mac while a person is
 working on it unless you use one of the options above. Modifiers for `key` are `ctrl`, `alt` (Option), `shift`
 and `cmd` (Command); a Mac reads Super as Command.
 
+## Mac Companion (MDP)
+
+`connect` with `protocol: "mdp"` connects to a Mac on which MyVNC shares the
+screen (Settings -> Share This Mac). The tools and coordinates are the same;
+these things differ:
+
+- **Picture.** Screenshots show the decoded video (HEVC or H.264), as the
+  MyVNC window would, at up to 30 pictures a second. So they carry the
+  codec's artifacts at the current bitrate. `status` names the codec in
+  `video`. There is no sound.
+- **Display.** The Mac always makes a virtual display, 1920x1080 at density 1
+  until `set_display` changes it. `virtual_display: false` is refused.
+  This also happens in read-only mode. `connect` waits up to 20 s for the
+  first picture.
+- **Takeover.** The Mac serves one viewer: `connect` ends the session of
+  another MDP viewer, and a viewer that connects later ends this one.
+- **Certificate.** The Mac's certificate is self-signed and is checked, never
+  accepted silently. It must be the one trusted for that address in the
+  MyVNC window ("always"), or match `cert_sha256`. Otherwise `connect`
+  fails with `certificate_unknown` and the fingerprint, or with
+  `certificate_mismatch`. An agent should ask the user to confirm the
+  fingerprint before passing it. The server remembers nothing itself.
+- **Input** needs no wait after a display change, but MyVNC on the Mac needs
+  the Accessibility permission. Without it macOS drops the events, so
+  `connect` warns and the input tools return `input_blocked`.
+- **Clipboard.** The Mac sends each new text by itself; `clipboard_get`
+  returns the last one at once, `stale` if none came since `connect`.
+- **Files.** `upload` and `download` return `not_supported`.
+- A locked Mac can refuse with `screen_locked`.
+
 ## File transfer
 
 `upload` and `download` need a Mac (ARD) session with encryption up;
@@ -154,8 +185,8 @@ A screenshot taken right after input may still show the old screen; the
 ## Security
 
 - stdio only: the process opens no listening socket.
-- The password comes from the environment only.
-- Server host keys and certificates are not pinned: a first RSA-AES key is
+- The password and the pairing code come from the environment only.
+- Except for a Mac Companion (see above), server host keys and certificates are not pinned: a first RSA-AES key is
   accepted and a certificate that fails system verification is refused. Use
   it on a network you trust, or `security: "secure"` to refuse unencrypted
   security types.

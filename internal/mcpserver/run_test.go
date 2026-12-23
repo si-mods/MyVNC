@@ -17,14 +17,14 @@ import (
 
 func TestRunHelpAndArgs(t *testing.T) {
 	var out, errw bytes.Buffer
-	if code := Run([]string{"--help"}, strings.NewReader(""), &out, &errw, on); code != 0 || !strings.Contains(out.String(), "MYVNC_MCP_PASSWORD") {
+	if code := Run([]string{"--help"}, strings.NewReader(""), &out, &errw, on, nil); code != 0 || !strings.Contains(out.String(), "MYVNC_MCP_PASSWORD") {
 		t.Errorf("--help: code %d, out %q", code, out.String())
 	}
 	out.Reset()
-	if code := Run([]string{"--bogus"}, strings.NewReader(""), &out, &errw, on); code != 2 || out.Len() != 0 {
+	if code := Run([]string{"--bogus"}, strings.NewReader(""), &out, &errw, on, nil); code != 2 || out.Len() != 0 {
 		t.Errorf("--bogus: code %d, stdout %q", code, out.String())
 	}
-	if code := Run([]string{"host"}, strings.NewReader(""), &out, &errw, on); code != 2 || out.Len() != 0 {
+	if code := Run([]string{"host"}, strings.NewReader(""), &out, &errw, on, nil); code != 2 || out.Len() != 0 {
 		t.Errorf("stray argument: code %d, stdout %q", code, out.String())
 	}
 }
@@ -35,7 +35,7 @@ func TestRunServes(t *testing.T) {
 	sr, cw := io.Pipe() // client -> server
 	var errw bytes.Buffer
 	done := make(chan int, 1)
-	go func() { done <- Run(nil, sr, sw, &errw, on); sw.Close() }()
+	go func() { done <- Run(nil, sr, sw, &errw, on, nil); sw.Close() }()
 
 	ctx := context.Background()
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, &mcp.IOTransport{Reader: cr, Writer: cw}, nil)
@@ -64,12 +64,12 @@ func on() error { return nil }
 func TestRunOffExits(t *testing.T) {
 	for name, gate := range map[string]func() error{"nil": nil, "off": func() error { return errOff }} {
 		var out, errw bytes.Buffer
-		if code := Run(nil, strings.NewReader(""), &out, &errw, gate); code == 0 || out.Len() != 0 || strings.TrimSpace(errw.String()) != OffMessage {
+		if code := Run(nil, strings.NewReader(""), &out, &errw, gate, nil); code == 0 || out.Len() != 0 || strings.TrimSpace(errw.String()) != OffMessage {
 			t.Errorf("%s: code %d, stdout %q, stderr %q", name, code, out.String(), errw.String())
 		}
 	}
 	var out, errw bytes.Buffer
-	if code := Run([]string{"--help"}, strings.NewReader(""), &out, &errw, nil); code != 0 || !strings.Contains(out.String(), "Settings -> Agent (MCP)") {
+	if code := Run([]string{"--help"}, strings.NewReader(""), &out, &errw, nil, nil); code != 0 || !strings.Contains(out.String(), "Settings -> Agent (MCP)") {
 		t.Errorf("--help when off: code %d, out %q", code, out.String())
 	}
 }

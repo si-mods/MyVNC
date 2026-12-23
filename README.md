@@ -80,7 +80,8 @@ platforms; RDP is Windows-only.
   way), `rdp://` is Remote Desktop; anything else is refused before dialling.
   TigerVNC-compatible options and `.tigervnc` files are supported
   (`MyVNC.exe -h` for the list).
-- AI agents: `MyVNC.exe --mcp` runs an MCP server on stdio, with no window
+- AI agents: `MyVNC.exe --mcp` runs an MCP server on stdio, with no window,
+  for VNC, Mac Screen Sharing (ARD) and MDP
   ([docs/MCP.md](docs/MCP.md)); off until you turn it on in Settings.
 - In-session: overlay panel for stats and video settings;
   Ctrl+Alt+Del sends Ctrl+Alt+Del; right-click a home card to remove it.

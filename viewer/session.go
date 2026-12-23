@@ -772,6 +772,12 @@ func (s *Session) showMedia(img *image.RGBA, mode string, dec mf.Info) bool {
 	s.mediaShown.Store(true)
 	s.n.mediaShown.Add(1)
 	s.framePoster()(func() {
+		if s.OnFrame != nil {
+			s.OnFrame(img, []image.Rectangle{img.Rect})
+			s.Media, s.MediaDecoder = mode, dec
+			s.free <- struct{}{}
+			return
+		}
 		prevW, prevH, prevMedia, prevDec := s.w, s.h, s.Media, s.MediaDecoder
 		s.present(img) // also sets the shown size, rotated or not
 		s.Media, s.MediaDecoder = mode, dec
