@@ -23,7 +23,8 @@ import (
 type agent struct {
 	readonly bool
 	log      *slog.Logger
-	enabled  func() error // nil in tests: on
+	enabled  func() error       // nil in tests: on
+	known    *viewer.KnownHosts // the window's; nil trusts nothing
 
 	cmu sync.Mutex // serialises connect and disconnect
 	mu  sync.Mutex
@@ -67,10 +68,24 @@ func (a *agent) input(ctx context.Context, tool string) (*conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	switch tool {
+	case "click", "move", "drag", "scroll", "type_text", "key":
+		if c.inputBlocked() {
+			return nil, errors.New("input_blocked: " + noInputNote)
+		}
+	}
 	if err := c.waitInput(ctx); err != nil { // never report ok for input the Mac would drop
 		return nil, err
 	}
 	return c, nil
+}
+
+const noInputNote = "MyVNC on the Mac has no Accessibility permission; allow it there in System Settings -> Privacy & Security -> Accessibility, then connect again"
+
+func (c *conn) inputBlocked() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.noInput
 }
 
 // point checks that x, y is a framebuffer pixel.
@@ -84,10 +99,11 @@ func point(c *conn, x, y int) error {
 
 func newServer(a *agent) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "myvnc-mcp", Version: "1"}, &mcp.ServerOptions{
-		Instructions: "Operates a remote desktop (Mac ARD or VNC). Call connect, then screenshot. " +
+		Instructions: "Operates a remote desktop (Mac ARD, MyVNC's Mac Companion or VNC). Call connect, then screenshot. " +
 			"All coordinates are framebuffer pixels; the screenshot text gives the framebuffer size and the scale.",
 	})
-	mcp.AddTool(s, &mcp.Tool{Name: "connect", Description: "Connect to a VNC or Mac Screen Sharing (ARD) server, replacing any current session. " +
+	mcp.AddTool(s, &mcp.Tool{Name: "connect", Description: "Connect to a VNC or Mac Screen Sharing (ARD) server, or with protocol mdp to MyVNC's Mac Companion, replacing any current session. " +
+		"mdp shows the Mac's own virtual display as decoded video, reads the pairing code from MYVNC_MCP_PAIRING_CODE only, checks the Mac's certificate, and takes the Mac over from any other MDP viewer; the rest of this text is about VNC and ARD. " +
 		"The password is read from the environment variable MYVNC_MCP_PASSWORD only. On an ARD server it also asks for a virtual display " +
 		"(1920x1080), a separate screen for your pictures, and waits up to 20 s for the Mac to draw it (a warning line says if it has not) and a few seconds more until the Mac accepts input, so connect returns when input works. " +
 		"The default virtual display is the recommended mode: virtual_display:false mirrors the main display, which is unreliable on macOS 27 (only the menu bar may update, the desktop stays black). " +
@@ -111,7 +127,7 @@ func newServer(a *agent) *mcp.Server {
 	mcp.AddTool(s, &mcp.Tool{Name: "key", Description: "Press a key or combo, modifiers joined by +: \"Return\", \"ctrl+alt+Delete\", \"cmd+space\", \"shift+Tab\", \"F5\". " +
 		"Modifiers: ctrl, alt (Option), shift, cmd (Command, also super/win/meta). Keys: a single character, Return, Escape, Tab, space, BackSpace, Delete, Home, End, PageUp, PageDown, Up, Down, Left, Right, F1-F24; \"plus\" is +." +
 		" Acts on the Mac's shared global pointer and keyboard: it moves the real cursor and is shared with anyone at the Mac."}, a.key)
-	mcp.AddTool(s, &mcp.Tool{Name: "clipboard_get", Description: "The remote clipboard text. If the server does not send it within 1 s, the last text seen (possibly empty) is returned and marked stale."}, a.clipboardGet)
+	mcp.AddTool(s, &mcp.Tool{Name: "clipboard_get", Description: "The remote clipboard text. If the server does not send it within 1 s, the last text seen (possibly empty) is returned and marked stale. On mdp it is the last text the Mac sent, stale if none came since connect."}, a.clipboardGet)
 	mcp.AddTool(s, &mcp.Tool{Name: "clipboard_set", Description: "Set the remote clipboard text; paste it with key cmd+v or ctrl+v."}, a.clipboardSet)
 	mcp.AddTool(s, &mcp.Tool{Name: "upload", Description: "Send a file or folder to the Mac (ARD only). local_path is relative to the one local directory MYVNC_MCP_FILES_DIR (files_disabled if unset); " +
 		"remote_dir is an absolute folder on the Mac, default the user's Downloads. A name the Mac already has is stored as \"name 2.ext\"; the result lists the final remote paths. Limited by MYVNC_MCP_MAX_FILE_MB. Disabled in read-only mode."}, a.upload)
@@ -124,10 +140,12 @@ func newServer(a *agent) *mcp.Server {
 
 type connectIn struct {
 	Host     string `json:"host" jsonschema:"server host name or address"`
-	Port     int    `json:"port,omitempty" jsonschema:"TCP port, default 5900"`
+	Protocol string `json:"protocol,omitempty" jsonschema:"vnc (default; VNC and Mac Screen Sharing) or mdp (MyVNC's Mac Companion)"`
+	Port     int    `json:"port,omitempty" jsonschema:"TCP port, default 5900, or 5910 for mdp"`
 	User     string `json:"user,omitempty" jsonschema:"user name; Mac ARD needs one"`
 	Security string `json:"security,omitempty" jsonschema:"auto (default), ard, vnc, none or secure (no unencrypted types)"`
-	Virtual  *bool  `json:"virtual_display,omitempty" jsonschema:"on ARD, ask for a virtual display; default true"`
+	Virtual  *bool  `json:"virtual_display,omitempty" jsonschema:"on ARD, ask for a virtual display; default true; mdp always has one"`
+	CertPin  string `json:"cert_sha256,omitempty" jsonschema:"mdp: SHA-256 fingerprint of the Mac's certificate, when it was not trusted in the MyVNC window; confirm it with the user first"`
 }
 
 func (a *agent) connect(ctx context.Context, _ *mcp.CallToolRequest, in connectIn) (*mcp.CallToolResult, any, error) {
@@ -137,8 +155,22 @@ func (a *agent) connect(ctx context.Context, _ *mcp.CallToolRequest, in connectI
 	if in.Host == "" {
 		return nil, nil, errors.New("invalid_argument: host is required")
 	}
+	mdp := in.Protocol == "mdp"
+	switch {
+	case !mdp && in.Protocol != "" && in.Protocol != "vnc":
+		return nil, nil, errors.New("invalid_argument: protocol must be vnc or mdp")
+	case mdp && (in.User != "" || in.Security != ""):
+		return nil, nil, errors.New("invalid_argument: user and security do not apply to mdp")
+	case mdp && in.Virtual != nil && !*in.Virtual:
+		return nil, nil, errors.New("invalid_argument: mdp always shows a virtual display")
+	case !mdp && in.CertPin != "":
+		return nil, nil, errors.New("invalid_argument: cert_sha256 is for mdp only")
+	}
 	if in.Port == 0 {
 		in.Port = 5900
+		if mdp {
+			in.Port = mdpPort
+		}
 	}
 	if in.Port < 1 || in.Port > 65535 {
 		return nil, nil, errors.New("invalid_argument: port out of range")
@@ -157,8 +189,12 @@ func (a *agent) connect(ctx context.Context, _ *mcp.CallToolRequest, in connectI
 		old.close()
 	}
 	addr := viewer.Target{Host: in.Host, Port: in.Port}.Addr()
-	c, err := dial(addr, in.User, os.Getenv("MYVNC_MCP_PASSWORD"), types, a.log)
-	if err != nil {
+	var c *conn
+	if mdp {
+		if c, err = dialMDP(addr, os.Getenv("MYVNC_MCP_PAIRING_CODE"), 1920, 1080, trustCert(a.known, addr, in.CertPin), a.log); err != nil {
+			return nil, nil, err
+		}
+	} else if c, err = dial(addr, in.User, os.Getenv("MYVNC_MCP_PASSWORD"), types, a.log); err != nil {
 		return nil, nil, fmt.Errorf("connect_failed: %v", err)
 	}
 	ok := false
@@ -167,10 +203,20 @@ func (a *agent) connect(ctx context.Context, _ *mcp.CallToolRequest, in connectI
 			c.close()
 		}
 	}()
-	if err := c.waitFrame(frameWait); err != nil {
+	wait := frameWait
+	if mdp {
+		wait = layoutWait // the Mac makes its virtual display first
+	}
+	if err := c.waitFrame(wait); err != nil {
 		return nil, nil, err
 	}
 	note := ""
+	if mdp {
+		c.settle(time.Time{}) // windows move to the new display
+		if c.inputBlocked() {
+			note = "\nWARNING: input is blocked: " + noInputNote
+		}
+	}
 	if c.s.SecurityType() == rfb.SecTypeDH && (in.Virtual == nil || *in.Virtual) && !a.readonly {
 		_, _, st := c.setDisplay(1920, 1080, 1)
 		note = layoutNote(st)
@@ -183,8 +229,15 @@ func (a *agent) connect(ctx context.Context, _ *mcp.CallToolRequest, in connectI
 	a.cur = c
 	a.mu.Unlock()
 	w, h := c.size()
-	return text(fmt.Sprintf("connected: %dx%d, %s, encrypted=%v%s", w, h,
-		viewer.SecTypeName(c.s.SecurityType()), c.s.Encrypted(), note))
+	return text(fmt.Sprintf("connected: %dx%d, %s, encrypted=%v%s", w, h, c.security(), c.s.Encrypted(), note))
+}
+
+// security names how the session is secured.
+func (c *conn) security() string {
+	if c.mdp {
+		return c.s.SecurityKind()
+	}
+	return viewer.SecTypeName(c.s.SecurityType())
 }
 
 // layoutNote says how a virtual display request ended.
@@ -228,8 +281,11 @@ func (a *agent) status(context.Context, *mcp.CallToolRequest, none) (*mcp.CallTo
 	c.fm.Unlock()
 	st := map[string]any{
 		"connected": c.alive(), "width": w, "height": h, "server_name": name,
-		"encrypted": c.s.Encrypted(), "security": viewer.SecTypeName(c.s.SecurityType()),
+		"encrypted": c.s.Encrypted(), "security": c.security(),
 		"read_only": a.readonly,
+	}
+	if c.mdp {
+		c.do(func(s *viewer.Session) { st["video"] = s.Media })
 	}
 	if !at.IsZero() {
 		st["last_frame_age_ms"] = time.Since(at).Milliseconds()
@@ -570,6 +626,11 @@ func (a *agent) clipboardGet(ctx context.Context, _ *mcp.CallToolRequest, _ none
 	if err != nil {
 		return nil, nil, err
 	}
+	if c.mdp { // the Mac Companion sends each new text by itself
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return jsonText(map[string]any{"text": c.clip, "stale": !c.clipSet})
+	}
 	select { // forget a token from an older text
 	case <-c.clipCh:
 	default:
@@ -598,7 +659,12 @@ func (a *agent) clipboardSet(ctx context.Context, _ *mcp.CallToolRequest, in tex
 	if err != nil {
 		return nil, nil, err
 	}
-	c.do(func(s *viewer.Session) { s.SendClipboard(in.Text) })
+	c.do(func(s *viewer.Session) {
+		s.SendClipboard(in.Text)
+		if c.mdp {
+			c.clip, c.clipSet = in.Text, true // the Mac does not send it back
+		}
+	})
 	return text("ok")
 }
 

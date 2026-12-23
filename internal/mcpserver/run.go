@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // Package mcpserver is the MCP server of "MyVNC --mcp": it lets an AI agent
-// see and operate a Mac (ARD) or VNC desktop over stdio. out is the MCP
+// see and operate a Mac (ARD or MDP) or VNC desktop over stdio. out is the MCP
 // channel and carries nothing else; logs go to the error writer.
 package mcpserver
 
@@ -20,8 +20,8 @@ import (
 	"github.com/si-mods/MyVNC/viewer"
 )
 
-const usage = `MyVNC --mcp: an MCP server (stdio) for operating a Mac (ARD) or VNC desktop.
-It opens no window and no socket.
+const usage = `MyVNC --mcp: an MCP server (stdio) for operating a Mac (ARD or
+MyVNC's Mac Companion, MDP) or VNC desktop. It opens no window and no socket.
 
 Usage: MyVNC --mcp [--help]
 
@@ -33,6 +33,8 @@ Add it to Claude Code with: claude mcp add myvnc -- "<install dir>\MyVNC.exe" --
 Environment:
   MYVNC_MCP_PASSWORD   password for the server; the only way to give it
                        (never a tool argument, never logged)
+  MYVNC_MCP_PAIRING_CODE pairing code of a Mac Companion, for connect with
+                       protocol mdp; given and kept in the same way
   MYVNC_MCP_READONLY=1 turn off click, move, drag, scroll, type_text, key,
                        clipboard_set, set_display, upload and download;
                        screenshot, status and clipboard_get still work
@@ -53,7 +55,9 @@ see docs/MCP.md.
 //
 // enabled says whether the user has turned MCP on (see ConfigGate); it is
 // checked before serving and again at each connect. A nil enabled is off.
-func Run(args []string, in io.Reader, out, errw io.Writer, enabled func() error) int {
+// dir gives the user-data directory, whose known_hosts.json has the
+// certificates the user trusts; nil trusts none.
+func Run(args []string, in io.Reader, out, errw io.Writer, enabled func() error, dir func() (string, error)) int {
 	fs := flag.NewFlagSet("MyVNC --mcp", flag.ContinueOnError)
 	fs.SetOutput(errw)
 	fs.Usage = func() {}
@@ -78,6 +82,11 @@ func Run(args []string, in io.Reader, out, errw io.Writer, enabled func() error)
 	}
 	log := slog.New(slog.NewTextHandler(errw, nil))
 	a := &agent{readonly: os.Getenv("MYVNC_MCP_READONLY") == "1", log: log, enabled: enabled}
+	if dir != nil {
+		if d, err := dir(); err == nil {
+			a.known = &viewer.KnownHosts{Path: filepath.Join(d, "known_hosts.json")}
+		}
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	err := newServer(a).Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopCloser{out}})
