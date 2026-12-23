@@ -92,6 +92,8 @@ private final class ClientSession {
     var pendingPipelineOp: PipelineOp?
     var pipelineTask: Task<Void, Never>?
     var bitrateController = BitrateController()
+    let sendGate = SendGate()
+    var lastCongestionLog = -TimeInterval.infinity // capture queue only
     var pacer: AdaptiveFramePacer?
     var pacerTimer: DispatchSourceTimer?
     var lastClipboardChangeCount: Int = NSPasteboard.general.changeCount
@@ -705,7 +707,7 @@ public final class CompanionServer {
                 send(Pong(timestampNs: ping.timestampNs), on: session)
 
             case .pong:
-                break
+                session.sendGate.answered(try Pong.decodePayload(frame.payload).timestampNs)
 
             case .configureDisplay:
                 guard state == .authenticated else { return }
@@ -758,8 +760,12 @@ public final class CompanionServer {
             case .feedback:
                 guard state == .authenticated else { return }
                 let fb = try Feedback.decodePayload(frame.payload)
+                let oldBitrate = session.bitrateController.currentBitrateKbps
                 let newBitrate = session.bitrateController.apply(feedback: fb)
-                getEncoder(for: session)?.updateBitrate(kbps: newBitrate)
+                // Setting it again would cancel the boost of a pending crisp keyframe.
+                if newBitrate != oldBitrate {
+                    getEncoder(for: session)?.updateBitrate(kbps: newBitrate)
+                }
 
             case .welcome, .authResult, .videoFrame, .audioFrame, .sessionTakenOver, .displayChanged, .gatherResult, .cursorShape:
                 // Server-to-client messages ignored if unexpectedly received.
@@ -980,18 +986,34 @@ public final class CompanionServer {
             encoder.updateExcludedWindowIDs(curtainWindowIDs)
         }
 
+        // Measures the round trip before pictures fill the connection.
+        send(Ping(timestampNs: session.sendGate.probeSent()), on: session)
+
+        encoder.admitsPicture = { [weak self, weak session] in
+            guard let self, let session else { return true }
+            let open = session.sendGate.admitPicture()
+            if !open, SendGate.now() - session.lastCongestionLog >= 10 {
+                session.lastCongestionLog = SendGate.now()
+                self.log("Link congested: holding pictures until the client catches up")
+            }
+            return open
+        }
         encoder.onVideoFrame = { [weak self, weak session] videoFrame in
             guard let self, let session else { return }
             self.queue.async {
                 guard self.isSessionAuthenticated(session) else { return }
                 self.send(videoFrame, on: session)
+                self.send(Ping(timestampNs: session.sendGate.pictureSent()), on: session)
             }
         }
         encoder.onAudioFrame = { [weak self, weak session] audioFrame in
             guard let self, let session else { return }
             self.queue.async {
-                guard self.isSessionAuthenticated(session) else { return }
+                guard self.isSessionAuthenticated(session), session.sendGate.allowsAudio() else { return }
                 self.send(audioFrame, on: session)
+                if let ping = session.sendGate.audioSent() {
+                    self.send(Ping(timestampNs: ping), on: session)
+                }
             }
         }
         encoder.onFrameActivity = { [weak self, weak session] changed in
@@ -1494,6 +1516,13 @@ public final class CompanionServer {
         defer { stateLock.unlock() }
         let tracked = activeSession?.id == session.id || pendingSession?.id == session.id
         return !tracked || session.state == .closing
+    }
+
+    /// The active session's encoder, for tests that supply their own pictures.
+    var activeEncoder: ScreenCaptureEncoder? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return activeSession?.encoder
     }
 
     private func getEncoder(for session: ClientSession) -> ScreenCaptureEncoder? {

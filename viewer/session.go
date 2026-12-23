@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -82,7 +83,10 @@ type Session struct {
 	compVirtual        atomic.Bool
 	compGathered       atomic.Bool
 	compFPS            atomic.Int32
-	compBtn            uint8 // last sent companion button mask; writer goroutine only
+	compRate           *companionRate // Run's goroutine only
+	compLog            *slog.Logger
+	onVideoForTest     func(companion.VideoFrame) // tests: each picture as received
+	compBtn            uint8                      // last sent companion button mask; writer goroutine only
 	compMu             sync.Mutex
 	compAudio          *pcmPlayer
 	compAudioRate      int

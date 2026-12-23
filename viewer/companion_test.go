@@ -64,6 +64,7 @@ type recordingCompanionServer struct {
 	keys      []companion.KeyEvent
 	touches   [][]companion.TouchContact
 	clips     []string
+	feedback  []companion.Feedback
 	keyframes int
 }
 
@@ -120,8 +121,12 @@ func (h *recordingCompanionServer) OnRequestKeyframe(_ *companion.ServerConn) {
 	h.mu.Unlock()
 }
 
-func (h *recordingCompanionServer) OnFeedback(_ *companion.ServerConn, _ companion.Feedback) {}
-func (h *recordingCompanionServer) OnAudio(_ *companion.ServerConn, _ companion.AudioFrame)  {}
+func (h *recordingCompanionServer) OnFeedback(_ *companion.ServerConn, fb companion.Feedback) {
+	h.mu.Lock()
+	h.feedback = append(h.feedback, fb)
+	h.mu.Unlock()
+}
+func (h *recordingCompanionServer) OnAudio(_ *companion.ServerConn, _ companion.AudioFrame) {}
 
 func waitFor(t *testing.T, desc string, cond func() bool) {
 	t.Helper()

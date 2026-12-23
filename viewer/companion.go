@@ -6,6 +6,7 @@ import (
 	"context"
 	"image"
 	"slices"
+	"time"
 
 	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/internal/mf"
@@ -54,6 +55,8 @@ func ConnectCompanion(ctx context.Context, addr string, opt companion.Options, d
 	s.free <- struct{}{}
 	s.n.encoding.Store(-1)
 	s.compFPS.Store(int32(targetFPS))
+	s.compRate = newCompanionRate(opt.MaxKbps)
+	s.compLog = opt.Logger
 
 	s.video = newVideoPipeWithHooks(dec, pipeMaxFPS, func() {
 		if cc := s.compClient.Load(); cc != nil {
@@ -221,6 +224,10 @@ func (s *Session) onCompanionVideo(f companion.VideoFrame) {
 	if f.Width > 0 && f.Height > 0 {
 		s.fbSize.Store(int64(f.Width)<<32 | int64(f.Height))
 	}
+	if s.onVideoForTest != nil {
+		s.onVideoForTest(f)
+	}
+	s.companionFeedback(time.Now(), f)
 	// Clone f.Data because UnmarshalVideoFrame may alias the frame buffer and
 	// videoPipe decodes asynchronously on another goroutine.
 	nals := splitAnnexB(slices.Clone(f.Data))
@@ -233,6 +240,30 @@ func (s *Session) onCompanionVideo(f companion.VideoFrame) {
 		NALs:      nals,
 		Key:       f.Keyframe(),
 	})
+}
+
+// companionFeedback tells the host the bitrate the link and the decoder can
+// take. The target already accounts for the delay, so the report's own network
+// fields stay zero: a host would cut the bitrate for a long round trip, which a
+// distant Mac has without any congestion.
+func (s *Session) companionFeedback(now time.Time, f companion.VideoFrame) {
+	r := s.compRate
+	if r == nil || f.PTSUs == 0 {
+		return
+	}
+	before := r.target
+	if !r.observe(now, time.Duration(f.PTSUs)*time.Microsecond, len(f.Data)) {
+		return
+	}
+	if r.target < before && s.compLog != nil {
+		s.compLog.Info("companion: link congested, bitrate lowered", "kbps", r.target, "from", before, "delayMs", r.lastStanding.Milliseconds())
+	}
+	target := r.target
+	if c := int(s.n.mediaCapKbps.Load()); c > 0 {
+		target = min(target, c)
+	}
+	fb := companion.Feedback{TargetBitrateKbps: uint32(target), MaxFPS: uint16(s.compFPS.Load())}
+	s.send(input{cf: func(c *companion.Client) error { return c.SendFeedback(fb) }})
 }
 
 func (s *Session) onCompanionAudio(f companion.AudioFrame) {

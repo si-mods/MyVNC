@@ -26,6 +26,45 @@ ARD High Performance has its own receiver-side RCTL loop in
 cuts the bitrate, a clean link raises it only when the sender uses at
 least 70% of the budget. The viewer does not override the Mac's encoder.
 
+## Mac Companion (MDP)
+
+Video shares one TCP connection with everything else, so congestion shows
+as delay and never as loss. Two loops limit it, and each works with an
+older version on the other side.
+
+`viewer/companionrate.go`, on the client, picks the bitrate:
+
+- The delay of a picture is its arrival minus its capture time, less the
+  lowest delay of the last 30 to 60 seconds. The lowest value in a 0.5 s
+  window is the standing delay; one large picture does not raise it.
+- From 80 ms the target drops below the rate that arrived. The next cut
+  waits for pictures captured after the last one. Five cuts without effect
+  mean a longer path, and the baseline starts again.
+- The target rises only when the Mac uses at least 70% of it, and slower
+  after the first cut. A steady delay under 80 ms does not stop it: the
+  Mac's encoder adds about 45 ms after a few seconds.
+- The client sends `min(target, decode cap)` in `Feedback`, between 500
+  and 40,000 kbit/s and at most the user's limit.
+
+`SendGate.swift`, on the Mac, bounds what is in flight:
+
+- A `Ping` follows each picture; the `Pong` acknowledges it. A window
+  limits the pictures between capture and `Pong`. It halves when an answer
+  is more than 120 ms over the usual round trip, and grows by one with each
+  prompt answer.
+- While the window is full, the newest captured picture waits unencoded and
+  a newer one replaces it. Encoded pictures are never dropped, as the next
+  ones refer to them. Sound more than 500 ms late is dropped.
+- A closed gate lets one picture through after 2 s, and a client that never
+  answers is not limited.
+- The model is `specs/tla/SendGate.tla`.
+
+`TestSyntheticHost` (`viewer/synthetic_host_test.go`) and
+`testServeSyntheticHost` measure both over a slow link. At 4 Mbit/s with
+720p60 the median delay after ten seconds was about 0.1 s, against 6 s and
+growing before. An old client with a new host stays near 1 s but shows about
+one picture a second, as the encoder keeps its full bitrate.
+
 ## Decode capacity (High Performance)
 
 The network loop above sees only the link. `viewer/decodelimit.go` adds
