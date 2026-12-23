@@ -3,7 +3,7 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
-## Unreleased
+## 0.10.8
 
 - Sharing a Mac no longer fails to start when macOS briefly does not hand over the connection's certificate; MyVNC asks again. Update MyVNC on the Mac.
 - MDP pictures and sound travel over encrypted UDP when the network lets it through (port 5910, the same number as before). A lost packet no longer holds up everything behind it: only the missing piece is sent again. Where UDP is blocked, or stops working, the session goes on over TCP within about a second, and tries UDP again later. Keyboard, mouse and clipboard stay on TCP. Update MyVNC on both computers; with an older version on either side everything stays on TCP.
