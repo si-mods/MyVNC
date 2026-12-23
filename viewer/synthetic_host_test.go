@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"context"
 	"crypto/x509"
+	"fmt"
 	"image"
+	"log/slog"
 	"net"
 	"os"
 	"slices"
@@ -61,7 +63,7 @@ func TestSyntheticHost(t *testing.T) {
 		caps = defaultCompanionCaps &^ companion.CapUDPMedia
 	}
 	s, err := ConnectCompanion(context.Background(), addr, companion.Options{
-		Token: token, MaxFPS: 60, Caps: caps,
+		Token: token, MaxFPS: 60, Caps: caps, Logger: slog.New(slog.NewTextHandler(os.Stdout, nil)),
 		VerifyCertificate: func([]*x509.Certificate, error) error { return nil },
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			c, err := new(net.Dialer).DialContext(ctx, network, addr)
@@ -84,7 +86,7 @@ func TestSyntheticHost(t *testing.T) {
 		at, delay time.Duration
 		bytes     int
 		target    int // before this picture
-		udp       bool
+		udp, key  bool
 		pts       uint64
 	}
 	var got []arrival
@@ -97,7 +99,7 @@ func TestSyntheticHost(t *testing.T) {
 	start := time.Now()
 	s.onVideoForTest = func(f companion.VideoFrame) {
 		now := time.Now()
-		got = append(got, arrival{now.Sub(start), time.Duration(now.UnixNano()) - time.Duration(f.PTSUs)*time.Microsecond, len(f.Data), targetNow(), s.compClient.Load().MediaUDP(), f.PTSUs})
+		got = append(got, arrival{now.Sub(start), time.Duration(now.UnixNano()) - time.Duration(f.PTSUs)*time.Microsecond, len(f.Data), targetNow(), s.compClient.Load().MediaUDP(), f.Keyframe(), f.PTSUs})
 	}
 	done := make(chan struct{})
 	go func() { _ = s.Run(); close(done) }()
@@ -116,6 +118,25 @@ func TestSyntheticHost(t *testing.T) {
 	t.Logf("first picture after %d ms, %d kB; first 5 by %d ms", got[0].at.Milliseconds(), got[0].bytes/1000, got[min(4, len(got)-1)].at.Milliseconds())
 	t.Logf("last picture captured at %d ms", got[len(got)-1].pts/1000)
 	base := slices.MinFunc(got, func(a, b arrival) int { return int(a.delay - b.delay) }).delay
+	// Pictures 0.1 s apart refine a still one; what counts is how late the next motion is.
+	for _, a := range got {
+		if a.key {
+			t.Logf("keyframe at %d ms: %d kB, delay %d ms", a.at.Milliseconds(), a.bytes/1000, (a.delay - base).Milliseconds())
+		}
+	}
+	var stills []string
+	for i, still := 1, 0; i < len(got); i++ {
+		if gap := got[i].pts - got[i-1].pts; gap > 60000 {
+			stills = append(stills, fmt.Sprintf("%d kB/%d ms", got[i].bytes/1000, (got[i].delay-base).Milliseconds()))
+			still++
+			continue
+		}
+		if still >= 3 {
+			t.Logf("motion after %d still pictures of %d kB: %d %d %d kB, delays %d %d %d ms", still, got[i-2].bytes/1000, got[i-1].bytes/1000, got[i].bytes/1000, got[min(i+1, len(got)-1)].bytes/1000, (got[i-1].delay - base).Milliseconds(), (got[i].delay - base).Milliseconds(), (got[min(i+1, len(got)-1)].delay - base).Milliseconds())
+			t.Logf("its still pictures: %v", stills)
+		}
+		still, stills = 0, nil
+	}
 	for sec := range 20 {
 		var delays []time.Duration
 		bytes, target, udp := 0, 0, 0

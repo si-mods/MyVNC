@@ -30,6 +30,7 @@ const (
 // goroutine.
 type companionRate struct {
 	target, max int // kbit/s
+	link        int // measured before the first picture, 0 if not
 	// Lowest delay in this and the previous compRateBase, each valid when its
 	// flag is set. The clocks of the two computers differ, so a delay only
 	// means something relative to them.
@@ -56,6 +57,7 @@ func newCompanionRate(maxKbps int) *companionRate {
 
 // measured starts from the link's speed, unless pictures have shown more already.
 func (r *companionRate) measured(kbps int) {
+	r.link = kbps
 	if r.lastCut.IsZero() {
 		r.target = max(min(kbps*7/10, compRateFast, r.max), compRateMin)
 	}
@@ -122,6 +124,7 @@ func (r *companionRate) step(now time.Time, dt time.Duration) {
 	change := standing - r.lastStanding
 	r.lastStanding = standing
 	delivered := int(float64(r.bytes) * 8 / 1000 / dt.Seconds())
+	before := r.target
 	if r.loss >= compRateLossy && standing < compRateHigh {
 		if now.Sub(r.lastCut) >= 2*compRateEvery { // the last cut shows by then
 			r.target = max(min(r.target, max(delivered, r.target/2))*85/100, compRateMin)
@@ -173,6 +176,11 @@ func (r *companionRate) step(now time.Time, dt time.Duration) {
 				r.target = min(r.target*108/100+100, r.max)
 			} else { // the limit is known to be near: approach it slowly
 				r.target = min(r.target*104/100+25, r.max)
+			}
+			if r.link > 0 {
+				// The queue shows an excess only once a large picture comes, and
+				// then all at once. Go past the measured speed with proof only.
+				r.target = max(min(r.target, max(r.link*9/10, delivered*108/100)), before)
 			}
 		}
 	}

@@ -70,7 +70,9 @@ final class NarrowLinkTests: XCTestCase {
     }
 
     /// A page of small text that scrolls.
-    private static let pages: [CVPixelBuffer] = (0..<8).compactMap { tick in
+    private static let pages = (0..<8).compactMap { drawPage($0) }
+
+    static func drawPage(_ tick: Int) -> CVPixelBuffer? {
         var buffer: CVPixelBuffer?
         CVPixelBufferCreate(nil, 1920, 1080, kCVPixelFormatType_32BGRA,
                             [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
@@ -85,8 +87,8 @@ final class NarrowLinkTests: XCTestCase {
         context.setFillColor(CGColor(gray: 0.98, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 1920, height: 1080))
         let font = CTFontCreateWithName("Menlo" as CFString, 13, nil)
-        for row in 0..<72 {
-            var seed = UInt32(row + 1) &* 2_654_435_761
+        for row in -1..<72 {
+            var seed = UInt32(truncatingIfNeeded: 1000 + row - tick * 3 / 15) &* 2_654_435_761
             let text = String((0..<230).map { _ -> Character in
                 seed = seed &* 1_664_525 &+ 1_013_904_223
                 return Character(UnicodeScalar(UInt8(33 + (seed >> 24) % 90)))
@@ -94,7 +96,7 @@ final class NarrowLinkTests: XCTestCase {
             let line = CTLineCreateWithAttributedString(NSAttributedString(
                 string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]
             ))
-            context.textPosition = CGPoint(x: 8, y: Double(row * 15 + tick * 3))
+            context.textPosition = CGPoint(x: 8, y: Double(row * 15 + tick * 3 % 15))
             CTLineDraw(line, context)
         }
         return buffer

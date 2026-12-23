@@ -113,6 +113,28 @@ func TestCompanionRateRisesAndFollowsTheLink(t *testing.T) {
 	}
 }
 
+func TestCompanionRateStaysBelowTheMeasuredLink(t *testing.T) {
+	l := newSimLink(5000, 20*time.Millisecond, 0)
+	l.r.measured(5000)
+	l.host = float64(l.r.target)
+	if l.r.target != 3500 {
+		t.Fatalf("starts at %d", l.r.target)
+	}
+	l.run(30*time.Second, 0.8) // the screen does not use all of it
+	if l.r.target > 4500 || l.r.target < 4000 {
+		t.Errorf("target %d on a link of 5000", l.r.target)
+	}
+
+	// The measurement was too low: what arrives proves it.
+	l = newSimLink(100_000, 5*time.Millisecond, 0)
+	l.r.measured(5000)
+	l.host = float64(l.r.target)
+	l.run(40*time.Second, 1)
+	if l.r.target < 30_000 {
+		t.Errorf("target %d on a fast link measured as 5000", l.r.target)
+	}
+}
+
 func TestCompanionRateHoldsWithoutDemand(t *testing.T) {
 	l := newSimLink(100_000, 5*time.Millisecond, 0)
 	l.run(20*time.Second, 0.1)
