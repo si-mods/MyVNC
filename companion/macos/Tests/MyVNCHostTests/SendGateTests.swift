@@ -23,7 +23,7 @@ final class SendGateTests: XCTestCase {
             }
             guard gate.admitPicture(at: t) else { continue }
             free = max(free, t) + 1 / rate
-            answers.append((gate.pictureSent(at: t), free + roundTrip))
+            answers.append((gate.pictureSent(bytes: 1_000, at: t), free + roundTrip))
             sent += 1
             if Double(i) > seconds * 30 { worst = max(worst, free + roundTrip - t) }
         }
@@ -61,9 +61,9 @@ final class SendGateTests: XCTestCase {
     func testAnswerCoversEarlierPings() {
         let gate = gate()
         XCTAssertTrue(gate.admitPicture(at: 101))
-        _ = gate.pictureSent(at: 101)
+        _ = gate.pictureSent(bytes: 1_000, at: 101)
         XCTAssertTrue(gate.admitPicture(at: 101.01))
-        let last = gate.pictureSent(at: 101.01)
+        let last = gate.pictureSent(bytes: 1_000, at: 101.01)
         gate.answered(last, at: 101.03)
         XCTAssertTrue(gate.admitPicture(at: 105))
         gate.answered(last, at: 106) // repeated or unknown: no effect
@@ -74,11 +74,11 @@ final class SendGateTests: XCTestCase {
     func testClosedGateOpensAfterTheTimeLimit() {
         let gate = gate()
         XCTAssertTrue(gate.admitPicture(at: 101))
-        _ = gate.pictureSent(at: 101)
+        _ = gate.pictureSent(bytes: 1_000, at: 101)
         XCTAssertFalse(gate.admitPicture(at: 102.9))
         XCTAssertTrue(gate.admitPicture(at: 103))
         XCTAssertFalse(gate.admitPicture(at: 103.01)) // one only
-        _ = gate.pictureSent(at: 103.02)
+        _ = gate.pictureSent(bytes: 1_000, at: 103.02)
         XCTAssertFalse(gate.admitPicture(at: 103.1))
     }
 
@@ -89,7 +89,7 @@ final class SendGateTests: XCTestCase {
         for i in 0..<1_800 {
             let t = 100 + Double(i) / 60
             if gate.admitPicture(at: t) {
-                _ = gate.pictureSent(at: t)
+                _ = gate.pictureSent(bytes: 1_000, at: t)
                 sent += 1
             }
         }
@@ -106,12 +106,41 @@ final class SendGateTests: XCTestCase {
     func testAudioToleratesMoreAndPingsSparsely() {
         let gate = gate()
         XCTAssertTrue(gate.admitPicture(at: 100.5))
-        gate.answered(gate.pictureSent(at: 100.5), at: 100.52)
+        gate.answered(gate.pictureSent(bytes: 1_000, at: 100.5), at: 100.52)
         XCTAssertNotNil(gate.audioSent(at: 101))
         XCTAssertNil(gate.audioSent(at: 101.05))
         XCTAssertFalse(gate.admitPicture(at: 101.3))
         XCTAssertTrue(gate.allowsAudio(at: 101.3))
         XCTAssertFalse(gate.allowsAudio(at: 101.6))
+    }
+
+    func testBytesInFlightAreLimited() {
+        let gate = gate()
+        gate.setBitrate(kbps: 4_000) // 70 kB in the 140 ms an answer may take
+        XCTAssertTrue(gate.admitPicture(at: 101))
+        let large = gate.pictureSent(bytes: 200_000, at: 101)
+        XCTAssertFalse(gate.admitPicture(at: 101.01))
+        gate.answered(large, at: 101.05)
+        XCTAssertTrue(gate.admitPicture(at: 101.05))
+    }
+
+    func testBudgetShrinksPicturesWhileManyAreSkipped() {
+        var budget = PictureBudget()
+        var t: TimeInterval = 100
+        func run(_ seconds: Double, admitEvery n: Int) {
+            for i in 0..<Int(seconds * 60) {
+                budget.pictureCaptured()
+                if i % n == 0 { budget.pictureAdmitted() }
+                _ = budget.update(at: t)
+                t += 1.0 / 60
+            }
+        }
+        run(5, admitEvery: 1)
+        XCTAssertEqual(budget.scale, 1)
+        run(5, admitEvery: 10)
+        XCTAssertEqual(budget.scale, PictureBudget.minScale)
+        run(12, admitEvery: 1)
+        XCTAssertEqual(budget.scale, 1)
     }
 
     func testHoldKeepsOnlyTheNewestPicture() {

@@ -4,7 +4,8 @@
    Captured pictures are encoded and sent in order over one reliable stream.
    A Ping follows each picture and the client's Pong acknowledges it. A window
    limits the pictures between capture and acknowledgement: it shrinks when an
-   answer is overdue and grows with each prompt one. While the gate is closed a
+   answer is overdue and grows with each prompt one. The bytes in flight are
+   limited too: pictures sent may close the gate until one is received. While the gate is closed a
    captured picture is held instead of encoded, and a newer one replaces it. A
    poll encodes the held picture once the gate opens. A client that never
    answers must not stop the picture, so a closed gate admits one picture after
@@ -26,17 +27,18 @@ VARIABLES captured,  \* number of the last captured picture
           window,    \* pictures that may be in flight
           shown,     \* last picture the client received
           expired,   \* the time limit of the closed gate passed
+          heavy,     \* the bytes in flight reach their limit
           extra      \* pictures admitted by the time limit and not acknowledged
 
-vars == <<captured, held, enc, wire, unacked, window, shown, expired, extra>>
+vars == <<captured, held, enc, wire, unacked, window, shown, expired, heavy, extra>>
 
 InFlight == Len(enc) + unacked
-Below    == InFlight < window
+Below    == InFlight < window /\ ~heavy
 Open     == Below \/ expired
 
 Init == /\ captured = 0 /\ held = 0 /\ enc = <<>> /\ wire = <<>>
         /\ unacked = 0 /\ window = MaxWindow /\ shown = 0
-        /\ expired = FALSE /\ extra = 0
+        /\ expired = FALSE /\ heavy = FALSE /\ extra = 0
 
 Admit(n) == /\ enc' = Append(enc, n)
             /\ held' = 0
@@ -48,16 +50,17 @@ Capture == /\ captured < MaxPic
            /\ IF Open
                 THEN Admit(captured + 1)
                 ELSE held' = captured + 1 /\ UNCHANGED <<enc, expired, extra>>
-           /\ UNCHANGED <<wire, unacked, window, shown>>
+           /\ UNCHANGED <<wire, unacked, window, shown, heavy>>
 
 Poll == /\ held # 0 /\ Open
         /\ Admit(held)
-        /\ UNCHANGED <<captured, wire, unacked, window, shown>>
+        /\ UNCHANGED <<captured, wire, unacked, window, shown, heavy>>
 
 Encoded == /\ enc # <<>>
            /\ wire' = Append(wire, Head(enc))
            /\ enc' = Tail(enc)
            /\ unacked' = unacked + 1
+           /\ heavy' \in {heavy, TRUE}
            /\ UNCHANGED <<captured, held, window, shown, expired, extra>>
 
 Receive == /\ wire # <<>>
@@ -65,9 +68,10 @@ Receive == /\ wire # <<>>
            /\ wire' = Tail(wire)
            /\ IF Answers
                 THEN /\ unacked' = unacked - 1
+                     /\ heavy' \in {FALSE, heavy /\ unacked > 1}
                      /\ extra' = IF extra > 0 THEN extra - 1 ELSE 0
                      /\ window' \in {window, IF window < MaxWindow THEN window + 1 ELSE window}
-                ELSE UNCHANGED <<unacked, extra, window>>
+                ELSE UNCHANGED <<unacked, extra, window, heavy>>
            /\ UNCHANGED <<captured, held, enc, expired>>
 
 \* An answer is overdue. What is in flight above the new window drains first.
@@ -75,11 +79,11 @@ Shrink == /\ unacked > 0 /\ window > 1
           /\ window' = IF InFlight \div 2 > 1
                          THEN IF InFlight \div 2 < window THEN InFlight \div 2 ELSE window
                          ELSE 1
-          /\ UNCHANGED <<captured, held, enc, wire, unacked, shown, expired, extra>>
+          /\ UNCHANGED <<captured, held, enc, wire, unacked, shown, expired, heavy, extra>>
 
 Expire == /\ ~Open /\ enc = <<>>
           /\ expired' = TRUE
-          /\ UNCHANGED <<captured, held, enc, wire, unacked, window, shown, extra>>
+          /\ UNCHANGED <<captured, held, enc, wire, unacked, window, shown, heavy, extra>>
 
 Next == Capture \/ Poll \/ Encoded \/ Receive \/ Shrink \/ Expire
 
@@ -90,7 +94,8 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(Poll) /\ WF_vars(Encoded)
 TypeOK == /\ captured \in 0..MaxPic /\ held \in 0..MaxPic
           /\ enc \in Seq(1..MaxPic) /\ wire \in Seq(1..MaxPic)
           /\ unacked \in 0..MaxPic /\ window \in 1..MaxWindow
-          /\ shown \in 0..MaxPic /\ expired \in BOOLEAN /\ extra \in 0..MaxPic
+          /\ shown \in 0..MaxPic /\ expired \in BOOLEAN
+          /\ heavy \in BOOLEAN /\ extra \in 0..MaxPic
 
 \* Only the time limit puts more in flight than the largest window.
 Bounded == InFlight <= MaxWindow + extra

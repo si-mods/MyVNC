@@ -35,6 +35,7 @@ type companionRate struct {
 	baseAt               time.Time
 	winAt, lastAt        time.Time // window start, last picture
 	bytes, frames        int
+	busy                 time.Duration // time the link took to send bytes
 	low                  time.Duration // lowest delay in the window
 	congested, stuckCuts int           // congested windows and cuts in a row
 	lastStanding         time.Duration
@@ -54,11 +55,17 @@ func newCompanionRate(maxKbps int) *companionRate {
 // up to date.
 func (r *companionRate) observe(now time.Time, pts time.Duration, n int) bool {
 	delay := time.Duration(now.UnixNano()) - pts
-	if r.lastAt.IsZero() || now.Sub(r.lastAt) > compRateIdle {
-		r.winAt, r.bytes, r.frames = now, 0, 0
+	gap := now.Sub(r.lastAt)
+	r.rebase(now, delay)
+	queued := delay - r.baseline()
+	// After a gap, a late picture was long on the way; any other comes from a
+	// screen that was still.
+	if r.lastAt.IsZero() || gap > compRateIdle && queued < compRateHigh {
+		r.winAt, r.bytes, r.frames, r.busy = now, 0, 0, 0
+		gap = 0
 	}
 	r.lastAt = now
-	r.rebase(now, delay)
+	r.busy += min(gap, queued)
 	if r.frames == 0 || delay < r.low {
 		r.low = delay
 	}
@@ -69,7 +76,7 @@ func (r *companionRate) observe(now time.Time, pts time.Duration, n int) bool {
 		return false
 	}
 	r.step(now, dt)
-	r.winAt, r.bytes, r.frames = now, 0, 0
+	r.winAt, r.bytes, r.frames, r.busy = now, 0, 0, 0
 	return true
 }
 
@@ -125,10 +132,11 @@ func (r *companionRate) step(now time.Time, dt time.Duration) {
 			r.stuckCuts = 0
 			return
 		}
-		// What arrived is what the link carries: go below it, by more for a
+		// What arrived while the link was busy is what it carries: go below it, by more for a
 		// longer queue, to drain it in about two seconds.
 		keep := 100 - min(max(int(standing*100/(2*time.Second)), 15), 50)
-		r.target = max(min(r.target, delivered)*keep/100, r.target/4, compRateMin)
+		carries := int(float64(r.bytes) * 8 / 1000 / max(r.busy, time.Millisecond).Seconds())
+		r.target = max(min(r.target, carries)*keep/100, r.target/4, compRateMin)
 		r.lastCut, r.quietFrom = now, now
 	case standing > compRateLow && (change >= compRateSteady || change <= -compRateSteady):
 		r.congested = 0

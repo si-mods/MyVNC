@@ -55,6 +55,11 @@ older version on the other side.
 - While the window is full, the newest captured picture waits unencoded and
   a newer one replaces it. Encoded pictures are never dropped, as the next
   ones refer to them. Sound more than 500 ms late is dropped.
+- The bytes in flight are limited as well, to what the bitrate sends in the
+  time an answer may take: a detailed picture can be 100 times a small one.
+- While more than half of the pictures are skipped, the encoder gets a
+  smaller share of the bitrate, down to 10%. It keeps its average, so it
+  would otherwise spend the skipped pictures' share on the next one.
 - A closed gate lets one picture through after 2 s, and a client that never
   answers is not limited.
 - The model is `specs/tla/SendGate.tla`.
@@ -62,8 +67,8 @@ older version on the other side.
 `TestSyntheticHost` (`viewer/synthetic_host_test.go`) and
 `testServeSyntheticHost` measure both over a slow link. At 4 Mbit/s with
 720p60 the median delay after ten seconds was about 0.1 s, against 6 s and
-growing before. An old client with a new host stays near 1 s but shows about
-one picture a second, as the encoder keeps its full bitrate.
+growing before. With real capture of a 1080p60 display full of motion, a
+4 Mbit/s link settled at 20 to 28 pictures a second and about 0.1 s. With `MYVNC_TEST_TOKEN` the test measures a real host.
 
 ## Decode capacity (High Performance)
 

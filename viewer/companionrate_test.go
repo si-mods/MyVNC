@@ -81,6 +81,20 @@ func TestCompanionRateDrainsADeepQueue(t *testing.T) {
 	}
 }
 
+// Large pictures at more than a second's distance fill the link; the gaps are
+// no still screen.
+func TestCompanionRateSeesSparseLatePictures(t *testing.T) {
+	l := newSimLink(1500, 5*time.Millisecond, 0)
+	l.picture(1000)
+	for range 6 {
+		l.now = l.now.Add(1500 * time.Millisecond)
+		l.picture(250_000) // 1.33 s on the link
+	}
+	if l.r.target > 1500 || l.r.target < 500 {
+		t.Errorf("target %d on a 1500 kbit/s link", l.r.target)
+	}
+}
+
 func TestCompanionRateRisesAndFollowsTheLink(t *testing.T) {
 	l := newSimLink(100_000, 5*time.Millisecond, 0)
 	l.run(15*time.Second, 1)
