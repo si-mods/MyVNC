@@ -175,6 +175,36 @@ public enum KeyMapper {
         return keySymToKeyCode[normalizedSym]
     }
 
+    /// The character a key event names by its keysym alone, or nil for a real
+    /// key (one with a scancode) and for keys that type nothing. X11 keysyms
+    /// are Latin-1 as they are, and other Unicode from 0x01000000 on.
+    public static func character(keySym: UInt32, scanCode: UInt32) -> Unicode.Scalar? {
+        guard scanCode == 0 else { return nil }
+        switch keySym {
+        case 0x20...0x7E, 0xA0...0xFF: return Unicode.Scalar(keySym)
+        case 0x0100_0100...0x0110_FFFF: return Unicode.Scalar(keySym - 0x0100_0000)
+        default: return nil
+        }
+    }
+
+    /// Whether the character needs Shift on the US layout keyCode maps to.
+    public static func needsShift(_ c: Unicode.Scalar) -> Bool {
+        ("A"..."Z").contains(c) || "~!@#$%^&*()_+{}|:\"<>?".unicodeScalars.contains(c)
+    }
+
+    /// The flags macOS gives a key by itself: fn for the function and
+    /// navigation keys, keypad too for the arrows.
+    public static func intrinsicFlags(forKeyCode keyCode: CGKeyCode) -> CGEventFlags {
+        switch keyCode {
+        case 0x7B...0x7E: return [.maskSecondaryFn, .maskNumericPad]
+        case 0x73, 0x74, 0x75, 0x77, 0x79, // Home, Page Up, Forward Delete, End, Page Down
+             0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F: // F1-F12
+            return .maskSecondaryFn
+        case 0x4C: return .maskNumericPad // Keypad Enter
+        default: return []
+        }
+    }
+
     public static func modifierFlags(from mods: UInt8) -> CGEventFlags {
         var flags: CGEventFlags = []
         if (mods & (1 << 0)) != 0 { flags.insert(.maskShift) }
@@ -220,8 +250,11 @@ public final class InputInjector {
     /// toggle, not a held key, and stays as it is.
     private static let modifierKeyCodes: [CGKeyCode] = [0x37, 0x36, 0x38, 0x3C, 0x3A, 0x3D, 0x3B, 0x3E]
 
-    /// The held modifiers' flags, with their left/right device bits (NX_DEVICE*KEYMASK).
-    private static let modifierMask: UInt64 = CGEventFlags([.maskShift, .maskControl, .maskAlternate, .maskCommand]).rawValue | 0x207F
+    /// The flags an event gets from this client alone: the held modifiers with
+    /// their left/right device bits (NX_DEVICE*KEYMASK), fn and keypad.
+    private static let modifierMask: UInt64 = CGEventFlags([
+        .maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn, .maskNumericPad,
+    ]).rawValue | 0x207F
 
     /// Releases every modifier macOS still holds, at the start and end of a
     /// session: a client can vanish mid-chord, and so can a Screen Sharing
@@ -241,9 +274,10 @@ public final class InputInjector {
         }
     }
 
-    /// Gives an event exactly the client's modifiers. A new event starts with
-    /// the system's, which may be stale; its other flags (Caps Lock, keypad,
-    /// function keys) are kept.
+    /// Gives an event exactly the client's modifiers, plus the flags its key
+    /// always has. A new event starts with the system's, which may be stale:
+    /// after an arrow key macOS keeps fn, and Command-S would be fn-Command-S,
+    /// which does nothing. Caps Lock is kept.
     private func setModifiers(_ mods: CGEventFlags, on event: CGEvent) {
         event.flags = CGEventFlags(rawValue: event.flags.rawValue & ~Self.modifierMask).union(mods)
     }
@@ -384,10 +418,14 @@ public final class InputInjector {
     }
 
     public func handleKey(_ event: KeyEvent) {
-        guard let keyCode = KeyMapper.keyCode(keySym: event.keySym, scanCode: event.scanCode) else {
+        let character = KeyMapper.character(keySym: event.keySym, scanCode: event.scanCode)
+        // A character no key has goes out as text on key 0.
+        guard let keyCode = KeyMapper.keyCode(keySym: event.keySym, scanCode: event.scanCode)
+            ?? (character == nil ? nil : 0)
+        else {
             return
         }
-        if let modFlag = KeyMapper.modifierFlag(forKeyCode: keyCode) {
+        if character == nil, let modFlag = KeyMapper.modifierFlag(forKeyCode: keyCode) {
             lock.lock()
             if event.down {
                 heldModifiers.insert(modFlag)
@@ -412,9 +450,19 @@ public final class InputInjector {
             return
         }
         lock.lock()
-        let flags = heldModifiers.union(KeyMapper.modifierFlags(from: event.mods))
+        var flags = heldModifiers.union(KeyMapper.modifierFlags(from: event.mods))
         lock.unlock()
-        setModifiers(flags, on: cgEvent)
+        // The client names a character, not a key: type just that, whatever
+        // the Mac's keyboard layout. With Command, Control or Option it is a
+        // shortcut and stays a key.
+        if let character, flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) {
+            if KeyMapper.needsShift(character) { flags.insert(.maskShift) }
+            let text = Array(String(character).utf16)
+            cgEvent.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
+        } else if character != nil, KeyMapper.keyCode(keySym: event.keySym, scanCode: 0) == nil {
+            return // no key for this shortcut
+        }
+        setModifiers(flags.union(KeyMapper.intrinsicFlags(forKeyCode: keyCode)), on: cgEvent)
         post(cgEvent)
     }
 }
