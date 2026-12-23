@@ -962,23 +962,6 @@ func shortFingerprint(fp string) string {
 	return fp[:23] + "…"
 }
 
-func (a *app) macHostHomeCard(k *colors) {
-	a.show(func() bool { return a.mh != nil && a.mh.running }, func() {
-		calmNoticeCard(
-			toneGood,
-			"monitor-play",
-			locales.MacHostRunningTitle(),
-			a.str(func() string { return locales.MacHostRunningDetail(a.macHostDisplayAddr()) }),
-			noticeAction{Label: locales.MacHostCopyAddress(), Primary: true, OnClick: a.on(a.copyMacHostAddress)},
-			noticeAction{Label: locales.MacHostCopyToken(), OnClick: a.on(a.copyMacHostToken)},
-			noticeAction{Label: locales.Settings(), OnClick: a.on(func() {
-				a.settingsPage = "machost"
-				a.openSettings()
-			})},
-		)
-	})
-}
-
 func (a *app) macHostView(k *colors) {
 	settingNote(k, locales.MacHostHelp())
 
