@@ -215,3 +215,73 @@ func TestMediaReceiverSoundGoesOn(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestLinkTrain(t *testing.T) {
+	at := time.Unix(1000, 0)
+	for _, tt := range []struct {
+		name        string
+		every       time.Duration
+		n           int
+		lost        int // the last ones
+		low, high   int
+		silentAfter bool
+	}{
+		{"1 Mbit/s", 9800 * time.Microsecond, 32, 0, 900, 1100, false},
+		{"40 Mbit/s, end lost", 245 * time.Microsecond, 32, 5, 36000, 44000, true},
+		{"too few", time.Millisecond, 32, 26, 0, 0, true},
+	} {
+		var tr linkTrain
+		now := at
+		for i := range tt.n - tt.lost {
+			now = at.Add(time.Duration(i) * tt.every)
+			tr.add(now, mediaMaxPlain, i == tt.n-1)
+		}
+		if early := tr.rate(now); tt.silentAfter && early != 0 {
+			t.Errorf("%s: %d before the end", tt.name, early)
+		} else if tt.silentAfter {
+			now = now.Add(mediaTrainEnd)
+			early = tr.rate(now)
+			if early < tt.low || early > tt.high {
+				t.Errorf("%s: %d kbit/s", tt.name, early)
+			}
+		} else if early < tt.low || early > tt.high {
+			t.Errorf("%s: %d kbit/s", tt.name, early)
+		}
+		if again := tr.rate(now.Add(time.Second)); again != 0 {
+			t.Errorf("%s: told twice", tt.name)
+		}
+	}
+}
+
+func TestMediaReceiverWaitsForASlowKeyframe(t *testing.T) {
+	r := newMediaReceiver(func([]byte) {}, func([]byte) {})
+	now := time.Unix(1000, 0)
+	r.switched(MediaSwitch{UDP: true, NextVideo: 1, NextAudio: 1})
+	r.needKey = true
+	keys := 0
+	tick := func(d time.Duration) {
+		for end := now.Add(d); now.Before(end); now = now.Add(mediaTick) {
+			if _, key := r.tick(now); key {
+				keys++
+			}
+		}
+	}
+	tick(time.Second)
+	if keys != 2 {
+		t.Fatalf("%d requests while nothing comes", keys)
+	}
+	keys = 0
+	const count = 100
+	for i := range count { // 3 seconds
+		b := make([]byte, mediaPieceHeader-1+20)
+		b[4], b[6], b[8] = 1, byte(i), count
+		if i == 0 {
+			b[mediaPieceHeader-1+10] = VideoFlagKeyframe
+		}
+		r.piece(now, b)
+		tick(30 * time.Millisecond)
+	}
+	if keys != 0 || r.needKey || r.video.next != 2 {
+		t.Fatalf("%d requests, needKey %v, next %d", keys, r.needKey, r.video.next)
+	}
+}

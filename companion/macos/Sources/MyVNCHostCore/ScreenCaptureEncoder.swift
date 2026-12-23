@@ -206,6 +206,10 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     private var activeDisplayID: CGDirectDisplayID = 0
     private var _excludedWindowIDs: Set<CGWindowID> = []
     private var forceNextKeyframe = false
+    /// The session has not encoded a picture yet; the first is a keyframe.
+    private var sessionFresh = true
+    /// The keyframe that `keyframeLimited` is about has been encoded.
+    private var keyframeDone = false
     private var isStopping = false
     private var generation: UInt64 = 0
     private var sessionGeneration: UInt64 = 0
@@ -222,7 +226,12 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     /// Tests: swallows the answers of the encoder in use when it returns true.
     var losesOutput: ((EncoderRecovery.Mode) -> Bool)?
 
+    /// The viewer decodes AAC. Set before `start`.
+    var sendsAAC = false
+    private var compressor: AudioCompressor? // the audio queue's
+
     // Capture queue only.
+    private var keyframeLimited = false
     private var hold = PictureHold<CMSampleBuffer>()
     private var budget = PictureBudget()
     private var holdPollScheduled = false
@@ -825,6 +834,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             session = try create(.yuv420)
         }
         lock.lock()
+        sessionFresh = true
         chroma = used
         if hardware { wantedChroma = used }
         lock.unlock()
@@ -997,7 +1007,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             }
         }
 
-        VTCompressionSessionPrepareToEncodeFrames(session)
+        // Not prepared here: the limit for a small first keyframe would come too late.
         return session
     }
 
@@ -1037,9 +1047,19 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
         let wantKeyframe = forceNextKeyframe
         forceNextKeyframe = false
+        let kbps = scaledBitrateLocked
+        let limits = (wantKeyframe || sessionFresh) && kbps < Self.narrowKbps
+        let unlimits = keyframeLimited && !limits && (keyframeDone || sessionFresh)
+        sessionFresh = false
+        if limits { keyframeDone = false }
         recovery.submitted(at: SendGate.now())
         let epoch = recovery.epoch
         lock.unlock()
+
+        if limits || unlimits {
+            keyframeLimited = limits
+            limitRate(of: session, kbps: limits ? kbps : nil)
+        }
 
         var frameProps: CFDictionary?
         if wantKeyframe {
@@ -1062,6 +1082,18 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
         scheduleRecoveryCheck()
     }
+
+    /// A keyframe of a desktop takes 0.6 to 1 MB at any bitrate: seconds on a
+    /// narrow link. The limit makes it 5 to 10 times smaller and coarse, and the
+    /// next pictures repair that. It must go after the keyframe, as it costs
+    /// moving pictures 2 to 12 dB.
+    private func limitRate(of session: VTCompressionSession, kbps: Int?) {
+        let limit: [Any] = kbps.map { [$0 * 125 / 2, 0.5] } ?? [100_000_000, 1.0]
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limit as CFArray)
+    }
+
+    /// Below this a keyframe without a limit takes about a second.
+    private static let narrowKbps = 8000
 
     private static let vtOutputCallback: VTCompressionOutputCallback = { refcon, frameRefcon, status, _, sampleBuffer in
         guard let refcon else { return }
@@ -1110,6 +1142,12 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
                 let notSync = Unmanaged<CFBoolean>.fromOpaque(value).takeUnretainedValue()
                 isKeyframe = !CFBooleanGetValue(notSync)
             }
+        }
+
+        if isKeyframe {
+            lock.lock()
+            keyframeDone = true
+            lock.unlock()
         }
 
         let (parameterSets, nalLengthSize) = extractParameterSets(formatDesc: formatDesc, codec: currentCodec)
@@ -1289,15 +1327,39 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
 
         guard let pcm, !pcm.isEmpty else { return }
 
-        let frame = AudioFrame(
+        sendAudio(AudioFrame(
             ptsUs: sampleBufferPTSMicroseconds(sampleBuffer),
             sampleRate: UInt32(max(0, Int(asbd.mSampleRate.rounded()))),
             channels: UInt8(clamping: Int(asbd.mChannelsPerFrame)),
             format: .pcm16LE,
             pcm: pcm
-        )
-        onAudioFrame?(frame)
+        ))
     }
+
+    /// Samples take 1.5 Mbit/s: too much of a narrow link. AAC takes a tenth and
+    /// adds about 50 ms.
+    func sendAudio(_ frame: AudioFrame) {
+        lock.lock()
+        let kbps = bitrateKbps
+        lock.unlock()
+        guard sendsAAC, kbps < (compressor == nil ? Self.aacBelowKbps : Self.narrowKbps) else {
+            compressor = nil
+            onAudioFrame?(frame)
+            return
+        }
+        if compressor?.fits(frame) != true { compressor = AudioCompressor(like: frame) }
+        guard let compressor else {
+            onAudioFrame?(frame)
+            return
+        }
+        for unit in compressor.compress(frame.pcm) {
+            onAudioFrame?(AudioFrame(
+                ptsUs: frame.ptsUs, sampleRate: frame.sampleRate, channels: frame.channels, format: .aac, pcm: unit
+            ))
+        }
+    }
+
+    private static let aacBelowKbps = 5000
 
     private func sampleBufferPTSMicroseconds(_ sampleBuffer: CMSampleBuffer) -> UInt64 {
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)

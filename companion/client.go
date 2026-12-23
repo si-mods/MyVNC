@@ -88,6 +88,9 @@ type Options struct {
 	DialContext       func(ctx context.Context, network, addr string) (net.Conn, error)
 	VerifyCertificate func(certs []*x509.Certificate, verr error) error
 	OnPhase           func(string)
+	// OnLinkRate gets the speed of the link in kbit/s, once, if CapLinkProbe is
+	// set and the host measures it. Not at the same time as OnVideoFrame.
+	OnLinkRate func(kbps int)
 }
 
 // Handler receives asynchronous messages from the companion server during Client.Run.
@@ -127,6 +130,7 @@ type Client struct {
 
 	mediaMu sync.Mutex // also held while a picture or sound is handed over
 	rx      *mediaReceiver
+	onRate  func(kbps int)
 	media   *mediaLink                // nil without UDP
 	link    atomic.Pointer[mediaLink] // media, for readers without the lock
 	onUDP   atomic.Bool
@@ -374,6 +378,7 @@ func Dial(ctx context.Context, addr string, opt Options, h Handler) (*Client, er
 		encrypted:    true,
 		pingInterval: defaultPingInterval,
 		pendingPings: make(map[uint64]time.Time),
+		onRate:       opt.OnLinkRate,
 	}
 	c.rx = newMediaReceiver(c.videoPayload, c.audioPayload)
 	return c, nil

@@ -28,9 +28,14 @@ least 70% of the budget. The viewer does not override the Mac's encoder.
 
 ## Mac Companion (MDP)
 
-Video shares one TCP connection with everything else, so congestion shows
-as delay and never as loss. Two loops limit it, and each works with an
+Over TCP congestion shows as delay and never as loss; over UDP it can show
+as either. Two loops limit it, and each works with an
 older version on the other side.
+
+Before the first picture the Mac sends 32 datagrams at once (`linkProbe`). The
+slowest part of the way spreads them out, so their arrival tells its speed. The
+client starts at 70% of that, at most 24 Mbit/s, and the first picture waits up
+to 0.6 s for it. Over TCP alone the start is 12 Mbit/s.
 
 `viewer/companionrate.go`, on the client, picks the bitrate:
 
@@ -57,6 +62,15 @@ older version on the other side.
   ones refer to them. Sound more than 500 ms late is dropped.
 - The bytes in flight are limited as well, to what the bitrate sends in the
   time an answer may take: a detailed picture can be 100 times a small one.
+
+On a narrow link, below 8 Mbit/s, the Mac also:
+
+- limits each keyframe to half a second of the bitrate. Of a desktop it is
+  otherwise 0.6 to 1 MB. The limit goes right after it, as it costs moving
+  pictures 2 to 12 dB. A smaller picture was measured too: at half the width
+  and height text loses 14 dB at 1 Mbit/s, so the size stays.
+- sends datagrams at 1.5 times the bitrate instead of 4 times.
+- compresses sound with AAC-LC from 5 Mbit/s down (`audioAAC`).
 - While more than half of the pictures are skipped, the encoder gets a
   smaller share of the bitrate, down to 10%. It keeps its average, so it
   would otherwise spend the skipped pictures' share on the next one.

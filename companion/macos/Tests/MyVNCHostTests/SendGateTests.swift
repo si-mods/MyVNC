@@ -2,6 +2,17 @@ import XCTest
 @testable import MyVNCHostCore
 
 final class SendGateTests: XCTestCase {
+    func testFirstPictureWaitsForTheBitrate() {
+        let gate = SendGate()
+        gate.awaitBitrate(until: 1)
+        XCTAssertFalse(gate.admitPicture(at: 0.5))
+        XCTAssertTrue(gate.admitPicture(at: 1))
+        let measured = SendGate()
+        measured.awaitBitrate(until: 1)
+        measured.setBitrate(kbps: 2000)
+        XCTAssertTrue(measured.admitPicture(at: 0.5))
+    }
+
     /// A gate that measured a round trip.
     private func gate(roundTrip: TimeInterval = 0.02) -> SendGate {
         let gate = SendGate()

@@ -23,7 +23,8 @@ const defaultCompanionCaps = companion.CapH264 |
 	companion.CapCoreHIDTouch |
 	companion.CapClipboard |
 	companion.CapCursorShape |
-	companion.CapUDPMedia
+	companion.CapUDPMedia |
+	companion.CapLinkProbe
 
 // decodes444 reports whether a GPU decodes HEVC 4:4:4 in mode m. In software it
 // is too slow for a desktop's size and frame rate.
@@ -52,6 +53,9 @@ func connectCompanion(ctx context.Context, addr string, opt companion.Options, d
 		opt.Caps = defaultCompanionCaps
 		if decodes444(dec, mf.GPUs()) {
 			opt.Caps |= companion.CapHEVC444
+		}
+		if onFrame == nil && decodesAAC() {
+			opt.Caps |= companion.CapAudioAAC
 		}
 	}
 	targetFPS := int(opt.MaxFPS)
@@ -105,6 +109,12 @@ func connectCompanion(ctx context.Context, addr string, opt companion.Options, d
 		}
 	}, nil, nil, &s.n, opt.Logger, nil)
 
+	opt.OnLinkRate = func(kbps int) {
+		if s.compRate != nil {
+			s.compRate.measured(kbps)
+			s.sendCompanionTarget()
+		}
+	}
 	cc, err := companion.Dial(ctx, addr, opt, companionHandler{s: s})
 	if err != nil {
 		s.video.close()
@@ -293,7 +303,11 @@ func (s *Session) companionFeedback(now time.Time, f companion.VideoFrame) {
 	if r.target < before && s.compLog != nil {
 		s.compLog.Info("companion: link congested, bitrate lowered", "kbps", r.target, "from", before, "delayMs", r.lastStanding.Milliseconds(), "lossPermille", r.loss)
 	}
-	target := r.target
+	s.sendCompanionTarget()
+}
+
+func (s *Session) sendCompanionTarget() {
+	target := s.compRate.target
 	if c := int(s.n.mediaCapKbps.Load()); c > 0 {
 		target = min(target, c)
 	}
@@ -302,7 +316,18 @@ func (s *Session) companionFeedback(now time.Time, f companion.VideoFrame) {
 }
 
 func (s *Session) onCompanionAudio(f companion.AudioFrame) {
-	if s.OnFrame != nil || f.Format != 0 && f.Format != companion.AudioPCM16LE {
+	if s.OnFrame != nil {
+		return
+	}
+	switch f.Format {
+	case 0, companion.AudioPCM16LE:
+	case companion.AudioAAC:
+		pcm, err := s.compAAC.decode(f)
+		if err != nil && s.compLog != nil {
+			s.compLog.Warn("companion: decoding sound", "err", err)
+		}
+		f.Data = pcm
+	default:
 		return
 	}
 	rate := int(f.SampleRate)
@@ -349,6 +374,7 @@ func (s *Session) closeCompanionAudio() {
 	if p != nil {
 		p.close()
 	}
+	s.compAAC.close()
 }
 
 func (s *Session) onCompanionDisplayChanged(d companion.DisplayChanged) {

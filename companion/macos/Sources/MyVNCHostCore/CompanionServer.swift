@@ -111,6 +111,8 @@ private final class ClientSession {
     var streamRecoveryAttempts: Int = 0
     // The UDP path. All but `media`, which stateLock guards, belong to the server queue.
     var wantsUDPMedia = false
+    var wantsLinkProbe = false
+    var decodesAAC = false
     var media: MediaSession?
     var mediaOnUDP = false
     var lastVideoNumber: UInt32 = 0 // of those sent over UDP
@@ -804,8 +806,8 @@ public final class CompanionServer {
                 let fb = try Feedback.decodePayload(frame.payload)
                 let oldBitrate = session.bitrateController.currentBitrateKbps
                 let newBitrate = session.bitrateController.apply(feedback: fb)
+                session.sendGate.setBitrate(kbps: newBitrate)
                 if newBitrate != oldBitrate {
-                    session.sendGate.setBitrate(kbps: newBitrate)
                     session.media?.setBitrate(kbps: newBitrate)
                     getEncoder(for: session)?.updateBitrate(kbps: newBitrate)
                 }
@@ -832,6 +834,8 @@ public final class CompanionServer {
         session.clientName = hello.clientName
         session.wantsCursorShape = hello.caps.contains(.cursorShape)
         session.wantsUDPMedia = hello.caps.contains(.udpMedia)
+        session.wantsLinkProbe = hello.caps.contains(.linkProbe)
+        session.decodesAAC = hello.caps.contains(.audioAAC)
 
         if config.codec == .hevc && hello.caps.contains(.hevc) {
             session.negotiatedCodec = .hevc
@@ -989,6 +993,9 @@ public final class CompanionServer {
     ) {
         guard isSessionAuthenticated(session) else { return }
 
+        // Making the display takes a moment, in which the client measures the link.
+        startMedia(for: session)
+
         let req = session.requestedGeometry
         let displayResult = displayManager.configure(
             logicalW: req.logicalW,
@@ -1034,7 +1041,7 @@ public final class CompanionServer {
         }
 
         encoder.onLog = { [weak self] in self?.log($0) }
-        startMedia(for: session)
+        encoder.sendsAAC = session.decodesAAC
 
         // Measures the round trip before pictures fill the connection.
         send(Ping(timestampNs: session.sendGate.probeSent()), on: session)
@@ -1146,6 +1153,8 @@ public final class CompanionServer {
         stateLock.unlock()
         guard let media = socket?.makeSession() else { return }
         media.loses = losesDatagram
+        media.measuresLink = session.wantsLinkProbe
+        if session.wantsLinkProbe { session.sendGate.awaitBitrate(until: SendGate.now() + 0.6) }
         media.setBitrate(kbps: session.bitrateController.currentBitrateKbps)
         media.onPath = { [weak self, weak session] udp in
             self?.queue.async {

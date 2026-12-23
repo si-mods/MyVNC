@@ -20,19 +20,24 @@ import (
 var ErrNoAudioDecoder = errors.New("mf: no Media Foundation AAC decoder")
 
 var (
-	mftCategoryAudioDecoder = guid{0x9ea73fb4, 0xef7a, 0x4559, [8]byte{0x88, 0x14, 0xd7, 0x49, 0x0d, 0x1d, 0xf9, 0xf4}}
+	mftCategoryAudioDecoder = guid{0x9ea73fb4, 0xef7a, 0x4559, [8]byte{0x8d, 0x5d, 0x71, 0x9d, 0x8f, 0x04, 0x26, 0xc7}}
 	mfMediaTypeAudio        = fourCC("auds")
-	subtypeAAC              = fourCC("AAC ") // MFAudioFormat_AAC, 0x000000ff
-	subtypePCM              = fourCC("PCM ") // MFAudioFormat_PCM
+	subtypeAAC              = waveFormat(0x1610) // MFAudioFormat_AAC
+	subtypePCM              = waveFormat(1)      // MFAudioFormat_PCM
 )
+
+// waveFormat is the subtype of a WAVE_FORMAT tag.
+func waveFormat(tag uint32) guid {
+	return guid{tag, 0, 0x10, [8]byte{0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}}
+}
 
 // Media type attributes the audio path needs beyond the shared ones.
 var (
-	mfMTAudioSamplesPerSecond = guid{0x5faeeae7, 0x0290, 0x4c31, [8]byte{0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x29, 0xda}}
-	mfMTAudioNumChannels      = guid{0x37e48bf5, 0x645e, 0x4c5b, [8]byte{0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x89, 0x6a}}
-	mfMTAudioBitsPerSample    = guid{0xc9e37a15, 0xff80, 0x4656, [8]byte{0xa1, 0x6b, 0x2c, 0xc8, 0x54, 0x8a, 0x3e, 0x1a}}
-	mfMTUserData              = guid{0x265e731, 0x3b08, 0x4c64, [8]byte{0x83, 0x8d, 0x78, 0x35, 0x7c, 0x29, 0xe3, 0x1d}}
-	mfMTAACPayloadType        = guid{0xbfbabe75, 0x43fe, 0x42bd, [8]byte{0xa8, 0x1e, 0xa3, 0x4e, 0xb8, 0xc7, 0x68, 0xf6}}
+	mfMTAudioSamplesPerSecond = guid{0x5faeeae7, 0x0290, 0x4c31, [8]byte{0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x9d, 0xba}}
+	mfMTAudioNumChannels      = guid{0x37e48bf5, 0x645e, 0x4c5b, [8]byte{0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x69, 0x6a}}
+	mfMTAudioBitsPerSample    = guid{0xf2deb57f, 0x40fa, 0x4764, [8]byte{0xaa, 0x33, 0xed, 0x4f, 0x2d, 0x1f, 0xf6, 0x69}}
+	mfMTUserData              = guid{0xb6bc765f, 0x4c3b, 0x40a4, [8]byte{0xbd, 0x51, 0x25, 0x35, 0xb6, 0x6f, 0xe0, 0x9d}}
+	mfMTAACPayloadType        = guid{0xbfbabe79, 0x7434, 0x4d1c, [8]byte{0x94, 0xf0, 0x72, 0xa3, 0xb9, 0xe1, 0x71, 0x88}}
 )
 
 const (
@@ -132,10 +137,12 @@ func (a *audioMFT) configure(asc []byte, rate, chans int) error {
 	if failed(hr) {
 		return hrError("audio SetInputType", hr)
 	}
-	// The MFT hears of the type change before the first sample.
+	if err := a.setOutput(); err != nil {
+		return err
+	}
 	comCall(a.mft, mftProcessMessage, mftNotifyBegin, 0)
 	comCall(a.mft, mftProcessMessage, mftNotifyType, 0)
-	return a.setOutput()
+	return nil
 }
 
 // setOutput takes the first offered PCM output type.
@@ -213,7 +220,39 @@ func (a *audioMFT) Decode(au []byte) ([]byte, error) {
 
 // drain takes the PCM the MFT has now.
 func (a *audioMFT) drain() ([]byte, error) {
-	var ob outputDataBuffer
+	var pcm []byte
+	for {
+		b, err := a.output()
+		if err != nil || b == nil {
+			return pcm, err
+		}
+		pcm = append(pcm, b...)
+	}
+}
+
+// newOutputSample is an empty sample with room for size bytes.
+func newOutputSample(size uint32) (uintptr, error) {
+	var buf, sample uintptr
+	if hr, _, _ := procMFCreateMemBuffer.Call(uintptr(size), uintptr(unsafe.Pointer(&buf))); failed(hr) {
+		return 0, hrError("MFCreateMemoryBuffer", hr)
+	}
+	defer release(buf)
+	if hr, _, _ := procMFCreateSample.Call(uintptr(unsafe.Pointer(&sample))); failed(hr) {
+		return 0, hrError("MFCreateSample", hr)
+	}
+	comCall(sample, sampleAddBuffer, buf)
+	return sample, nil
+}
+
+// output takes one buffer of PCM, nil when there is none.
+func (a *audioMFT) output() ([]byte, error) {
+	// The decoder writes into a sample of ours.
+	out, err := newOutputSample(max(a.outSize, 1))
+	if err != nil {
+		return nil, err
+	}
+	defer release(out)
+	ob := outputDataBuffer{sample: out}
 	var status uint32
 	hr := comCall(a.mft, mftProcessOutput, 0, 1, uintptr(unsafe.Pointer(&ob)), uintptr(unsafe.Pointer(&status)))
 	release(ob.events)
@@ -223,10 +262,6 @@ func (a *audioMFT) drain() ([]byte, error) {
 	if failed(hr) {
 		return nil, hrError("audio ProcessOutput", hr)
 	}
-	if ob.sample == 0 {
-		return nil, nil
-	}
-	defer release(ob.sample)
 	var buf uintptr
 	if hr := comCall(ob.sample, sampleToContig, uintptr(unsafe.Pointer(&buf))); failed(hr) {
 		return nil, hrError("audio ConvertToContiguousBuffer", hr)

@@ -26,6 +26,10 @@ import (
 // Every picture has a number, on either path. The client decodes in order, asks
 // for lost pieces again, and asks for a keyframe when it cannot go on.
 //
+// With the first probe a host sends a short train of datagrams at once. The
+// slowest part of the way spreads them out, which tells its speed before the
+// first picture.
+//
 // Model: specs/tla/MediaPath.tla. Host: MediaPath.swift.
 const (
 	mediaMaxDatagram = 1200 // fits a tunnel of the usual size
@@ -51,6 +55,9 @@ const (
 	mediaAudioWait = 80 * time.Millisecond // sound held up by a loss goes on without it
 	mediaStuck     = 250 * time.Millisecond
 	mediaKeyEvery  = 500 * time.Millisecond
+
+	mediaTrainEnd = 150 * time.Millisecond // without another datagram of it
+	mediaTrainMin = 8                      // datagrams that make it conclusive
 )
 
 // Datagram types: host to client, and the client's report.
@@ -59,6 +66,7 @@ const (
 	mediaTip    uint8 = 2 // the last items sent completely
 	mediaProbe  uint8 = 3
 	mediaStatus uint8 = 4 // client to host
+	mediaTrain  uint8 = 5 // index, count, padding
 )
 
 const (
@@ -164,6 +172,7 @@ func mediaNonce(header []byte) []byte {
 
 // mediaItem is a picture or a piece of sound on its way.
 type mediaItem struct {
+	pieceAt  time.Time // when the last piece came
 	pieces   [][]byte
 	have     int
 	highest  int // highest piece received
@@ -296,6 +305,7 @@ func (r *mediaReceiver) piece(now time.Time, b []byte) {
 		r.rtt = min(max((r.rtt*3+now.Sub(it.asked))/4, 5*time.Millisecond), time.Second)
 	}
 	it.pieces[index] = append([]byte(nil), data...)
+	it.pieceAt = now
 	it.have++
 	it.highest = max(it.highest, index)
 	r.held += len(data)
@@ -389,7 +399,19 @@ func (r *mediaReceiver) tick(now time.Time) (asks []mediaAsk, key bool) {
 	}
 	r.deliver(now)
 	stuck := !r.video.blocked.IsZero() && now.Sub(r.video.blocked) >= max(mediaStuck, 4*r.rtt)
-	return asks, (r.needKey || stuck) && r.keyDue(now)
+	return asks, (r.needKey || stuck) && !r.arriving(now) && r.keyDue(now)
+}
+
+// arriving reports whether the picture that ends the wait is on its way. On a
+// slow link a keyframe takes seconds, and asking for more would only add to the
+// queue in front of it.
+func (r *mediaReceiver) arriving(now time.Time) bool {
+	for n, it := range r.video.items {
+		if (it.key || n == r.video.next && !r.needKey) && now.Sub(it.pieceAt) < max(mediaStuck, 4*r.rtt) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *mediaReceiver) keyDue(now time.Time) bool {
@@ -459,8 +481,41 @@ type mediaLink struct {
 	echo              uint64        // last probe; guarded by c.mediaMu
 	highest, received atomic.Uint64 // counter of the newest datagram, datagrams received
 	lossMu            sync.Mutex
+	train             linkTrain // guarded by c.mediaMu
 	lossHighest       uint64
 	lossReceived      uint64
+}
+
+// linkTrain measures the link from datagrams that were sent at once.
+type linkTrain struct {
+	first, last time.Time
+	n, bytes    int // after the first
+	ended, told bool
+}
+
+func (t *linkTrain) add(now time.Time, plain int, final bool) {
+	if t.told {
+		return
+	}
+	if t.first.IsZero() {
+		t.first = now
+	} else {
+		t.n++
+		t.bytes += plain + mediaHeaderSize + mediaTagSize + 28 // IPv4 and UDP
+	}
+	t.last, t.ended = now, final
+}
+
+// rate returns the speed in kbit/s once, when the train is over, else 0.
+func (t *linkTrain) rate(now time.Time) int {
+	if t.told || t.first.IsZero() || !t.ended && now.Sub(t.last) < mediaTrainEnd {
+		return 0
+	}
+	t.told = true
+	if t.n < mediaTrainMin {
+		return 0
+	}
+	return int(float64(t.bytes) * 8 / 1000 / max(t.last.Sub(t.first), 100*time.Microsecond).Seconds())
 }
 
 // openMedia answers the host's offer. A failure leaves everything on TCP.
@@ -536,6 +591,10 @@ func (l *mediaLink) handle(now time.Time, counter uint64, b []byte) {
 			l.echo = binary.BigEndian.Uint64(b[1:])
 			l.report(nil)
 		}
+	case mediaTrain:
+		if len(b) >= 3 {
+			l.train.add(now, len(b), b[1]+1 == b[2])
+		}
 	}
 	if c.rx.video.next != before {
 		l.report(nil) // opens the host's send gate
@@ -576,6 +635,12 @@ func (l *mediaLink) run() {
 		c := l.c
 		c.mediaMu.Lock()
 		asks, key := c.rx.tick(now)
+		if kbps := l.train.rate(now); kbps > 0 {
+			c.log.Info("companion: link measured", "kbps", kbps)
+			if c.onRate != nil {
+				c.onRate(kbps)
+			}
+		}
 		every := mediaReport
 		if !c.rx.udp {
 			every = mediaKnock

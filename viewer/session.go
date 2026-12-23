@@ -91,6 +91,7 @@ type Session struct {
 	compAudio          *pcmPlayer
 	compAudioRate      int
 	compAudioCh        int
+	compAAC            aacDecoder
 	disableAudioDevice bool // tests skip opening an OS audio device for companion PCM
 	post               func(func())
 	posterMu           sync.RWMutex
