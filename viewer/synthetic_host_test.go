@@ -102,15 +102,18 @@ func TestSyntheticHost(t *testing.T) {
 	done := make(chan struct{})
 	go func() { _ = s.Run(); close(done) }()
 	time.Sleep(20 * time.Second)
+	s.compAAC.mu.Lock()
+	t.Logf("compressed sound: %v", s.compAAC.dec != nil)
+	s.compAAC.mu.Unlock()
+	s.compMu.Lock()
+	t.Logf("sound: %v", s.compAudio != nil)
+	s.compMu.Unlock()
 	s.Close()
 	<-done
 	if len(got) == 0 {
 		t.Fatal("no pictures")
 	}
 	t.Logf("first picture after %d ms, %d kB; first 5 by %d ms", got[0].at.Milliseconds(), got[0].bytes/1000, got[min(4, len(got)-1)].at.Milliseconds())
-	s.compAAC.mu.Lock()
-	t.Logf("compressed sound: %v", s.compAAC.dec != nil)
-	s.compAAC.mu.Unlock()
 	t.Logf("last picture captured at %d ms", got[len(got)-1].pts/1000)
 	base := slices.MinFunc(got, func(a, b arrival) int { return int(a.delay - b.delay) }).delay
 	for sec := range 20 {
