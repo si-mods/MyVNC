@@ -140,7 +140,16 @@ type macHostCtrl struct {
 	errText            string
 	showToken          bool
 	portText           string
+
+	retryUnit time.Duration // wait before the first restart after a crash
+	crashes   int           // in a row, each doubles the wait
+	readyAt   time.Time
 }
+
+const (
+	macHostRetryMax = time.Minute
+	macHostStable   = time.Minute // a host that ran this long starts over with a short wait
+)
 
 func newMacHostCtrl(supported bool, port int) *macHostCtrl {
 	if port <= 0 {
@@ -156,6 +165,7 @@ func newMacHostCtrl(supported bool, port int) *macHostCtrl {
 		adaptiveFPS:    true,
 		curtain:        true,
 		portText:       strconv.Itoa(port),
+		retryUnit:      time.Second,
 	}
 }
 
@@ -621,6 +631,34 @@ func (a *app) startMacHost() {
 	if a.mh == nil || !a.mh.supported {
 		return
 	}
+	a.mh.crashes = 0
+	a.launchMacHost()
+}
+
+// macHostDied starts the host again after it ended on its own; the Mac would
+// stay out of reach until somebody comes to it. Anything the user does with the
+// host changes gen and so cancels it.
+func (a *app) macHostDied(gen uint64) {
+	if !a.cfg.MacHostEnabled {
+		return
+	}
+	if !a.mh.readyAt.IsZero() && time.Since(a.mh.readyAt) >= macHostStable {
+		a.mh.crashes = 0
+	}
+	a.mh.readyAt = time.Time{}
+	wait := min(a.mh.retryUnit<<min(a.mh.crashes, 10), macHostRetryMax)
+	a.mh.crashes++
+	a.log.Warn("mac host ended, starting it again", "in", wait, "crashes", a.mh.crashes)
+	time.AfterFunc(wait, func() {
+		a.post(func() {
+			if a.mh.gen == gen && a.cfg.MacHostEnabled {
+				a.launchMacHost()
+			}
+		})
+	})
+}
+
+func (a *app) launchMacHost() {
 	a.stopMacHost()
 
 	a.mh.gen++
@@ -688,6 +726,10 @@ func (a *app) startMacHost() {
 				a.mh.starting = false
 				a.mh.running = false
 				a.mh.errText = err.Error()
+				if a.mh.crashes > 0 {
+					a.macHostDied(gen) // it ran before: the cause may pass
+					return
+				}
 				a.cfg.MacHostEnabled = false
 				a.saveConfig()
 			})
@@ -718,6 +760,7 @@ func (a *app) startMacHost() {
 				a.mh.permKnown = true
 				a.mh.starting = false
 				a.mh.running = true
+				a.mh.readyAt = time.Now()
 				a.mh.errText = ""
 			})
 		}
@@ -752,6 +795,7 @@ func (a *app) startMacHost() {
 			if exitErr != nil {
 				a.mh.errText = exitErr.Error()
 			}
+			a.macHostDied(gen)
 		})
 	}()
 }
