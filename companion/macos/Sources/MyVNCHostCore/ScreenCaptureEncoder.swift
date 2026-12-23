@@ -198,6 +198,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     private var maxBitrateKbps: Int = 40_000
     private var crispBitrateRestorePending = false
     private var captureAudio: Bool
+    private let showsCursor: Bool
     private var activeDisplayID: CGDirectDisplayID = 0
     private var _excludedWindowIDs: Set<CGWindowID> = []
     private var forceNextKeyframe = false
@@ -227,7 +228,8 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         height: Int,
         fps: Int,
         bitrateKbps: Int = 12_000,
-        captureAudio: Bool = true
+        captureAudio: Bool = true,
+        showsCursor: Bool = true
     ) {
         self.codec = codec
         self.width = max(DisplayBounds.minWidth, width & ~1)
@@ -235,6 +237,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         self.fps = min(max(fps, DisplayBounds.minRefreshHz), DisplayBounds.maxRefreshHz)
         self.bitrateKbps = max(500, bitrateKbps)
         self.captureAudio = captureAudio
+        self.showsCursor = showsCursor
         super.init()
     }
 
@@ -613,7 +616,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         streamConfig.height = height
         streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
         streamConfig.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-        streamConfig.showsCursor = true
+        streamConfig.showsCursor = showsCursor
         streamConfig.queueDepth = 4
         streamConfig.capturesAudio = captureAudio
         if captureAudio {

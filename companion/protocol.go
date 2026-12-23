@@ -33,6 +33,8 @@ const (
 	MaxHandshakePayloadSize = 256 << 10
 	// MaxClipboardSize is the maximum allowed UTF-8 clipboard payload size (4 MiB).
 	MaxClipboardSize = 4 << 20
+	// MaxCursorSize is the maximum cursor shape width and height in pixels.
+	MaxCursorSize = 256
 
 	clientProofPrefix = "myvnc-companion-v1:"
 	serverProofPrefix = "myvnc-server-v1:"
@@ -54,6 +56,7 @@ const (
 	touchContactSize     = 16
 	feedbackSize         = 12
 	pingPongSize         = 8
+	cursorHeaderSize     = 8
 )
 
 var frameMagic = [4]byte{0x4d, 0x59, 0x43, 0x31} // "MYC1"
@@ -76,6 +79,7 @@ const (
 	CapSessionTakeover Caps = 1 << 11 // host supports seamless multi-device session takeover
 	CapDirectUnlock    Caps = 1 << 12 // host supports direct lock-screen unlock / dark-screen handoff
 	CapARDConflict     Caps = 1 << 13 // Apple Screen Sharing High Performance is currently holding host displays
+	CapCursorShape     Caps = 1 << 14 // cursor shapes travel as MsgCursorShape instead of in the video
 )
 
 // Message types carried in the MYC1 frame header Type field.
@@ -91,6 +95,7 @@ const (
 	MsgDisplayChanged   uint8 = 0x21
 	MsgGatherWindows    uint8 = 0x22
 	MsgGatherResult     uint8 = 0x23
+	MsgCursorShape      uint8 = 0x24 // Server -> Client: the host cursor changed shape
 	MsgPointerEvent     uint8 = 0x30
 	MsgScrollEvent      uint8 = 0x31
 	MsgKeyEvent         uint8 = 0x32
@@ -322,6 +327,17 @@ type Feedback struct {
 // takes over the active session.
 type SessionTakenOver struct {
 	By string
+}
+
+// CursorShape is the host's current cursor in display pixels: top-down RGBA
+// with premultiplied alpha, Width*4 bytes per row.
+// Pix aliases the input slice returned by UnmarshalCursorShape.
+type CursorShape struct {
+	Width  uint16
+	Height uint16
+	HotX   uint16
+	HotY   uint16
+	Pix    []byte
 }
 
 // ComputeClientProof computes HMAC-SHA256(token, "myvnc-companion-v1:" || serverNonce || clientNonce).
@@ -1083,4 +1099,50 @@ func DecodeSessionTakenOver(b []byte) (SessionTakenOver, error) {
 		return SessionTakenOver{}, fmt.Errorf("%w: session taken over has %d trailing bytes", ErrMalformed, len(b)-off)
 	}
 	return SessionTakenOver{By: by}, nil
+}
+
+func validateCursorShape(c CursorShape) error {
+	if c.Width == 0 || c.Height == 0 || c.Width > MaxCursorSize || c.Height > MaxCursorSize {
+		return fmt.Errorf("%w: cursor size %dx%d", ErrMalformed, c.Width, c.Height)
+	}
+	if c.HotX >= c.Width || c.HotY >= c.Height {
+		return fmt.Errorf("%w: cursor hotspot %d,%d outside %dx%d", ErrMalformed, c.HotX, c.HotY, c.Width, c.Height)
+	}
+	if want := int(c.Width) * int(c.Height) * 4; len(c.Pix) != want {
+		return fmt.Errorf("%w: cursor pixels %d bytes (want %d)", ErrMalformed, len(c.Pix), want)
+	}
+	return nil
+}
+
+// MarshalCursorShape encodes a MsgCursorShape payload.
+func MarshalCursorShape(c CursorShape) ([]byte, error) {
+	if err := validateCursorShape(c); err != nil {
+		return nil, err
+	}
+	b := make([]byte, cursorHeaderSize+len(c.Pix))
+	binary.BigEndian.PutUint16(b[0:2], c.Width)
+	binary.BigEndian.PutUint16(b[2:4], c.Height)
+	binary.BigEndian.PutUint16(b[4:6], c.HotX)
+	binary.BigEndian.PutUint16(b[6:8], c.HotY)
+	copy(b[cursorHeaderSize:], c.Pix)
+	return b, nil
+}
+
+// UnmarshalCursorShape decodes a MsgCursorShape payload.
+// The returned Pix slice aliases b.
+func UnmarshalCursorShape(b []byte) (CursorShape, error) {
+	if len(b) < cursorHeaderSize {
+		return CursorShape{}, fmt.Errorf("%w: cursor shape too short (%d)", ErrMalformed, len(b))
+	}
+	c := CursorShape{
+		Width:  binary.BigEndian.Uint16(b[0:2]),
+		Height: binary.BigEndian.Uint16(b[2:4]),
+		HotX:   binary.BigEndian.Uint16(b[4:6]),
+		HotY:   binary.BigEndian.Uint16(b[6:8]),
+		Pix:    b[cursorHeaderSize:],
+	}
+	if err := validateCursorShape(c); err != nil {
+		return CursorShape{}, err
+	}
+	return c, nil
 }

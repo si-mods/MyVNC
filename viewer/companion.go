@@ -4,6 +4,7 @@ package viewer
 
 import (
 	"context"
+	"image"
 	"slices"
 
 	"github.com/si-mods/MyVNC/companion"
@@ -19,7 +20,8 @@ const defaultCompanionCaps = companion.CapH264 |
 	companion.CapAudioPCM |
 	companion.CapWindowGather |
 	companion.CapCoreHIDTouch |
-	companion.CapClipboard
+	companion.CapClipboard |
+	companion.CapCursorShape
 
 // ConnectCompanion dials a Mac Companion host over MYC1 v1 TLS 1.3 with mutual
 // HMAC-SHA256 authentication and returns a Session backed by it.
@@ -195,6 +197,13 @@ func (h companionHandler) OnDisplayChanged(d companion.DisplayChanged) {
 }
 func (h companionHandler) OnGatherResult(r companion.GatherResult) { h.s.onCompanionGatherResult(r) }
 func (h companionHandler) OnClipboard(text string)                 { h.s.Clipboard(text) }
+
+// OnCursorShape shows the host's cursor at the local pointer, as RFB cursors.
+func (h companionHandler) OnCursorShape(c companion.CursorShape) {
+	w, ht := int(c.Width), int(c.Height)
+	h.s.Cursor(&image.RGBA{Pix: c.Pix, Stride: 4 * w, Rect: image.Rect(0, 0, w, ht)},
+		image.Pt(int(c.HotX), int(c.HotY)))
+}
 
 func (s *Session) onCompanionVideo(f companion.VideoFrame) {
 	if s.video == nil || len(f.Data) == 0 {
