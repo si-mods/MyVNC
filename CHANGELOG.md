@@ -9,7 +9,7 @@ from it and fails when the file exists but has no section for the version in `my
 - Sign in to a locked Mac within MDP on macOS 27 and later, without the detour over Screen Sharing. The detour also locked the Mac again as it ended, so the password was needed twice. Update MyVNC on both computers; older macOS versions still use Screen Sharing to unlock.
 - Clearer switch from Screen Sharing to MDP: the banner says what changes and whether a pairing code is needed, the switch has its own progress view, and a failed or canceled switch returns to the previous connection.
 - The Dock and menu bar appear in MDP sessions again: the virtual display sometimes failed to become the Main Display, because macOS was not yet ready to arrange it. The Mac host now retries until it is. Update MyVNC on the Mac.
-- The home page no longer shows a card while the Mac Companion is running. Its status, address and pairing code are in Settings → Mac Companion.
+- The home page no longer shows a card while the Mac Companion is running. Its status, address and pairing code are in Settings → Share This Mac.
 - No more notice about windows moved to the virtual display on each MDP connection.
 
 ## 0.10.3
