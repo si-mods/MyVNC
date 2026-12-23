@@ -3,7 +3,7 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
-## Unreleased
+## 0.10.10
 
 - MDP works on slow links. MyVNC measures the link with a short burst before the first picture and starts at the speed it carries: a 1 Mbit/s link shows the first picture in under a second instead of after several, and a fast one is at full quality in about 5 seconds. Update MyVNC on both computers.
 - Fixed: on a link below about 3 Mbit/s the MDP picture could stop for good over UDP. The Mac sent faster than the link carries, and the viewer kept asking for more large pictures while one was still arriving.
