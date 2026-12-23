@@ -1085,6 +1085,12 @@ public final class CompanionServer {
     private func handleConfigureDisplay(_ req: ConfigureDisplay, session: ClientSession) {
         guard isSessionAuthenticated(session) else { return }
 
+        // Growing the display recreates it, which can stop the capture; the
+        // recovery must then bring back this size, not the one of the Hello.
+        stateLock.lock()
+        session.requestedGeometry = (req.logicalW, req.logicalH, req.scaleMilli, req.refreshHz)
+        stateLock.unlock()
+
         let result = displayManager.configure(
             logicalW: req.logicalW,
             logicalH: req.logicalH,
