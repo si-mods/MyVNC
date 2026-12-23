@@ -627,6 +627,26 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertNil(KeyMapper.character(keySym: 0xFF0D, scanCode: 0))
     }
 
+    /// macOS keeps fn after an arrow key: the next shortcut and click must not
+    /// carry it.
+    func testArrowKeyFlagsDoNotStick() throws {
+        let injector = InputInjector()
+        var events: [CGEvent] = []
+        injector.post = { events.append($0) }
+        let sticky: CGEventFlags = [.maskSecondaryFn, .maskNumericPad]
+        injector.handleKey(KeyEvent(keySym: 0xFF53, scanCode: 0, down: true))
+        XCTAssertTrue(try XCTUnwrap(events.last).flags.isSuperset(of: sticky))
+        injector.handleKey(KeyEvent(keySym: 0xFFC2, scanCode: 0, down: true)) // F5
+        XCTAssertEqual(try XCTUnwrap(events.last).flags.intersection(sticky), .maskSecondaryFn)
+
+        events = []
+        injector.handleKey(KeyEvent(keySym: 0xFFEB, scanCode: 0, down: true))
+        injector.handleKey(KeyEvent(keySym: 0x73, scanCode: 0, down: true))
+        injector.handlePointer(PointerEvent(x: 0.5, y: 0.5, buttons: 1, kind: .down), displayID: CGMainDisplayID())
+        XCTAssertEqual(events.count, 3)
+        XCTAssertTrue(events.allSatisfy { $0.flags.isDisjoint(with: sticky) && $0.flags.contains(.maskCommand) })
+    }
+
     func testDirectUnlockOSVersions() {
         for (version, want) in [("27.0", true), ("27.3", true), ("28.1", true), ("26.4", false), ("15.6", false), ("", false)] {
             XCTAssertEqual(CompanionServer.supportsDirectUnlock(osVersion: version), want, version)
