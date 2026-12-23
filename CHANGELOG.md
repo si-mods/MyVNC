@@ -9,6 +9,8 @@ from it and fails when the file exists but has no section for the version in `my
 - "Launch at login & keep running" starts MyVNC in the menu bar, without its window. Turning it on no longer starts a second MyVNC, which failed on the port in use and switched sharing off, and turning it off no longer ends a MyVNC started at login.
 - The Mac's own displays are black during an MDP session, so nobody near the Mac sees what you do. This privacy curtain was off unless switched on in Settings → Share This Mac, and even when on it could miss the display: once the virtual display took its place on the desktop, the curtain stayed behind on the wrong one. Now it is on by default, and follows every display that moves or is plugged in.
 - Esc on the Mac's keyboard locks the Mac instead of opening the desktop to whoever is there; signing in at the Mac takes the curtain away. Esc pressed in the remote session no longer counts. With "Lock Mac on disconnect", the curtain now stays until the Mac is locked. Update MyVNC on the Mac.
+- Sharper text in MDP sessions. The video now carries full color detail (HEVC 4:4:4) when the graphics card of the viewing computer decodes it, so colored text and thin lines no longer blur. And when the screen stops changing, the picture sharpens step by step within about a second, instead of one large picture that a slow link had to wait for. Update MyVNC on both computers.
+- When the Mac's hardware video encoder stops working, the picture no longer freezes until you reconnect: the Mac restarts the encoder, uses the software one meanwhile, and goes back to the hardware later. Update MyVNC on the Mac.
 
 ## 0.10.6
 

@@ -24,6 +24,14 @@ const defaultCompanionCaps = companion.CapH264 |
 	companion.CapClipboard |
 	companion.CapCursorShape
 
+// decodes444 reports whether a GPU decodes HEVC 4:4:4 in mode m. In software it
+// is too slow for a desktop's size and frame rate.
+func decodes444(m mf.Mode, gpus []mf.GPU) bool {
+	return m != mf.Software && slices.ContainsFunc(gpus, func(g mf.GPU) bool {
+		return slices.Contains(g.Profiles, mf.ProfileHEVCMain444)
+	})
+}
+
 // ConnectCompanion dials a Mac Companion host over MYC1 v1 TLS 1.3 with mutual
 // HMAC-SHA256 authentication and returns a Session backed by it.
 // post runs UI-thread callbacks.
@@ -41,6 +49,9 @@ func ConnectCompanionHeadless(ctx context.Context, addr string, opt companion.Op
 func connectCompanion(ctx context.Context, addr string, opt companion.Options, dec mf.Mode, post func(func()), onFrame func(*image.RGBA, []image.Rectangle)) (*Session, error) {
 	if opt.Caps == 0 {
 		opt.Caps = defaultCompanionCaps
+		if decodes444(dec, mf.GPUs()) {
+			opt.Caps |= companion.CapHEVC444
+		}
 	}
 	targetFPS := int(opt.MaxFPS)
 	if targetFPS <= 0 {

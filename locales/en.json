@@ -862,7 +862,7 @@
   "macHostLockOnDisconnectHint": "Lock this Mac automatically when the final remote session disconnects (skipped during device takeover).",
   "@macHostLockOnDisconnectHint": { "description": "Hint under the Lock Mac on disconnect toggle." },
   "macHostAdaptiveFPS": "Adaptive FPS & crisp still frame",
-  "@macHostAdaptiveFPS": { "description": "Toggle for adaptive idle frame rate pacing and crisp settled keyframes." },
+  "@macHostAdaptiveFPS": { "description": "Toggle for adaptive idle frame rate pacing and refinement of a still picture." },
   "macHostAdaptiveFPSHint": "Step down to 30 fps when idle and send a sharp bitrate-boosted keyframe once motion settles.",
   "@macHostAdaptiveFPSHint": { "description": "Hint under the Adaptive FPS toggle." },
   "macHostOneTimeCode": "One-time pairing code",

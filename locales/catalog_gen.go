@@ -6538,7 +6538,8 @@ func (msgs Messages) MacHostLockOnDisconnectHint() string {
 // MacHostAdaptiveFPS says "Adaptive FPS & crisp still frame"
 // in the language the app shows.
 //
-// Toggle for adaptive idle frame rate pacing and crisp settled keyframes.
+// Toggle for adaptive idle frame rate pacing and refinement of a still
+// picture.
 func MacHostAdaptiveFPS() string {
 	return i18n.Say(func(l string) string { return In(l).MacHostAdaptiveFPS() })
 }
@@ -6546,7 +6547,8 @@ func MacHostAdaptiveFPS() string {
 // MacHostAdaptiveFPS says "Adaptive FPS & crisp still frame"
 // in the language of msgs.
 //
-// Toggle for adaptive idle frame rate pacing and crisp settled keyframes.
+// Toggle for adaptive idle frame rate pacing and refinement of a still
+// picture.
 func (msgs Messages) MacHostAdaptiveFPS() string {
 	return Catalog.Format(msgs.locale, "macHostAdaptiveFPS", nil)
 }

@@ -196,7 +196,11 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     private var fps: Int
     private var bitrateKbps: Int
     private var maxBitrateKbps: Int = 40_000
-    private var crispBitrateRestorePending = false
+    /// What the viewer can take; the software encoder only does 4:2:0.
+    private var wantedChroma: VideoChroma
+    private var chroma: VideoChroma
+    private var recovery = EncoderRecovery()
+    private var refining = false
     private var captureAudio: Bool
     private let showsCursor: Bool
     private var activeDisplayID: CGDirectDisplayID = 0
@@ -214,11 +218,18 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     /// means that the picture is encoded. Set before `start`, called on the
     /// capture queue.
     public var admitsPicture: (() -> Bool)?
+    public var onLog: ((String) -> Void)?
+    /// Tests: swallows the answers of the encoder in use when it returns true.
+    var losesOutput: ((EncoderRecovery.Mode) -> Bool)?
 
     // Capture queue only.
     private var hold = PictureHold<CMSampleBuffer>()
     private var budget = PictureBudget()
     private var holdPollScheduled = false
+    private var refiner = StillRefiner()
+    private var refineToken = 0
+    private var lastPicture: CVImageBuffer?
+    private var recoveryCheckScheduled = false
 
     public var excludedWindowIDs: Set<CGWindowID> {
         get {
@@ -233,6 +244,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
 
     public init(
         codec: VideoCodec,
+        chroma: VideoChroma = .yuv420,
         width: Int,
         height: Int,
         fps: Int,
@@ -241,6 +253,8 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         showsCursor: Bool = true
     ) {
         self.codec = codec
+        self.wantedChroma = codec == .hevc ? chroma : .yuv420
+        self.chroma = self.wantedChroma
         self.width = max(DisplayBounds.minWidth, width & ~1)
         self.height = max(DisplayBounds.minHeight, height & ~1)
         self.fps = min(max(fps, DisplayBounds.minRefreshHz), DisplayBounds.maxRefreshHz)
@@ -336,20 +350,12 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
 
         let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
+        let newSession = try openSession()
         let streamConfig = makeStreamConfiguration(
             width: currentConfig.width,
             height: currentConfig.height,
             fps: currentConfig.fps,
             captureAudio: currentConfig.captureAudio
-        )
-
-        let newSession = try Self.createCompressionSession(
-            owner: self,
-            codec: currentConfig.codec,
-            width: currentConfig.width,
-            height: currentConfig.height,
-            fps: currentConfig.fps,
-            bitrateKbps: currentConfig.bitrateKbps
         )
 
         lock.lock()
@@ -364,7 +370,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         compressionSession = newSession
         sessionGeneration = myGen
         forceNextKeyframe = true
-        crispBitrateRestorePending = false
+        recovery.restart()
         lock.unlock()
 
         do {
@@ -434,6 +440,9 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         captureQueue.sync {
             hold.clear()
             budget = PictureBudget()
+            refiner = StillRefiner()
+            refineToken += 1
+            lastPicture = nil
             if let oldSession {
                 Self.finishAndInvalidate(session: oldSession)
             }
@@ -547,34 +556,6 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
     }
 
-    public func requestCrispKeyframe(bitrateMultiplier: Double = 1.5) {
-        let safeMultiplier = max(1.0, bitrateMultiplier)
-        captureQueue.async { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            guard !self.isStopping else {
-                self.lock.unlock()
-                return
-            }
-            let base = self.scaledBitrateLocked
-            let boosted = min(max(Int((Double(base) * safeMultiplier).rounded()), 500), self.maxBitrateKbps)
-            self.forceNextKeyframe = true
-            let session = self.compressionSession
-            if boosted > base {
-                self.crispBitrateRestorePending = true
-            }
-            self.lock.unlock()
-
-            if let session, boosted > base {
-                VTSessionSetProperty(
-                    session,
-                    key: kVTCompressionPropertyKey_AverageBitRate,
-                    value: NSNumber(value: boosted * 1000)
-                )
-            }
-        }
-    }
-
     public func forceKeyframe() {
         captureQueue.async { [weak self] in
             guard let self else { return }
@@ -585,6 +566,10 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             }
             self.forceNextKeyframe = true
             self.lock.unlock()
+            // A still screen gives no new picture to carry it.
+            if let picture = self.lastPicture, self.hold.held == nil {
+                self.encode(picture, pts: CMClockGetTime(CMClockGetHostTimeClock()), duration: .invalid)
+            }
         }
     }
 
@@ -592,7 +577,6 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         let clamped = min(max(500, kbps), maxBitrateKbps)
         lock.lock()
         bitrateKbps = clamped
-        crispBitrateRestorePending = false
         guard !isStopping else {
             lock.unlock()
             return
@@ -616,9 +600,10 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
     }
 
-    /// The bitrate after `budget`. Capture queue only, with the lock held.
+    /// The bitrate after `budget`, raised for a still picture. Capture queue
+    /// only, with the lock held.
     private var scaledBitrateLocked: Int {
-        max(500, Int(Double(bitrateKbps) * budget.scale))
+        max(500, Int(Double(bitrateKbps) * budget.scale * (refining ? StillRefiner.boost : 1)))
     }
 
     private func makeStreamConfiguration(
@@ -631,11 +616,15 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         streamConfig.width = width
         streamConfig.height = height
         streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
-        streamConfig.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        // ScreenCaptureKit has no 8-bit 4:4:4 format; the encoder converts BGRA.
+        streamConfig.pixelFormat = wantedChroma == .yuv444
+            ? kCVPixelFormatType_32BGRA
+            : kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         streamConfig.showsCursor = showsCursor
-        // Three pictures in the encoder, one held by the gate, two to capture into:
-        // without a free one, the last picture before the screen stops is lost.
-        streamConfig.queueDepth = 6
+        // Three pictures in the encoder, one held by the gate, one kept to refine,
+        // two to capture into: without a free one, the last picture before the
+        // screen stops is lost.
+        streamConfig.queueDepth = 7
         streamConfig.capturesAudio = captureAudio
         if captureAudio {
             streamConfig.sampleRate = 48_000
@@ -663,6 +652,8 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         let changed = sampleBufferHasScreenActivity(sampleBuffer)
         onFrameActivity?(changed)
         guard changed else { return }
+        refineToken += 1 // ends the refinement of the picture before
+        refiner.changed(share: changedShare(sampleBuffer))
         budget.pictureCaptured()
         if budget.update() {
             lock.lock()
@@ -682,13 +673,9 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
 
     /// Starts the encoder without a capture stream; `feed` supplies pictures.
     func startWithoutCapture() throws {
+        let session = try openSession()
         lock.lock()
-        let config = (codec, width, height, fps, bitrateKbps)
-        lock.unlock()
-        let session = try Self.createCompressionSession(
-            owner: self, codec: config.0, width: config.1, height: config.2, fps: config.3, bitrateKbps: config.4
-        )
-        lock.lock()
+        recovery.restart()
         generation &+= 1
         sessionGeneration = generation
         compressionSession = session
@@ -729,6 +716,161 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         return CMSampleBufferGetImageBuffer(sampleBuffer) != nil
     }
 
+    /// The part of the picture that changed, from 0 to 1.
+    private func changedShare(_ sampleBuffer: CMSampleBuffer) -> Double {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let rects = attachments.first?[.dirtyRects] as? [Any],
+              let image = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            return 1
+        }
+        let total = Double(CVPixelBufferGetWidth(image) * CVPixelBufferGetHeight(image))
+        let dirty = rects.reduce(0.0) { sum, item in
+            guard let rect = CGRect(dictionaryRepresentation: item as! CFDictionary) else { return sum }
+            return sum + Double(rect.width * rect.height)
+        }
+        return total > 0 ? dirty / total : 1
+    }
+
+    // MARK: - Still pictures
+
+    /// Encodes the last picture again a few times, each time finer. Called once
+    /// the screen has stopped changing; the next change ends it.
+    public func refineStill() {
+        captureQueue.async { [weak self] in
+            guard let self else { return }
+            self.refineToken += 1
+            self.refineStep(self.refineToken)
+        }
+    }
+
+    private func refineStep(_ token: Int) {
+        guard token == refineToken, refiner.left > 0, let picture = lastPicture else {
+            if token == refineToken { setRefining(false) }
+            return
+        }
+        // A closed gate means that the link has no room; try again later.
+        if hold.held == nil, admitsPicture?() ?? true {
+            setRefining(true)
+            refiner.passDone()
+            encode(picture, pts: CMClockGetTime(CMClockGetHostTimeClock()), duration: .invalid)
+        }
+        captureQueue.asyncAfter(deadline: .now() + StillRefiner.interval) { [weak self] in
+            self?.refineStep(token)
+        }
+    }
+
+    private func setRefining(_ on: Bool) {
+        lock.lock()
+        guard refining != on, let session = compressionSession, !isStopping else {
+            if isStopping { refining = false }
+            lock.unlock()
+            return
+        }
+        refining = on
+        let target = scaledBitrateLocked
+        lock.unlock()
+        VTSessionSetProperty(
+            session,
+            key: kVTCompressionPropertyKey_AverageBitRate,
+            value: NSNumber(value: target * 1000)
+        )
+    }
+
+    // MARK: - Encoder recovery
+
+    /// Makes a session for the encoder that `recovery` chose, and sets `chroma`.
+    private func openSession() throws -> VTCompressionSession {
+        lock.lock()
+        let hardware = recovery.mode == .hardware
+        let config = (codec, width, height, fps, bitrateKbps)
+        let wanted = hardware ? wantedChroma : .yuv420
+        lock.unlock()
+        func create(_ chroma: VideoChroma) throws -> VTCompressionSession {
+            try Self.createCompressionSession(
+                owner: self, codec: config.0, chroma: chroma, hardware: hardware,
+                width: config.1, height: config.2, fps: config.3, bitrateKbps: config.4
+            )
+        }
+        var used = wanted
+        let session: VTCompressionSession
+        do {
+            session = try create(wanted)
+        } catch where wanted == .yuv444 {
+            onLog?("This Mac cannot encode 4:4:4 video (\(error)); using 4:2:0")
+            used = .yuv420
+            session = try create(.yuv420)
+        }
+        lock.lock()
+        chroma = used
+        if hardware { wantedChroma = used }
+        lock.unlock()
+        return session
+    }
+
+    /// Looks for a silent encoder while an answer is due. Capture queue only.
+    private func scheduleRecoveryCheck() {
+        guard !recoveryCheckScheduled else { return }
+        recoveryCheckScheduled = true
+        captureQueue.asyncAfter(deadline: .now() + EncoderRecovery.retry) { [weak self] in
+            guard let self else { return }
+            self.recoveryCheckScheduled = false
+            self.lock.lock()
+            let running = self.compressionSession != nil && !self.isStopping
+            let due = running && self.recovery.needsRestart(at: SendGate.now())
+            let waiting = running && self.recovery.isWaiting
+            self.lock.unlock()
+            if due {
+                self.restartSession()
+            } else if waiting {
+                self.scheduleRecoveryCheck()
+            }
+        }
+    }
+
+    /// Replaces the session and encodes the last picture again, as a keyframe.
+    private func restartSession() {
+        let now = SendGate.now()
+        lock.lock()
+        let silent = recovery.isWaiting
+        let mode = recovery.restart(at: now)
+        let myGen = generation
+        lock.unlock()
+        onLog?((silent ? "Video encoder stopped answering; " : "")
+            + (mode == .hardware ? "starting the hardware encoder" : "using the software encoder"))
+
+        let new: VTCompressionSession
+        do {
+            new = try openSession()
+        } catch {
+            onLog?("Video encoder: \(error)")
+            lock.lock()
+            recovery.failed(at: now)
+            lock.unlock()
+            scheduleRecoveryCheck()
+            return
+        }
+        lock.lock()
+        let current = generation == myGen && !isStopping
+        let unused = current ? compressionSession : new
+        if current {
+            compressionSession = new
+            sessionGeneration = myGen
+            forceNextKeyframe = true
+            refining = false
+        }
+        lock.unlock()
+        // Waiting for a stuck session could take the capture queue with it. The
+        // closure keeps self alive: the session's callback refers to it.
+        if let unused {
+            DispatchQueue.global().async { [self] in
+                withExtendedLifetime(self) { VTCompressionSessionInvalidate(unused) }
+            }
+        }
+        if current, let lastPicture {
+            encode(lastPicture, pts: CMClockGetTime(CMClockGetHostTimeClock()), duration: .invalid)
+        }
+    }
+
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
         lock.lock()
         let stopping = isStopping
@@ -767,6 +909,8 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     private static func createCompressionSession(
         owner: ScreenCaptureEncoder,
         codec: VideoCodec,
+        chroma: VideoChroma,
+        hardware: Bool,
         width: Int,
         height: Int,
         fps: Int,
@@ -774,7 +918,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     ) throws -> VTCompressionSession {
         let codecType: CMVideoCodecType = (codec == .hevc) ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
         let encoderSpec: [String: Any] = [
-            kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: true,
+            kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder as String: hardware,
         ]
 
         var sessionOut: VTCompressionSession?
@@ -800,13 +944,40 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: bitrateKbps * 1000))
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: NSNumber(value: fps))
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: fps * 2))
-        let profile = (codec == .hevc) ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: profile)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: NSNumber(value: Self.keyframeInterval))
+        // BGRA pictures carry no matrix; without these the viewer has to guess.
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries, value: kCVImageBufferColorPrimaries_ITU_R_709_2)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction, value: kCVImageBufferTransferFunction_ITU_R_709_2)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+        let profile = switch (codec, chroma) {
+        case (.hevc, .yuv444): hevcMain444
+        case (.hevc, _): kVTProfileLevel_HEVC_Main_AutoLevel
+        default: kVTProfileLevel_H264_High_AutoLevel
+        }
+        let profileStatus = VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: profile)
+        if chroma == .yuv444 {
+            // Without the profile the pictures would be 4:2:0, and in software too slow.
+            var value: CFTypeRef?
+            VTSessionCopyProperty(
+                session, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder,
+                allocator: nil, valueOut: &value
+            )
+            guard profileStatus == noErr, value as? Bool == true else {
+                VTCompressionSessionInvalidate(session)
+                throw EncoderError.compressionSessionFailed(profileStatus)
+            }
+        }
 
         VTCompressionSessionPrepareToEncodeFrames(session)
         return session
     }
+
+    /// VideoToolbox has this profile, but no public constant for it.
+    private static let hevcMain444 = "HEVC_Main444_AutoLevel" as CFString
+
+    /// Pictures between keyframes. Nothing gets lost on the way, and the viewer
+    /// asks for a keyframe when it needs one: regular ones only cost quality.
+    private static let keyframeInterval = 36_000
 
     private static func finishAndInvalidate(session: VTCompressionSession) {
         VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid)
@@ -815,7 +986,17 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
 
     private func encodeVideoSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
         guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        lastPicture = imageBuffer
+        setRefining(false)
+        encode(
+            imageBuffer,
+            pts: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
+            duration: CMSampleBufferGetDuration(sampleBuffer)
+        )
+    }
 
+    /// Capture queue only.
+    private func encode(_ imageBuffer: CVImageBuffer, pts: CMTime, duration: CMTime) {
         lock.lock()
         guard let session = compressionSession, !isStopping else {
             lock.unlock()
@@ -823,49 +1004,54 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
         let wantKeyframe = forceNextKeyframe
         forceNextKeyframe = false
-        let restoreBitrateAfterEncode = wantKeyframe && crispBitrateRestorePending
-        if restoreBitrateAfterEncode {
-            crispBitrateRestorePending = false
-        }
-        let normalBitrateKbps = scaledBitrateLocked
+        recovery.submitted(at: SendGate.now())
+        let epoch = recovery.epoch
         lock.unlock()
 
-        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        let duration = CMSampleBufferGetDuration(sampleBuffer)
         var frameProps: CFDictionary?
         if wantKeyframe {
             frameProps = [kVTEncodeFrameOptionKey_ForceKeyFrame as String: true] as CFDictionary
         }
 
-        VTCompressionSessionEncodeFrame(
+        let status = VTCompressionSessionEncodeFrame(
             session,
             imageBuffer: imageBuffer,
             presentationTimeStamp: pts,
             duration: duration,
             frameProperties: frameProps,
-            sourceFrameRefcon: nil,
+            sourceFrameRefcon: UnsafeMutableRawPointer(bitPattern: epoch),
             infoFlagsOut: nil
         )
-
-        if restoreBitrateAfterEncode {
-            VTSessionSetProperty(
-                session,
-                key: kVTCompressionPropertyKey_AverageBitRate,
-                value: NSNumber(value: normalBitrateKbps * 1000)
-            )
+        if status != noErr {
+            lock.lock()
+            recovery.failed(at: SendGate.now())
+            lock.unlock()
         }
+        scheduleRecoveryCheck()
     }
 
-    private static let vtOutputCallback: VTCompressionOutputCallback = { refcon, _, status, _, sampleBuffer in
-        guard status == noErr, let refcon, let sampleBuffer else { return }
+    private static let vtOutputCallback: VTCompressionOutputCallback = { refcon, frameRefcon, status, _, sampleBuffer in
+        guard let refcon else { return }
         let encoder = Unmanaged<ScreenCaptureEncoder>.fromOpaque(refcon).takeUnretainedValue()
+        guard encoder.accepts(status: status, epoch: Int(bitPattern: frameRefcon)), let sampleBuffer else { return }
         encoder.handleEncodedSampleBuffer(sampleBuffer)
+    }
+
+    /// Records the encoder's answer; whether it is a picture to send.
+    private func accepts(status: OSStatus, epoch: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if let losesOutput, losesOutput(recovery.mode) { return false }
+        guard recovery.answered(epoch: epoch, at: SendGate.now()) else { return false }
+        if status != noErr { recovery.failed(at: SendGate.now()) }
+        return status == noErr
     }
 
     private func handleEncodedSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
         lock.lock()
         let stopping = isStopping
         let currentCodec = codec
+        let currentChroma = chroma
         lock.unlock()
         guard !stopping else { return }
 
@@ -920,7 +1106,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         let frame = VideoFrame(
             ptsUs: ptsUs,
             codec: currentCodec,
-            chroma: .yuv420,
+            chroma: currentChroma,
             videoFlags: videoFlags,
             width: frameW,
             height: frameH,

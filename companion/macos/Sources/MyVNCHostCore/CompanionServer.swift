@@ -88,6 +88,7 @@ private final class ClientSession {
     var clientName: String = ""
     var serverNonce = Data()
     var negotiatedCodec: VideoCodec = .hevc
+    var negotiatedChroma: VideoChroma = .yuv420
     var requestedGeometry: (logicalW: UInt16, logicalH: UInt16, scaleMilli: UInt16, refreshHz: UInt16) = (1920, 1080, 1000, 60)
     var encoder: ScreenCaptureEncoder?
     var pipelineRunning = false
@@ -768,7 +769,6 @@ public final class CompanionServer {
                 let fb = try Feedback.decodePayload(frame.payload)
                 let oldBitrate = session.bitrateController.currentBitrateKbps
                 let newBitrate = session.bitrateController.apply(feedback: fb)
-                // Setting it again would cancel the boost of a pending crisp keyframe.
                 if newBitrate != oldBitrate {
                     session.sendGate.setBitrate(kbps: newBitrate)
                     getEncoder(for: session)?.updateBitrate(kbps: newBitrate)
@@ -800,6 +800,7 @@ public final class CompanionServer {
         } else {
             session.negotiatedCodec = .h264
         }
+        session.negotiatedChroma = session.negotiatedCodec == .hevc && hello.caps.contains(.hevc444) ? .yuv444 : .yuv420
 
         let targetFPS = hello.maxFPS > 0
             ? UInt16(min(Int(hello.maxFPS), config.defaultFPS))
@@ -982,6 +983,7 @@ public final class CompanionServer {
 
         let encoder = ScreenCaptureEncoder(
             codec: session.negotiatedCodec,
+            chroma: session.negotiatedChroma,
             width: displayResult.geometry.pixelWidth,
             height: displayResult.geometry.pixelHeight,
             fps: displayResult.geometry.refreshHz,
@@ -992,6 +994,8 @@ public final class CompanionServer {
         if !curtainWindowIDs.isEmpty {
             encoder.updateExcludedWindowIDs(curtainWindowIDs)
         }
+
+        encoder.onLog = { [weak self] in self?.log($0) }
 
         // Measures the round trip before pictures fill the connection.
         send(Ping(timestampNs: session.sendGate.probeSent()), on: session)
@@ -1492,8 +1496,8 @@ public final class CompanionServer {
         if let targetFPS = action.targetFPS {
             encoder.setTargetFPS(targetFPS)
         }
-        if action.requestCrispKeyframe {
-            encoder.requestCrispKeyframe(bitrateMultiplier: action.bitrateMultiplier)
+        if action.refineStill {
+            encoder.refineStill()
         }
     }
 

@@ -57,6 +57,9 @@ public struct Caps: OptionSet, Equatable, Sendable {
     public static let directUnlock    = Caps(rawValue: 1 << 12)
     public static let ardConflict     = Caps(rawValue: 1 << 13)
     public static let cursorShape     = Caps(rawValue: 1 << 14)
+    /// The viewer decodes HEVC 4:4:4 on its GPU. `chroma444` does not say so:
+    /// viewers up to 0.10.6 always set it.
+    public static let hevc444         = Caps(rawValue: 1 << 15)
 }
 
 // MARK: - Message Types
