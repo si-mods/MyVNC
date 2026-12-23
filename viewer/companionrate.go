@@ -9,6 +9,7 @@ import "time"
 // every host version follows.
 const (
 	compRateStart  = 12000 // kbit/s, what a host starts at
+	compRateFast   = 24000 // start at most here: a short train flatters Wi-Fi
 	compRateMin    = 500   // the host's floor
 	compRateMax    = 40000 // the host's ceiling
 	compRateEvery  = 500 * time.Millisecond
@@ -51,6 +52,13 @@ func newCompanionRate(maxKbps int) *companionRate {
 		limit = min(max(maxKbps, compRateMin), limit)
 	}
 	return &companionRate{target: min(compRateStart, limit), max: limit}
+}
+
+// measured starts from the link's speed, unless pictures have shown more already.
+func (r *companionRate) measured(kbps int) {
+	if r.lastCut.IsZero() {
+		r.target = max(min(kbps*7/10, compRateFast, r.max), compRateMin)
+	}
 }
 
 // due reports whether a picture at now ends the window.

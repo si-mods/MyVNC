@@ -16,6 +16,9 @@ enum MediaWire {
     static let tip: UInt8 = 2
     static let probe: UInt8 = 3
     static let status: UInt8 = 4
+    static let train: UInt8 = 5
+    /// Enough to time a fast link, and 0.3 s of a 1 Mbit/s one.
+    static let trainLength: UInt8 = 32
 }
 
 /// Encrypts datagrams of one direction. The counter is the nonce, so each
@@ -161,8 +164,12 @@ struct MediaPacer {
     private var tokens = MediaPacer.minBurst
     private var at: TimeInterval = 0
 
-    /// Pictures differ in size, so the pace is well above the video bitrate.
-    mutating func setBitrate(kbps: Int) { bytesPerSecond = Double(max(kbps * 4, 8000)) * 125 }
+    /// Pictures differ in size, so the pace is well above the video bitrate. On a
+    /// narrow link the bitrate is close to what it carries, and a faster pace
+    /// only overflows the queue in front of it.
+    mutating func setBitrate(kbps: Int) {
+        bytesPerSecond = Double(kbps < 8000 ? kbps * 3 / 2 : kbps * 4) * 125
+    }
 
     mutating func take(_ bytes: Int, at now: TimeInterval) -> Bool {
         tokens = min(tokens + max(0, now - at) * bytesPerSecond, max(Self.minBurst, bytesPerSecond * Self.burst))
@@ -176,7 +183,7 @@ struct MediaPacer {
 /// The UDP path of one session. Its state belongs to the socket's queue; the
 /// methods for the server only hand work to it.
 final class MediaSession {
-    /// Items are kept this long, to be sent again.
+    /// Items are kept this long after they were last sent, to be sent again.
     static let keep: TimeInterval = 1.5
     static let beat: TimeInterval = 0.05
 
@@ -188,10 +195,12 @@ final class MediaSession {
     var onVideoDone: ((UInt32) -> Void)?
     /// Tests: whether to lose a datagram.
     var loses: (() -> Bool)?
+    /// The client measures the link. Set before the offer is sent.
+    var measuresLink = false
 
     private struct Item {
         let payload: Data
-        let at: TimeInterval
+        var at: TimeInterval
         var count: Int { max(1, (payload.count + MediaWire.maxPiece - 1) / MediaWire.maxPiece) }
     }
 
@@ -279,6 +288,10 @@ final class MediaSession {
             w.writeUInt64(nonce)
             w.writeData(Data(count: MediaWire.maxPlain - 9))
             transmit(w.data, at: now)
+            if measuresLink {
+                measuresLink = false
+                sendTrain(at: now)
+            }
             return
         case .up:
             clear()
@@ -324,6 +337,7 @@ final class MediaSession {
                 return
             }
             drop(resend)
+            items[Int(piece.stream)][piece.number]?.at = now
             let start = item.payload.startIndex + piece.index * MediaWire.maxPiece
             var w = ByteWriter(capacity: MediaWire.maxPlain)
             w.writeUInt8(MediaWire.piece)
@@ -358,6 +372,18 @@ final class MediaSession {
         transmit(w.data, at: now)
     }
 
+    /// Datagrams at once, without the pacer: the way itself spreads them out.
+    private func sendTrain(at now: TimeInterval) {
+        for index in 0..<MediaWire.trainLength {
+            var w = ByteWriter(capacity: MediaWire.maxPlain)
+            w.writeUInt8(MediaWire.train)
+            w.writeUInt8(index)
+            w.writeUInt8(MediaWire.trainLength)
+            w.writeData(Data(count: MediaWire.maxPlain - 3))
+            transmit(w.data, at: now)
+        }
+    }
+
     private func transmit(_ plain: Data, at now: TimeInterval) {
         guard let peer, let datagram = out.seal(plain) else { return }
         if path.onUDP { path.sent(out.counter, at: now) }
@@ -382,7 +408,11 @@ final class MediaSession {
         }
         guard path.onUDP else { return }
         for stream in 0..<2 {
-            for (number, item) in items[stream] where now - item.at > Self.keep { items[stream][number] = nil }
+            for (number, item) in items[stream] where now - item.at > Self.keep {
+                // On a slow link a picture can wait long for its turn.
+                if stream == 0, freshHead < fresh.count, number >= fresh[freshHead].number { continue }
+                items[stream][number] = nil
+            }
         }
         if again.isEmpty, freshHead == fresh.count { sendTip(at: now) }
     }

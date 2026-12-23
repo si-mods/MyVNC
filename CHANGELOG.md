@@ -3,6 +3,13 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## Unreleased
+
+- MDP works on slow links. MyVNC measures the link with a short burst before the first picture and starts at the speed it carries: a 1 Mbit/s link shows the first picture in under a second instead of after several, and a fast one is at full quality in about 5 seconds. Update MyVNC on both computers.
+- Fixed: on a link below about 3 Mbit/s the MDP picture could stop for good over UDP. The Mac sent faster than the link carries, and the viewer kept asking for more large pictures while one was still arriving.
+- Below 8 Mbit/s a full picture of the Mac's screen is sent coarse and small first and sharpened right after.
+- Below 5 Mbit/s the Mac's sound is compressed (AAC, 128 kbit/s instead of 1.5 Mbit/s). This needs MyVNC on Windows as the viewer.
+
 ## 0.10.9
 
 - MDP stays responsive while a large picture moves. The Mac's video encoder slows down after a few seconds of work, and pictures queued up in it, each later than the one before. Now at most two are in it and only the newest waits. Beyond 2560×1440 at 60 fps the encoder favors speed, so 4K keeps close to 60 fps; the picture is a little softer while it moves. Update MyVNC on the Mac.

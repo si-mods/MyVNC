@@ -82,6 +82,8 @@ const (
 	CapCursorShape     Caps = 1 << 14 // cursor shapes travel as MsgCursorShape instead of in the video
 	CapHEVC444         Caps = 1 << 15 // viewer decodes HEVC 4:4:4 on its GPU; CapChroma444 does not say so, as viewers up to 0.10.6 always set it
 	CapUDPMedia        Caps = 1 << 16 // pictures and sound can travel over encrypted UDP, see media.go
+	CapLinkProbe       Caps = 1 << 17 // viewer measures the link from a train of datagrams, see media.go
+	CapAudioAAC        Caps = 1 << 18 // viewer decodes AudioAAC, which the host sends over a slow link
 )
 
 // LockBlocked reports a host that is locked and cannot serve its lock screen.
@@ -136,6 +138,7 @@ const (
 // Audio sample format identifiers.
 const (
 	AudioPCM16LE uint8 = 1
+	AudioAAC     uint8 = 2 // one AAC-LC access unit, without a header
 )
 
 // Window gather result status codes.
@@ -720,7 +723,7 @@ func UnmarshalVideoFrame(b []byte) (VideoFrame, error) {
 }
 
 func validateAudioParams(format uint8, dataLen int) error {
-	if format != AudioPCM16LE {
+	if format != AudioPCM16LE && format != AudioAAC {
 		return fmt.Errorf("%w: invalid audio format %d", ErrMalformed, format)
 	}
 	if dataLen > MaxPayloadSize-audioFrameHeaderSize {

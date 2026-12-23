@@ -43,6 +43,7 @@ final class SendGate: @unchecked Sendable {
     private var window = SendGate.initialWindow
     private var shrunkAt: UInt64 = 0 // the next ID at the last shrink
     private var kbps = 12_000
+    private var startsAt = -TimeInterval.infinity
     private var hasAnswer = false
     private var baseline: TimeInterval?
     private var previousBaseline: TimeInterval?
@@ -51,10 +52,19 @@ final class SendGate: @unchecked Sendable {
 
     static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    /// Holds the first picture until the client has measured the link, so that it
+    /// is not too large for it. The time limits the wait.
+    func awaitBitrate(until time: TimeInterval) {
+        lock.lock()
+        startsAt = time
+        lock.unlock()
+    }
+
     /// Sets the video bitrate that the session aims for.
     func setBitrate(kbps: Int) {
         lock.lock()
         self.kbps = kbps
+        startsAt = -.infinity
         lock.unlock()
     }
 
@@ -62,6 +72,7 @@ final class SendGate: @unchecked Sendable {
     func admitPicture(at now: TimeInterval = SendGate.now()) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        guard now >= startsAt else { return false }
         encoding.removeAll { now - $0 > Self.encodeLimit }
         if !isOpenLocked(now) {
             guard encoding.isEmpty, now - lastSentAt >= Self.timeLimit else { return false }

@@ -62,6 +62,10 @@ public struct Caps: OptionSet, Equatable, Sendable {
     public static let hevc444         = Caps(rawValue: 1 << 15)
     /// Pictures and sound can travel over encrypted UDP, see MediaPath.swift.
     public static let udpMedia        = Caps(rawValue: 1 << 16)
+    /// The viewer measures the link from a train of datagrams.
+    public static let linkProbe       = Caps(rawValue: 1 << 17)
+    /// The viewer decodes `AudioFormat.aac`.
+    public static let audioAAC        = Caps(rawValue: 1 << 18)
 }
 
 // MARK: - Message Types
@@ -112,6 +116,7 @@ public enum VideoChroma: UInt8, Sendable, Equatable {
 
 public enum AudioFormat: UInt8, Sendable, Equatable {
     case pcm16LE = 1
+    case aac = 2 // one AAC-LC access unit, without a header
 }
 
 public enum GatherStatus: UInt8, Sendable, Equatable {

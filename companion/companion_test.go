@@ -392,7 +392,7 @@ func TestMalformedPayloads(t *testing.T) {
 		t.Fatalf("invalid video chroma: %v", err)
 	}
 	badAudio := make([]byte, 16)
-	badAudio[13] = 2
+	badAudio[13] = 9
 	if _, err := UnmarshalAudioFrame(badAudio); !errors.Is(err, ErrMalformed) {
 		t.Fatalf("invalid audio format: %v", err)
 	}

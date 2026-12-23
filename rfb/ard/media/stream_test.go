@@ -465,7 +465,11 @@ func TestStreamMultiSSRCInterleaving(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatalf("timed out waiting for recovered frame 2; stats %+v", s.Stats())
 	}
-	if st := s.Stats(); st.Late != 1 || st.Missing != 0 {
+	st := s.Stats()
+	for end := time.Now().Add(2 * time.Second); st.Late != 1 && time.Now().Before(end); st = s.Stats() {
+		time.Sleep(5 * time.Millisecond) // the statistics follow the picture
+	}
+	if st.Late != 1 || st.Missing != 0 {
 		t.Errorf("stats Late=%d Missing=%d, want Late=1 Missing=0", st.Late, st.Missing)
 	}
 

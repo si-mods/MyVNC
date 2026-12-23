@@ -96,7 +96,7 @@ final class SyntheticHostTests: XCTestCase {
         return buffer
     }
 
-    private static func sample(_ buffer: CVPixelBuffer) -> CMSampleBuffer? {
+    static func sample(_ buffer: CVPixelBuffer) -> CMSampleBuffer? {
         var format: CMVideoFormatDescription?
         CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer, formatDescriptionOut: &format)
         guard let format else { return nil }
