@@ -17,6 +17,8 @@ public struct CompanionConfig: Sendable {
     public var enableAdaptiveFPS: Bool
     /// See VirtualDisplayManager.modeHelper.
     public var displayModeHelper: URL?
+    /// Where moved windows are kept until they are back, or nil.
+    public var windowStore: URL?
 
     public init(
         port: UInt16 = WireConstants.defaultPort,
@@ -131,7 +133,7 @@ public final class CompanionServer {
     private let stateLock = NSLock()
     private let displayManager: VirtualDisplayManager
     private let inputInjector = InputInjector()
-    private let windowGatherer = WindowGatherer()
+    private let windowGatherer: WindowGatherer
     private let touchController = VirtualTouchController()
     private let powerAssertions = PowerAssertionManager()
     private let lidAwakeManager: LidAwakeManager
@@ -205,6 +207,7 @@ public final class CompanionServer {
         self.displayManager = VirtualDisplayManager(enabled: config.enableVirtualDisplay)
         self.lidAwakeManager = lidAwakeManager
         self.curtainManager = curtainManager
+        self.windowGatherer = WindowGatherer(storeURL: config.windowStore)
         self.screenSharingDetector = screenSharingDetector
         self.pairingManager = pairingManager ?? PairingManager(persistentToken: config.token)
         displayManager.onLog = { [weak self] in self?.log($0) }
@@ -245,6 +248,10 @@ public final class CompanionServer {
     }
 
     public func start() throws {
+        queue.async { [weak self] in
+            guard let self, let result = self.windowGatherer.restoreLeftovers() else { return }
+            self.log("Windows left moved by an earlier run: \(result.restored) back in place, status=\(result.status)")
+        }
         let tlsOptions = identity.makeTLSOptions()
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
@@ -631,6 +638,7 @@ public final class CompanionServer {
             _ = sem.wait(timeout: .now() + 2.0)
         }
 
+        if config.lockOnDisconnect { curtainManager.lockBeforeExit() }
         curtainManager.deactivate()
         if config.enableLidAwake {
             _ = lidAwakeManager.endHold()

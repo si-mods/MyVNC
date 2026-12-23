@@ -1,9 +1,10 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import CryptoKit
 import Foundation
 
-public struct SavedWindowFrame: Equatable, Sendable {
+public struct SavedWindowFrame: Codable, Equatable, Sendable {
     public let origin: CGPoint
     public let size: CGSize
 
@@ -17,10 +18,48 @@ public struct SavedWindowFrame: Equatable, Sendable {
     }
 }
 
-private struct WindowKey: Hashable {
+/// A window of a running app. Titles can be private and go to the disk, so only
+/// a digest is kept.
+struct WindowKey: Codable, Hashable {
     let pid: pid_t
-    let title: String
+    let launched: Date? // tells a later app with the same pid
+    let title: String // digest, empty for a window without one
     let index: Int
+
+    init(pid: pid_t, launched: Date?, title: String, index: Int) {
+        self.pid = pid
+        self.launched = launched
+        self.title = Self.digest(title)
+        self.index = index
+    }
+
+    static func digest(_ title: String) -> String {
+        title.isEmpty ? "" : SHA256.hash(data: Data(title.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// The moved windows on disk, for a host that ends before it puts them back.
+struct WindowStore {
+    private struct Entry: Codable { let key: WindowKey, frame: SavedWindowFrame }
+
+    let url: URL
+
+    func load() -> [WindowKey: SavedWindowFrame] {
+        guard let data = try? Data(contentsOf: url),
+              let entries = try? JSONDecoder().decode([Entry].self, from: data) else { return [:] }
+        return Dictionary(entries.map { ($0.key, $0.frame) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func save(_ frames: [WindowKey: SavedWindowFrame]) {
+        guard !frames.isEmpty else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(frames.map { Entry(key: $0.key, frame: $0.value) }) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
 }
 
 /// Gathers regular application windows from other monitors onto the virtual display
@@ -29,7 +68,22 @@ public final class WindowGatherer {
     private let lock = NSLock()
     private var savedFrames: [WindowKey: SavedWindowFrame] = [:]
 
-    public init() {}
+    private let store: WindowStore?
+
+    /// `storeURL` keeps the frames for a host that ends before `restore`.
+    public init(storeURL: URL? = nil) {
+        store = storeURL.map(WindowStore.init)
+    }
+
+    /// Puts back the windows that an earlier host left moved. Returns nil when
+    /// there are none.
+    public func restoreLeftovers() -> GatherResult? {
+        guard let left = store?.load(), !left.isEmpty else { return nil }
+        lock.lock()
+        savedFrames.merge(left) { current, _ in current }
+        lock.unlock()
+        return restore()
+    }
 
     /// Pure check: true when a window's center lies outside the target display bounds.
     public static func isOutsideDisplay(window: CGRect, targetDisplay: CGRect) -> Bool {
@@ -83,6 +137,7 @@ public final class WindowGatherer {
         }
 
         var movedCount: Int = 0
+        var moves: [(AXUIElement, CGRect)] = []
         lock.lock()
         defer { lock.unlock() }
 
@@ -105,17 +160,16 @@ public final class WindowGatherer {
                 }
 
                 let title = copyStringAttribute(windowEl, attribute: kAXTitleAttribute as CFString) ?? ""
-                let key = WindowKey(pid: pid, title: title, index: index)
+                let key = WindowKey(pid: pid, launched: app.launchDate, title: title, index: index)
                 if savedFrames[key] == nil {
                     savedFrames[key] = SavedWindowFrame(origin: currentRect.origin, size: currentRect.size)
                 }
 
-                let targetRect = Self.fitWindowRect(window: currentRect, targetDisplay: targetBounds)
-                if applyWindowRect(windowEl, rect: targetRect) {
-                    movedCount += 1
-                }
+                moves.append((windowEl, Self.fitWindowRect(window: currentRect, targetDisplay: targetBounds)))
             }
         }
+        store?.save(savedFrames) // before they move
+        for (window, rect) in moves where applyWindowRect(window, rect: rect) { movedCount += 1 }
 
         return GatherResult(moved: UInt16(clamping: movedCount), restored: 0, status: .ok)
     }
@@ -129,6 +183,7 @@ public final class WindowGatherer {
         let snapshot = savedFrames
         savedFrames.removeAll()
         lock.unlock()
+        defer { store?.save([:]) }
 
         guard !snapshot.isEmpty else {
             return GatherResult(moved: 0, restored: 0, status: .ok)
@@ -136,6 +191,7 @@ public final class WindowGatherer {
 
         var byPID: [pid_t: [(WindowKey, SavedWindowFrame)]] = [:]
         for (key, frame) in snapshot {
+            guard NSRunningApplication(processIdentifier: key.pid)?.launchDate == key.launched else { continue }
             byPID[key.pid, default: []].append((key, frame))
         }
 
@@ -149,7 +205,7 @@ public final class WindowGatherer {
                 let candidate: AXUIElement?
                 if !key.title.isEmpty,
                    let byTitle = windows.first(where: {
-                       copyStringAttribute($0, attribute: kAXTitleAttribute as CFString) == key.title
+                       WindowKey.digest(copyStringAttribute($0, attribute: kAXTitleAttribute as CFString) ?? "") == key.title
                    }) {
                     candidate = byTitle
                 } else if key.index >= 0 && key.index < windows.count {

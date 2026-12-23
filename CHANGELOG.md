@@ -3,6 +3,13 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## Unreleased
+
+- MDP stays responsive while a large picture moves. The Mac's video encoder slows down after a few seconds of work, and pictures queued up in it, each later than the one before. Now at most two are in it and only the newest waits. Beyond 2560×1440 at 60 fps the encoder favors speed, so 4K keeps close to 60 fps; the picture is a little softer while it moves. Update MyVNC on the Mac.
+- When the Mac's host crashes or is killed under the privacy curtain, the Mac locks at once instead of showing its desktop. With "Lock Mac on disconnect", it also locks when MyVNC quits during a session.
+- When the Mac's host ends unexpectedly, MyVNC starts it again after a second, and with longer waits if it keeps ending. Before, the Mac stayed out of reach until somebody switched sharing on again.
+- Windows moved to the MDP display go back to their places also after a crash of the Mac's host, when it starts again.
+
 ## 0.10.8
 
 - Sharing a Mac no longer fails to start when macOS briefly does not hand over the connection's certificate; MyVNC asks again. Update MyVNC on the Mac.

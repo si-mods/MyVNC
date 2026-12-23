@@ -47,6 +47,8 @@ struct EncoderRecovery {
     }
 
     var isWaiting: Bool { !pending.isEmpty }
+    /// Pictures in the encoder.
+    var waiting: Int { pending.count }
 
     /// Whether a new session is due.
     func needsRestart(at now: TimeInterval) -> Bool {

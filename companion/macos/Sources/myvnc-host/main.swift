@@ -140,6 +140,10 @@ if CommandLine.arguments.count == 3, CommandLine.arguments[1] == VirtualDisplayM
     exit(0)
 }
 
+if CommandLine.arguments.count == 2, CommandLine.arguments[1] == CurtainGuard.option {
+    CurtainGuard.run()
+}
+
 private func writeStderr(_ message: String) {
     if let data = (message + "\n").data(using: .utf8) {
         FileHandle.standardError.write(data)
@@ -236,12 +240,16 @@ var config = CompanionConfig(
     enableAdaptiveFPS: options.enableAdaptiveFPS
 )
 config.displayModeHelper = Bundle.main.executableURL
+config.windowStore = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+    .appendingPathComponent("MyVNC/moved-windows.json")
+let curtainGuard = Bundle.main.executableURL.map { CurtainGuard(executable: $0) }
+curtainGuard?.onLog = { writeStderr("[myvnc-host] \($0)") }
 
 let identityDirURL = options.identityDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
 let server: CompanionServer
 do {
     let identity = try TLSIdentity.loadOrGenerate(in: identityDirURL)
-    server = try CompanionServer(config: config, identity: identity)
+    server = try CompanionServer(config: config, identity: identity, curtainManager: CurtainManager(guardian: curtainGuard))
     server.onLog = { message in
         writeStderr("[myvnc-host] \(message)")
     }

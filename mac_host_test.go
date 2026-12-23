@@ -617,6 +617,55 @@ func TestRealMacHostProcessConcurrentWaitAndStop(t *testing.T) {
 	}
 }
 
+func TestMacHostStartsAgainAfterACrash(t *testing.T) {
+	a := newTestApp(t)
+	a.mh.supported = true
+	a.mh.retryUnit = 5 * time.Millisecond
+	a.cfg.MacHostEnabled = true
+	var mu sync.Mutex
+	var handles []*fakeMacHostHandle
+	starts, failNext := 0, 0
+	a.mh.runner = func(_ context.Context, req macHostStartReq) (macHostHandle, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		starts++
+		if failNext > 0 {
+			failNext--
+			return nil, errors.New("port in use")
+		}
+		h := newFakeMacHostHandle(macHostReady{Event: "ready", Port: req.Port})
+		handles = append(handles, h)
+		return h, nil
+	}
+	count := func() int { mu.Lock(); defer mu.Unlock(); return starts }
+	crash := func() { mu.Lock(); h := handles[len(handles)-1]; mu.Unlock(); close(h.stopped) }
+	t.Cleanup(func() { a.stopMacHost() })
+
+	a.startMacHost()
+	a.until("running", func() bool { return a.mh.running })
+	mu.Lock()
+	failNext = 2 // the port is still held for a moment
+	mu.Unlock()
+	crash()
+	a.until("running again", func() bool { return a.mh.running && count() == 4 })
+	if !a.cfg.MacHostEnabled || a.mh.crashes != 3 {
+		t.Fatalf("enabled %v, crashes %d", a.cfg.MacHostEnabled, a.mh.crashes)
+	}
+
+	// Switched off while it waits: stays off.
+	a.mh.retryUnit = 30 * time.Millisecond
+	a.mh.crashes = 0
+	crash()
+	a.until("ended", func() bool { return !a.mh.running })
+	a.cfg.MacHostEnabled = false
+	a.stopMacHost()
+	time.Sleep(100 * time.Millisecond)
+	a.tt.Frame()
+	if n := count(); n != 4 {
+		t.Fatalf("%d starts after it was switched off", n)
+	}
+}
+
 func TestAppStopMacHostWithRealProcessNoDeadlock(t *testing.T) {
 	a := newTestApp(t)
 	a.mh.supported = true
