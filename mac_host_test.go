@@ -308,7 +308,7 @@ func TestMacHostRealBinaryHandshake(t *testing.T) {
 			return nil
 		},
 	}, nil)
-	if probe.Welcome.Caps&companion.CapScreenLocked != 0 {
+	if probe.Welcome.Caps.LockBlocked() {
 		if !errors.Is(err, companion.ErrScreenLocked) {
 			_ = h1.Stop()
 			t.Fatalf("locked host Dial(%s) err = %v, want companion.ErrScreenLocked", addr, err)

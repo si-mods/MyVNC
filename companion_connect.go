@@ -117,7 +117,7 @@ func (a *app) probeAndConnect(t *tab, target viewer.Target, server, mode string,
 			return
 		}
 		if perr == nil && info != nil {
-			if info.Welcome.Caps&companion.CapScreenLocked != 0 {
+			if info.Welcome.Caps.LockBlocked() {
 				lg.Info("companion host screen is locked; bridging via VNC/ARD to unlock")
 				a.bridgeLockedToARD(ctx, t, target, server, compAddr, mode == "auto", compParams, rfbParams)
 				return
@@ -201,11 +201,19 @@ func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr st
 				info = pinfo
 			}
 		}
-		if info != nil && info.Welcome.Caps&companion.CapScreenLocked != 0 {
+		if info != nil && info.Welcome.Caps.LockBlocked() {
 			a.bridgeLockedToARD(ctx, t, target, server, compAddr, fallbackToARD, compParams, rfbParams)
 			return
 		}
-		switch a.runCompanion(ctx, t, server, compAddr, info, fallbackToARD, true, compParams) {
+		outcome := a.runCompanion(ctx, t, server, compAddr, info, fallbackToARD, true, compParams)
+		if outcome != companionOutcomeDone {
+			a.post(func() {
+				if t.mdpSwitching { // back to the connection the user came from
+					t.mdpSwitching, t.mdpOfferDismiss = false, true
+				}
+			})
+		}
+		switch outcome {
 		case companionOutcomeFallbackARD:
 			if fallbackToARD {
 				a.runRFB(ctx, t, server, rfbParams)
@@ -217,9 +225,11 @@ func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr st
 }
 
 // bridgeLockedToARD connects via macOS Screen Sharing (Standard RFB/ARD) when
-// the Mac Companion host reports CGSSessionScreenIsLocked, because macOS
-// WindowServer suspends ScreenCaptureKit and blocks user-session CGEvent input
-// on the Lock Screen.
+// a locked host cannot serve its lock screen (Caps.LockBlocked): an older
+// MyVNC, or a macOS version where that is unverified. Hosts with
+// CapDirectUnlock never come here: macOS locks the screen again when a Screen
+// Sharing session that began locked ends, so the handoff to MDP costs the
+// user a second sign-in.
 //
 // Crucially, this bridge forces Standard RFB (HighPerformance=false,
 // DynamicResolution=false, no ARD Virtual Display): Apple's screensharingd
@@ -303,7 +313,7 @@ func (a *app) watchCompanionUnlock(ctx context.Context, t *tab, target viewer.Ta
 				DialContext:   p.dialFn,
 			})
 			pcancel()
-			if err != nil || info == nil || info.Welcome.Caps&companion.CapScreenLocked != 0 {
+			if err != nil || info == nil || info.Welcome.Caps.LockBlocked() {
 				unlockedStreak = 0
 				continue
 			}
@@ -324,6 +334,7 @@ func (a *app) watchCompanionUnlock(ctx context.Context, t *tab, target viewer.Ta
 				}
 				old := t.sess
 				t.mdpAutoUpgradedAt = time.Now()
+				a.releaseKeys(t)
 				a.endSession(t)
 				old.Close()
 				a.notify(locales.CompanionUnlockedUpgrading())
@@ -385,15 +396,21 @@ func (a *app) watchMDPUpgradeOffer(ctx context.Context, t *tab, target viewer.Ta
 				DialContext:   p.dialFn,
 			})
 			pcancel()
-			if err != nil || info == nil || info.Welcome.Caps&companion.CapScreenLocked != 0 {
+			if err != nil || info == nil || info.Welcome.Caps.LockBlocked() {
 				timer.Reset(interval)
 				continue
 			}
 
+			paired := p.tokenPref != ""
+			if !paired && p.cfg.Remember {
+				c, ok := a.loadCredential(compAddr, credCompanion)
+				paired = ok && c.Pass != ""
+			}
 			a.post(func() {
 				if !a.has(t) || t.sess == nil || t.sess.IsCompanion() || t.sess.IsRDP() {
 					return
 				}
+				t.mdpOfferPaired = paired
 				t.mdpOfferAddr = compAddr
 				t.mdpOfferInfo = info
 				t.mdpOfferTarget = target
@@ -404,8 +421,8 @@ func (a *app) watchMDPUpgradeOffer(ctx context.Context, t *tab, target viewer.Ta
 }
 
 // upgradeTabToMDP seamlessly upgrades an active VNC/ARD tab to the discovered
-// MDP host on the same machine, preserving automatic fallback to ARD if the
-// user cancels the pairing prompt.
+// MDP host on the same machine. When that fails or the user cancels, the tab
+// returns to the connection it had (switchBack).
 func (a *app) upgradeTabToMDP(t *tab) {
 	if t == nil || !a.has(t) || t.sess == nil || t.sess.IsCompanion() || t.mdpOfferAddr == "" {
 		return
@@ -422,9 +439,25 @@ func (a *app) upgradeTabToMDP(t *tab) {
 	t.mdpAutoUpgradedAt = time.Now()
 	t.menuOpen = false
 	old := t.sess
+	a.releaseKeys(t)
 	a.endSession(t)
 	old.Close()
+	t.mdpSwitching = true
 	a.connectCompanion(t, target, server, compAddr, info, true, false)
+}
+
+// switchBack reconnects t the way it was before upgradeTabToMDP, after the
+// switch failed with err or, with nil, was canceled. The offer stays in the
+// session panel but does not pop up again.
+func (a *app) switchBack(t *tab, server string, err error) {
+	t.mdpSwitching, t.mdpOfferDismiss = false, true
+	if err != nil {
+		if errors.Is(err, companion.ErrAuthFailed) {
+			t.compToken = "" // the next switch asks again
+		}
+		a.notify(locales.MdpSwitchFailed(errorText(err)))
+	}
+	a.connectRFB(t, t.mdpOfferTarget, server, true)
 }
 
 // runCompanion runs the Mac Companion connect, auth prompt, retry, and session
@@ -454,6 +487,7 @@ func (a *app) runCompanion(ctx context.Context, t *tab, server, compAddr string,
 			t.stage = stageAuthenticate
 			t.step = locales.StepAuthenticating
 			t.authUserNeeded = false
+			t.authPairing = true
 			t.authOpen, t.authUser, t.authPass, t.authMsg = true, "", "", msg
 		}, &t.authReply)
 		if err != nil {
@@ -575,20 +609,17 @@ func (a *app) runCompanion(ctx context.Context, t *tab, server, compAddr string,
 	return companionOutcomeDone
 }
 
-// handleGatherResult reports the outcome of a Mac Companion GatherWindows
-// request via a calm non-blocking toast.
+// handleGatherResult tells the user why a requested Gather windows did
+// nothing. Moved windows are visible on their own, and the host also gathers
+// on every connect, which nobody asked for and is not worth a toast.
 func (a *app) handleGatherResult(t *tab, r companion.GatherResult) {
-	if !a.has(t) {
+	if !a.has(t) || !t.gatherAsked {
 		return
 	}
+	t.gatherAsked = false
 	switch r.Status {
 	case companion.GatherOK:
-		switch {
-		case r.Moved > 0:
-			a.notify(locales.GatherMoved(int(r.Moved)))
-		case r.Restored > 0:
-			a.notify(locales.GatherRestored(int(r.Restored)))
-		default:
+		if r.Moved == 0 && r.Restored == 0 {
 			a.notify(locales.GatherNoWindows())
 		}
 	case companion.GatherNoPermission:

@@ -113,12 +113,16 @@ func (a *app) authPrompt(t *tab) {
 			t.authReply <- r
 			t.authReply = nil
 		}
-		t.authOpen, t.authMsg = false, ""
+		t.authOpen, t.authPairing, t.authMsg = false, false, ""
 	}
 	ui.Dialog(a.dialogOpen(&t.authOpen, func() { answerAuth(creds{}) }), func(ui.Element) {
 		ok := a.on(func() { answerAuth(creds{t.authUser, t.authPass, true}) })
-		ui.Text(locales.AuthTitle()).Style(s.FontWeight(s.Bold))
-		if t.target != "" {
+		title, label := locales.AuthTitle(), locales.Password()
+		if t.authPairing {
+			title, label = locales.PairingTitle(), locales.MacHostToken()
+		}
+		ui.Text(title).Style(s.FontWeight(s.Bold))
+		if t.target != "" && !t.authPairing {
 			ui.Text(locales.SignInToServer(t.target)).Style(s.FontSize(12.5), s.TextColor(colorsOf().textMuted), s.Wrap(true))
 		}
 		if t.authMsg != "" {
@@ -135,9 +139,9 @@ func (a *app) authPrompt(t *tab) {
 				}
 			})
 		}
-		ui.Field(locales.Password(), func() {
+		ui.Field(label, func() {
 			in := ui.TextInput(bind(a, &t.authPass)).Password(true).OnSubmit(ok)
-			if t.authMsg == "" {
+			if t.authMsg == "" || !t.authUserNeeded {
 				in.AutoFocus()
 			}
 		})

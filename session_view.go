@@ -121,6 +121,8 @@ func (a *app) connectingView(t *tab) {
 	size := c.Size()
 	cancelConnect := func() {
 		switch {
+		case t.mdpSwitching && t.cancel != nil:
+			t.cancel() // switchBack restores the previous connection
 		case t.rc.active:
 			// The tab stays, with the error and Retry.
 			t.cancelReconnect()
@@ -163,18 +165,32 @@ func (a *app) connectingView(t *tab) {
 					return
 				}
 				card(ui.Column().Style(s.Width(width(420)), s.Padding(28, 24), s.Gap(12), s.Align(s.Center)), k).Children(func() {
-					stepProgress([]string{
-						locales.StepLabelConnect(),
-						locales.StepLabelAuthenticate(),
-						locales.StepLabelFirstFrame(),
-					}, func() int {
-						a.rev.Get()
-						return t.stage
+					// A switch to MDP is one short step from a live session, not
+					// a new connection to follow stage by stage.
+					a.show(func() bool { return !t.mdpSwitching }, func() {
+						stepProgress([]string{
+							locales.StepLabelConnect(),
+							locales.StepLabelAuthenticate(),
+							locales.StepLabelFirstFrame(),
+						}, func() int {
+							a.rev.Get()
+							return t.stage
+						})
 					})
 					ui.Spinner().Style(s.Margin(6, 0, 2, 0))
-					ui.Text(a.str(func() string { return t.step() })).Style(s.FontSize(17), s.FontWeight(700), s.TextColor(k.text), s.TextAlign(s.Center))
-					ui.Text(a.str(func() string { return t.target })).Style(s.FontSize(13), s.TextColor(k.textMuted), s.TextAlign(s.Center))
-					a.show(func() bool { return t.stage == stageFirstFrame }, func() {
+					ui.Text(a.str(func() string {
+						if t.mdpSwitching {
+							return locales.MdpSwitching()
+						}
+						return t.step()
+					})).Style(s.FontSize(17), s.FontWeight(700), s.TextColor(k.text), s.TextAlign(s.Center))
+					ui.Text(a.str(func() string {
+						if t.mdpSwitching {
+							return t.sessionName()
+						}
+						return t.target
+					})).Style(s.FontSize(13), s.TextColor(k.textMuted), s.TextAlign(s.Center))
+					a.show(func() bool { return t.stage == stageFirstFrame && !t.mdpSwitching }, func() {
 						ui.Text(locales.WaitingFirstFrameNote()).Style(s.FontSize(12.5), s.TextColor(k.textMuted), s.TextAlign(s.Center))
 					})
 					a.show(func() bool { return t.rc.active && t.errText != "" }, func() {
@@ -328,11 +344,10 @@ func (a *app) sessionView(t *tab) {
 								"monitor-play",
 								locales.MdpUpgradeAvailableTitle(),
 								a.str(func() string {
-									fps := 120
-									if t.mdpOfferInfo != nil && t.mdpOfferInfo.Welcome.RefreshHz > 0 {
-										fps = int(t.mdpOfferInfo.Welcome.RefreshHz)
+									if t.mdpOfferPaired {
+										return locales.MdpUpgradeAvailableDetail()
 									}
-									return locales.MdpUpgradeAvailableDetail(fps)
+									return locales.MdpUpgradeAvailableDetail() + "\n" + locales.MdpUpgradePairingNote()
 								}),
 								noticeAction{Label: locales.MdpUpgradeNow(), Primary: true, OnClick: a.on(func() { a.upgradeTabToMDP(t) })},
 								noticeAction{Label: locales.MdpUpgradeLater(), OnClick: a.on(func() { t.mdpOfferDismiss = true })},
@@ -683,7 +698,7 @@ func (a *app) panel(k *colors, t *tab) {
 						return
 					}
 					restore := gathered
-					t.menuOpen = false
+					t.menuOpen, t.gatherAsked = false, true
 					go func() {
 						if err := sess.GatherWindows(restore); err != nil {
 							a.post(func() { a.notify(locales.GatherFailed(err.Error())) })

@@ -58,7 +58,8 @@ On startup, `myvnc-host` prints the listening port, pairing token, SHA-256 certi
 - Default TCP port: `5910`
 - Bonjour service type: `_myvnc-host._tcp`
 - Framing: 12-byte big-endian header (`"MYC1"` magic, `Type uint8`, `Flags uint8`, `Reserved uint16`, `Length uint32`, max payload 16 MiB) followed by payload bytes.
-- Capabilities bitmask: `h264`, `hevc`, `chroma444`, `fps120`, `virtualDisplay`, `audioPCM`, `windowGather`, `coreHIDTouch`, `clipboard`, `cursorShape`.
+- Capabilities bitmask: `h264`, `hevc`, `chroma444`, `fps120`, `virtualDisplay`, `audioPCM`, `windowGather`, `coreHIDTouch`, `clipboard`, `screenLocked`, `directUnlock`, `cursorShape`.
+- Lock screen: `screenLocked` reports that the Mac is locked. With `directUnlock` (macOS 27+) the session runs on the lock screen and the user signs in there. Without it the host refuses the session, and the client signs in over macOS Screen Sharing first.
 - Video: Annex-B H.264/HEVC frames with SPS/PPS/VPS prepended on keyframes.
 - Cursor: with `cursorShape` on both sides the cursor is left out of the video. The host sends its shape (premultiplied RGBA and hotspot, `0x24`) whenever it changes, and the client draws it at the local pointer. Otherwise, or if macOS does not provide the cursor, it stays in the video.
 - Audio: Interleaved S16LE PCM (48 kHz stereo by default).

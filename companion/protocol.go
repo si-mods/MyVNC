@@ -77,10 +77,15 @@ const (
 	CapScreenLocked    Caps = 1 << 9
 	CapCurtain         Caps = 1 << 10 // host supports physical-display privacy curtain
 	CapSessionTakeover Caps = 1 << 11 // host supports seamless multi-device session takeover
-	CapDirectUnlock    Caps = 1 << 12 // host supports direct lock-screen unlock / dark-screen handoff
+	CapDirectUnlock    Caps = 1 << 12 // host serves its lock screen, so the user unlocks it within the session
 	CapARDConflict     Caps = 1 << 13 // Apple Screen Sharing High Performance is currently holding host displays
 	CapCursorShape     Caps = 1 << 14 // cursor shapes travel as MsgCursorShape instead of in the video
 )
+
+// LockBlocked reports a host that is locked and cannot serve its lock screen.
+func (c Caps) LockBlocked() bool {
+	return c&CapScreenLocked != 0 && c&CapDirectUnlock == 0
+}
 
 // Message types carried in the MYC1 frame header Type field.
 const (

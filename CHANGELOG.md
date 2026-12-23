@@ -3,6 +3,13 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## Unreleased
+
+- Fix clicks turning into right clicks in MDP sessions: a Control key left down on the Mac by an earlier session was applied to every click. The Mac host now sends only the modifiers held in the current session and releases leftover ones when a session starts and ends. Update MyVNC on the Mac.
+- Sign in to a locked Mac within MDP on macOS 27 and later, without the detour over Screen Sharing. The detour also locked the Mac again as it ended, so the password was needed twice. Update MyVNC on both computers; older macOS versions still use Screen Sharing to unlock.
+- Clearer switch from Screen Sharing to MDP: the banner says what changes and whether a pairing code is needed, the switch has its own progress view, and a failed or canceled switch returns to the previous connection.
+- No more notice about windows moved to the virtual display on each MDP connection.
+
 ## 0.10.3
 
 - Fix the double mouse pointer in MDP sessions (#157): the Mac host no longer draws the cursor into the video. It sends the cursor's shape, and MyVNC draws it at the local pointer, so there is one pointer that follows the mouse without video delay. Update MyVNC on both the Mac and the viewing computer; with an older version on either side, two pointers still appear.

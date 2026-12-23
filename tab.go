@@ -79,6 +79,9 @@ type tab struct {
 	mdpOfferInfo         *companion.ProbeInfo // probe metadata for mdpOfferAddr
 	mdpOfferTarget       viewer.Target        // parsed target of this tab for upgrading
 	mdpOfferDismiss      bool                 // user dismissed the in-session MDP upgrade prompt
+	mdpOfferPaired       bool                 // a pairing code for mdpOfferAddr is known
+	mdpSwitching         bool                 // upgradeTabToMDP is moving this tab to MDP; failure returns it to VNC/ARD
+	gatherAsked          bool                 // the user asked for Gather or Restore windows and waits for the result
 	takenOverBy          string               // non-empty when another authenticated device took over this MDP session
 	ardConflictNote      string               // non-empty when host reports Apple High Performance Screen Sharing conflict
 
@@ -95,6 +98,7 @@ type tab struct {
 	rdpAside                   bool // hidden while a window dialog shows
 
 	// Prompts of the connection goroutine.
+	authPairing        bool // the prompt asks for a pairing code, not a password
 	authOpen           bool
 	authUserNeeded     bool // the negotiated type authenticates an account
 	authUser, authPass string
@@ -264,6 +268,7 @@ func (a *app) closeTab(t *tab) {
 	t.cancelReconnect()
 	a.disconnectRDP(t)
 	if t.sess != nil {
+		a.releaseKeys(t)
 		t.sess.Close()
 		a.endSession(t)
 	}
