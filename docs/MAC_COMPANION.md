@@ -42,7 +42,7 @@ Grant these permissions in **System Settings → Privacy & Security** to the ter
 
 Options:
 
-- `--port <1-65535>`: TCP listen port (default: `5910`).
+- `--port <1-65535>`: listen port, TCP and UDP (default: `5910`).
 - `--token <secret>`: Pairing token. When omitted, an 8-character random pairing token is generated on startup.
 - `--fps <30-120>`: Maximum capture frame rate (default: `60`).
 - `--codec <h264|hevc>`: Preferred video codec (default: `hevc`). Falls back to `h264` if the client does not advertise `hevc`.
@@ -55,14 +55,15 @@ On startup, `myvnc-host` prints the listening port, pairing token, SHA-256 certi
 
 ## Protocol Summary (`MYC1` v1)
 
-- Default TCP port: `5910`
+- Default port: `5910`, TCP and UDP. Pictures and sound use encrypted UDP when it gets through, and TCP otherwise; everything else always uses TCP.
 - Bonjour service type: `_myvnc-host._tcp`
 - Framing: 12-byte big-endian header (`"MYC1"` magic, `Type uint8`, `Flags uint8`, `Reserved uint16`, `Length uint32`, max payload 16 MiB) followed by payload bytes.
-- Capabilities bitmask: `h264`, `hevc`, `chroma444`, `fps120`, `virtualDisplay`, `audioPCM`, `windowGather`, `coreHIDTouch`, `clipboard`, `screenLocked`, `directUnlock`, `cursorShape`.
+- Capabilities bitmask: `h264`, `hevc`, `chroma444`, `fps120`, `virtualDisplay`, `audioPCM`, `windowGather`, `coreHIDTouch`, `clipboard`, `screenLocked`, `directUnlock`, `cursorShape`, `hevc444`, `udpMedia`.
 - Lock screen: `screenLocked` reports that the Mac is locked. With `directUnlock` (macOS 27+) the session runs on the lock screen and the user signs in there. Without it the host refuses the session, and the client signs in over macOS Screen Sharing first.
 - Video: Annex-B H.264/HEVC frames with SPS/PPS/VPS prepended on keyframes.
 - Flow control: the client sets the bitrate with `Feedback` (`0x41`). The host sends a `Ping` after each picture and holds new ones while the `Pong` is overdue. See [bandwidth.md](bandwidth.md#mac-companion-mdp).
 - Cursor: with `cursorShape` on both sides the cursor is left out of the video. The host sends its shape (premultiplied RGBA and hotspot, `0x24`) whenever it changes, and the client draws it at the local pointer. Otherwise, or if macOS does not provide the cursor, it stays in the video.
+- UDP: with `udpMedia` on both sides the host offers a UDP port and two AES-256-GCM keys (`0x60`, inside TLS). Once a full-size probe came back, it moves pictures and sound there, and announces each change of path in the TCP stream (`0x61`). The client asks for lost pieces again. After a second without reports the host goes back to TCP with a keyframe, and tries UDP again after 5 seconds, then less often. The wire format is described in `companion/media.go`, the model is `specs/tla/MediaPath.tla`.
 - Audio: Interleaved S16LE PCM (48 kHz stereo by default).
 - Lifecycle: On client disconnect, the host stops capture, restores any windows moved by `GatherWindows`, deactivates CoreHID touch if active, and tears down the virtual display.
 

@@ -124,6 +124,12 @@ type Client struct {
 
 	pingMu       sync.Mutex
 	pendingPings map[uint64]time.Time
+
+	mediaMu sync.Mutex // also held while a picture or sound is handed over
+	rx      *mediaReceiver
+	media   *mediaLink                // nil without UDP
+	link    atomic.Pointer[mediaLink] // media, for readers without the lock
+	onUDP   atomic.Bool
 }
 
 func (o *Options) logger() *slog.Logger {
@@ -359,7 +365,7 @@ func Dial(ctx context.Context, addr string, opt Options, h Handler) (*Client, er
 		return nil, err
 	}
 	log.Info("companion: connected", "addr", addr, "host", welcome.HostName, "version", welcome.Version)
-	return &Client{
+	c := &Client{
 		conn:         tlsConn,
 		br:           br,
 		welcome:      welcome,
@@ -368,7 +374,21 @@ func Dial(ctx context.Context, addr string, opt Options, h Handler) (*Client, er
 		encrypted:    true,
 		pingInterval: defaultPingInterval,
 		pendingPings: make(map[uint64]time.Time),
-	}, nil
+	}
+	c.rx = newMediaReceiver(c.videoPayload, c.audioPayload)
+	return c, nil
+}
+
+func (c *Client) videoPayload(b []byte) {
+	if vf, err := UnmarshalVideoFrame(b); err == nil && c.h != nil {
+		c.h.OnVideoFrame(vf)
+	}
+}
+
+func (c *Client) audioPayload(b []byte) {
+	if af, err := UnmarshalAudioFrame(b); err == nil && c.h != nil {
+		c.h.OnAudioFrame(af)
+	}
 }
 
 // Run reads frames from the server, dispatches callbacks to Handler, replies to
@@ -470,7 +490,9 @@ func (c *Client) dispatch(frame Frame) error {
 		if err != nil {
 			return err
 		}
-		if c.h != nil {
+		c.mediaMu.Lock()
+		defer c.mediaMu.Unlock()
+		if c.rx.acceptTCP(vf.Keyframe()) && c.h != nil {
 			c.h.OnVideoFrame(vf)
 		}
 	case MsgAudioFrame:
@@ -481,6 +503,25 @@ func (c *Client) dispatch(frame Frame) error {
 		if c.h != nil {
 			c.h.OnAudioFrame(af)
 		}
+	case MsgMediaOffer:
+		o, err := UnmarshalMediaOffer(frame.Payload)
+		if err != nil {
+			return err
+		}
+		if err := c.openMedia(o); err != nil {
+			c.log.Info("companion: no UDP, staying on TCP", "err", err)
+		}
+	case MsgMediaSwitch:
+		m, err := UnmarshalMediaSwitch(frame.Payload)
+		if err != nil {
+			return err
+		}
+		c.log.Info("companion: pictures and sound change path", "udp", m.UDP)
+		c.mediaMu.Lock()
+		defer c.mediaMu.Unlock()
+		c.rx.switched(m)
+		c.onUDP.Store(m.UDP)
+		c.rx.deliver(time.Now())
 	case MsgDisplayChanged:
 		dc, err := UnmarshalDisplayChanged(frame.Payload)
 		if err != nil {
@@ -558,6 +599,14 @@ func (c *Client) Close() error {
 		if c.conn != nil {
 			c.closeErr = c.conn.Close()
 		}
+		// Not under mediaMu alone: a handler that closes holds it.
+		go func() {
+			c.mediaMu.Lock()
+			defer c.mediaMu.Unlock()
+			if c.media != nil {
+				c.media.close()
+			}
+		}()
 	})
 	return c.closeErr
 }

@@ -286,6 +286,10 @@ func (a *agent) status(context.Context, *mcp.CallToolRequest, none) (*mcp.CallTo
 	}
 	if c.mdp {
 		c.do(func(s *viewer.Session) { st["video"] = s.Media })
+		st["media_path"] = "tcp"
+		if c.s.CompanionUDP() {
+			st["media_path"] = "udp"
+		}
 	}
 	if !at.IsZero() {
 		st["last_frame_age_ms"] = time.Since(at).Milliseconds()

@@ -107,6 +107,13 @@ private final class ClientSession {
     var cursorTimer: DispatchSourceTimer?
     var powerActivityTimer: DispatchSourceTimer?
     var streamRecoveryAttempts: Int = 0
+    // The UDP path. All but `media`, which stateLock guards, belong to the server queue.
+    var wantsUDPMedia = false
+    var media: MediaSession?
+    var mediaOnUDP = false
+    var lastVideoNumber: UInt32 = 0 // of those sent over UDP
+    var lastAudioNumber: UInt32 = 0
+    var videoPings: [(number: UInt32, ping: UInt64)] = []
 
     init(connection: NWConnection) {
         self.connection = connection
@@ -133,6 +140,9 @@ public final class CompanionServer {
     private let pairingManager: PairingManager
 
     private var listener: NWListener?
+    private var mediaSocket: MediaSocket?
+    /// Tests: whether to lose a datagram.
+    var losesDatagram: (() -> Bool)?
     private var activeSession: ClientSession?
     private var pendingSession: ClientSession?
     private var keychainTimer: DispatchSourceTimer?
@@ -259,6 +269,7 @@ public final class CompanionServer {
             case .ready:
                 let boundPort = nwListener.port?.rawValue ?? self.config.port
                 self.log("Listening on port \(boundPort) (TLS 1.3)")
+                self.openMediaSocket(port: boundPort)
                 self.onListenerState?(.success(boundPort))
             case .failed(let error):
                 self.log("Listener failed: \(error)")
@@ -296,6 +307,16 @@ public final class CompanionServer {
         nwListener.start(queue: queue)
     }
 
+    private func openMediaSocket(port: UInt16) {
+        let socket = MediaSocket(port: port)
+        if socket == nil { log("UDP port \(port) is not available; pictures and sound stay on TCP") }
+        stateLock.lock()
+        let old = mediaSocket
+        mediaSocket = isStopped ? nil : socket
+        stateLock.unlock()
+        old?.close()
+    }
+
     public func stop() {
         var sessionToStop: ClientSession?
         var pendingToStop: ClientSession?
@@ -311,6 +332,8 @@ public final class CompanionServer {
         isStopped = true
         listenerToCancel = listener
         listener = nil
+        let socketToClose = mediaSocket
+        mediaSocket = nil
         timerToCancel = keychainTimer
         keychainTimer = nil
         sessionToStop = activeSession
@@ -328,6 +351,7 @@ public final class CompanionServer {
 
         timerToCancel?.cancel()
         listenerToCancel?.cancel()
+        socketToClose?.close()
 
         if let pending = pendingToStop {
             teardownSessionSync(pending, ownedPipeline: false)
@@ -484,6 +508,7 @@ public final class CompanionServer {
         powerTimer?.cancel()
         pacerTimer?.cancel()
         cursorTimer?.cancel()
+        closeMedia(of: old)
 
         let msg = SessionTakenOver(byClientName: clientName)
         if let encoded = try? msg.encodeFrame() {
@@ -522,6 +547,7 @@ public final class CompanionServer {
         pacerTimer?.cancel()
         cursorTimer?.cancel()
         session.connection.cancel()
+        closeMedia(of: session)
 
         guard ownedPipeline else { return }
 
@@ -584,6 +610,7 @@ public final class CompanionServer {
         pacerTimer?.cancel()
         cursorTimer?.cancel()
         session.connection.cancel()
+        closeMedia(of: session)
 
         guard ownedPipeline else { return }
 
@@ -771,10 +798,12 @@ public final class CompanionServer {
                 let newBitrate = session.bitrateController.apply(feedback: fb)
                 if newBitrate != oldBitrate {
                     session.sendGate.setBitrate(kbps: newBitrate)
+                    session.media?.setBitrate(kbps: newBitrate)
                     getEncoder(for: session)?.updateBitrate(kbps: newBitrate)
                 }
 
-            case .welcome, .authResult, .videoFrame, .audioFrame, .sessionTakenOver, .displayChanged, .gatherResult, .cursorShape:
+            case .welcome, .authResult, .videoFrame, .audioFrame, .sessionTakenOver, .displayChanged, .gatherResult, .cursorShape,
+                 .mediaOffer, .mediaSwitch:
                 // Server-to-client messages ignored if unexpectedly received.
                 break
             }
@@ -794,6 +823,7 @@ public final class CompanionServer {
 
         session.clientName = hello.clientName
         session.wantsCursorShape = hello.caps.contains(.cursorShape)
+        session.wantsUDPMedia = hello.caps.contains(.udpMedia)
 
         if config.codec == .hevc && hello.caps.contains(.hevc) {
             session.negotiatedCodec = .hevc
@@ -996,6 +1026,7 @@ public final class CompanionServer {
         }
 
         encoder.onLog = { [weak self] in self?.log($0) }
+        startMedia(for: session)
 
         // Measures the round trip before pictures fill the connection.
         send(Ping(timestampNs: session.sendGate.probeSent()), on: session)
@@ -1013,6 +1044,7 @@ public final class CompanionServer {
             guard let self, let session else { return }
             self.queue.async {
                 guard self.isSessionAuthenticated(session) else { return }
+                if self.sendOverUDP(videoFrame, session: session) { return }
                 self.send(videoFrame, on: session)
                 self.send(Ping(timestampNs: session.sendGate.pictureSent(bytes: videoFrame.bitstream.count)), on: session)
             }
@@ -1021,6 +1053,11 @@ public final class CompanionServer {
             guard let self, let session else { return }
             self.queue.async {
                 guard self.isSessionAuthenticated(session), session.sendGate.allowsAudio() else { return }
+                if session.mediaOnUDP, let media = session.media, let payload = try? audioFrame.encodePayload() {
+                    session.lastAudioNumber += 1
+                    media.sendAudio(payload, number: session.lastAudioNumber)
+                    return
+                }
                 self.send(audioFrame, on: session)
                 if let ping = session.sendGate.audioSent() {
                     self.send(Ping(timestampNs: ping), on: session)
@@ -1090,6 +1127,68 @@ public final class CompanionServer {
             for: session,
             encoder: encoder
         )
+    }
+
+    // MARK: - UDP path
+
+    private func startMedia(for session: ClientSession) {
+        guard session.wantsUDPMedia else { return }
+        stateLock.lock()
+        let socket = mediaSocket
+        stateLock.unlock()
+        guard let media = socket?.makeSession() else { return }
+        media.loses = losesDatagram
+        media.setBitrate(kbps: session.bitrateController.currentBitrateKbps)
+        media.onPath = { [weak self, weak session] udp in
+            self?.queue.async {
+                guard let self, let session, self.isSessionAuthenticated(session) else { return }
+                self.changePath(udp: udp, session: session)
+            }
+        }
+        media.onVideoDone = { [weak self, weak session] number in
+            self?.queue.async {
+                guard let session, let last = session.videoPings.lastIndex(where: { $0.number <= number }) else { return }
+                session.sendGate.answered(session.videoPings[last].ping)
+                session.videoPings.removeFirst(last + 1)
+            }
+        }
+        stateLock.lock()
+        let closing = session.state == .closing
+        if !closing { session.media = media }
+        stateLock.unlock()
+        guard !closing else { return media.close() }
+        send(media.offer, on: session)
+    }
+
+    private func closeMedia(of session: ClientSession) {
+        stateLock.lock()
+        let media = session.media
+        session.media = nil
+        stateLock.unlock()
+        media?.close()
+    }
+
+    /// The message goes into the TCP stream after the last picture sent there.
+    private func changePath(udp: Bool, session: ClientSession) {
+        guard session.mediaOnUDP != udp else { return }
+        session.mediaOnUDP = udp
+        session.videoPings = []
+        log("Pictures and sound over \(udp ? "UDP" : "TCP")")
+        send(MediaSwitch(udp: udp, nextVideo: session.lastVideoNumber + 1, nextAudio: session.lastAudioNumber + 1), on: session)
+        if !udp {
+            // Pictures lost on the way leave a gap. The ping's answer clears the
+            // send gate of those that never will be answered.
+            send(Ping(timestampNs: session.sendGate.probeSent()), on: session)
+            getEncoder(for: session)?.forceKeyframe()
+        }
+    }
+
+    private func sendOverUDP(_ frame: VideoFrame, session: ClientSession) -> Bool {
+        guard session.mediaOnUDP, let media = session.media, let payload = try? frame.encodePayload() else { return false }
+        session.lastVideoNumber += 1
+        session.videoPings.append((session.lastVideoNumber, session.sendGate.pictureSent(bytes: payload.count)))
+        media.sendVideo(payload, number: session.lastVideoNumber)
+        return true
     }
 
     private func handleConfigureDisplay(_ req: ConfigureDisplay, session: ClientSession) {
@@ -1568,6 +1667,9 @@ public final class CompanionServer {
         if isARDConflictActive {
             caps.insert(.ardConflict)
         }
+        stateLock.lock()
+        if mediaSocket != nil { caps.insert(.udpMedia) }
+        stateLock.unlock()
         return caps
     }
 

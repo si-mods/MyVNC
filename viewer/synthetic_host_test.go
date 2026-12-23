@@ -41,7 +41,7 @@ func (c *slowConn) Read(b []byte) (int, error) {
 // TestSyntheticHost measures a session with the Swift host's
 // testServeSyntheticHost over a slow link. MYVNC_TEST_HOST is its address,
 // MYVNC_TEST_KBPS the speed of the link; MYVNC_TEST_NO_FEEDBACK=1 keeps the
-// client silent, as before 0.10.5. With MYVNC_TEST_TOKEN, a pairing code, it
+// client silent, as before 0.10.5, and MYVNC_TEST_TCP=1 refuses UDP. With MYVNC_TEST_TOKEN, a pairing code, it
 // measures a real host.
 func TestSyntheticHost(t *testing.T) {
 	addr := os.Getenv("MYVNC_TEST_HOST")
@@ -56,8 +56,12 @@ func TestSyntheticHost(t *testing.T) {
 	prev := newVideoDecoder
 	newVideoDecoder = func(media.Codec, mf.Mode) (videoDecoder, error) { return nopDecoder{}, nil }
 	t.Cleanup(func() { newVideoDecoder = prev })
+	var caps companion.Caps // the default
+	if os.Getenv("MYVNC_TEST_TCP") == "1" {
+		caps = defaultCompanionCaps &^ companion.CapUDPMedia
+	}
 	s, err := ConnectCompanion(context.Background(), addr, companion.Options{
-		Token: token, MaxFPS: 60,
+		Token: token, MaxFPS: 60, Caps: caps,
 		VerifyCertificate: func([]*x509.Certificate, error) error { return nil },
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			c, err := new(net.Dialer).DialContext(ctx, network, addr)
@@ -79,6 +83,7 @@ func TestSyntheticHost(t *testing.T) {
 		at, delay time.Duration
 		bytes     int
 		target    int // before this picture
+		udp       bool
 		pts       uint64
 	}
 	var got []arrival
@@ -91,7 +96,7 @@ func TestSyntheticHost(t *testing.T) {
 	start := time.Now()
 	s.onVideoForTest = func(f companion.VideoFrame) {
 		now := time.Now()
-		got = append(got, arrival{now.Sub(start), time.Duration(now.UnixNano()) - time.Duration(f.PTSUs)*time.Microsecond, len(f.Data), targetNow(), f.PTSUs})
+		got = append(got, arrival{now.Sub(start), time.Duration(now.UnixNano()) - time.Duration(f.PTSUs)*time.Microsecond, len(f.Data), targetNow(), s.compClient.Load().MediaUDP(), f.PTSUs})
 	}
 	done := make(chan struct{})
 	go func() { _ = s.Run(); close(done) }()
@@ -105,12 +110,15 @@ func TestSyntheticHost(t *testing.T) {
 	base := slices.MinFunc(got, func(a, b arrival) int { return int(a.delay - b.delay) }).delay
 	for sec := range 20 {
 		var delays []time.Duration
-		bytes, target := 0, 0
+		bytes, target, udp := 0, 0, 0
 		for _, a := range got {
 			if int(a.at.Seconds()) == sec {
 				delays = append(delays, a.delay-base)
 				bytes += a.bytes
 				target = a.target
+				if a.udp {
+					udp++
+				}
 			}
 		}
 		if len(delays) == 0 {
@@ -118,7 +126,7 @@ func TestSyntheticHost(t *testing.T) {
 			continue
 		}
 		slices.Sort(delays)
-		t.Logf("%2ds %3d pictures %6d kbit/s delay p50 %4d ms max %4d ms target %5d", sec, len(delays), bytes*8/1000,
+		t.Logf("%2ds %3d pictures (%3d UDP) %6d kbit/s delay p50 %4d ms max %4d ms target %5d", sec, len(delays), udp, bytes*8/1000,
 			delays[len(delays)/2].Milliseconds(), delays[len(delays)-1].Milliseconds(), target)
 	}
 }

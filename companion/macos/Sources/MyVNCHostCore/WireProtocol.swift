@@ -60,6 +60,8 @@ public struct Caps: OptionSet, Equatable, Sendable {
     /// The viewer decodes HEVC 4:4:4 on its GPU. `chroma444` does not say so:
     /// viewers up to 0.10.6 always set it.
     public static let hevc444         = Caps(rawValue: 1 << 15)
+    /// Pictures and sound can travel over encrypted UDP, see MediaPath.swift.
+    public static let udpMedia        = Caps(rawValue: 1 << 16)
 }
 
 // MARK: - Message Types
@@ -91,6 +93,9 @@ public enum MessageType: UInt8, Sendable {
 
     case ping             = 0x50
     case pong             = 0x51
+
+    case mediaOffer       = 0x60
+    case mediaSwitch      = 0x61
 }
 
 // MARK: - Supporting Enums
@@ -1327,5 +1332,59 @@ public struct CursorShape: WireMessage {
         )
         try shape.validate()
         return shape
+    }
+}
+
+/// The UDP port and the keys for pictures and sound.
+public struct MediaOffer: WireMessage {
+    public static let messageType: MessageType = .mediaOffer
+
+    public var port: UInt16
+    public var session: UInt32
+    public var hostToClient: Data
+    public var clientToHost: Data
+
+    public func encodePayload() throws -> Data {
+        guard hostToClient.count == 32, clientToHost.count == 32 else { throw WireError.invalidNonceLength(hostToClient.count) }
+        var w = ByteWriter(capacity: 70)
+        w.writeUInt16(port)
+        w.writeUInt32(session)
+        w.writeData(hostToClient)
+        w.writeData(clientToHost)
+        return w.data
+    }
+
+    public static func decodePayload(_ data: Data) throws -> MediaOffer {
+        var r = ByteReader(data)
+        let port = try r.readUInt16()
+        let session = try r.readUInt32()
+        let keys = r.readRemainingData()
+        guard keys.count == 64 else { throw WireError.invalidNonceLength(keys.count) }
+        return MediaOffer(port: port, session: session, hostToClient: Data(keys.prefix(32)), clientToHost: Data(keys.suffix(32)))
+    }
+}
+
+/// Where pictures and sound travel from here on, and the numbers of the next.
+public struct MediaSwitch: WireMessage {
+    public static let messageType: MessageType = .mediaSwitch
+
+    public var udp: Bool
+    public var nextVideo: UInt32
+    public var nextAudio: UInt32
+
+    public func encodePayload() throws -> Data {
+        var w = ByteWriter(capacity: 9)
+        w.writeUInt8(udp ? 1 : 0)
+        w.writeUInt32(nextVideo)
+        w.writeUInt32(nextAudio)
+        return w.data
+    }
+
+    public static func decodePayload(_ data: Data) throws -> MediaSwitch {
+        var r = ByteReader(data)
+        let udp = try r.readUInt8() == 1
+        let message = MediaSwitch(udp: udp, nextVideo: try r.readUInt32(), nextAudio: try r.readUInt32())
+        try r.ensureEmpty()
+        return message
     }
 }

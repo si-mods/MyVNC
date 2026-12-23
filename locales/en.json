@@ -784,7 +784,7 @@
   "@macHostAudioHint": { "description": "Hint under the System audio toggle." },
   "macHostPort": "Port",
   "@macHostPort": { "description": "Label for the Mac Companion TCP port input." },
-  "macHostPortHint": "TCP port between 1024 and 65535 (default 5910).",
+  "macHostPortHint": "Port between 1024 and 65535 (default 5910), for TCP and UDP.",
   "@macHostPortHint": { "description": "Hint under the Mac Companion Port input." },
   "companionLockedFallback": "This Mac is locked. Sign in here; MyVNC then switches to MDP.",
   "@companionLockedFallback": { "description": "Toast shown when an MDP connection bridges to macOS Screen Sharing so the user can unlock the Mac." },

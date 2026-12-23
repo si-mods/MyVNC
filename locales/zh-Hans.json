@@ -419,7 +419,7 @@
   "macHostAudio": "系统音频",
   "macHostAudioHint": "随画面同步传输 48 kHz 立体声系统音频。",
   "macHostPort": "端口",
-  "macHostPortHint": "1024 到 65535 之间的 TCP 端口（默认 5910）。",
+  "macHostPortHint": "1024 到 65535 之间的端口（默认 5910），TCP 和 UDP 都用它。",
   "companionLockedFallback": "这台 Mac 已锁屏。请在此登录，之后会自动切换到 MDP。",
   "companionUnlockedUpgrading": "Mac 已解锁，正在自动切换为 MDP 高速协议…",
   "companionScreenLockedNoARD": "目标 Mac 当前已锁屏。macOS 系统禁止用户态录屏捕获锁屏界面，请在 Mac 本机解锁，或开启系统“屏幕共享”后自动桥接解锁。",
