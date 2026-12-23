@@ -991,6 +991,12 @@ private final class TestMYCClient {
     }
 
     private func enqueue(_ frame: Frame) {
+        // Answer the host's pings as a real client does.
+        if frame.type == MessageType.ping.rawValue, let ping = try? Ping.decodePayload(frame.payload),
+           let pong = try? Pong(timestampNs: ping.timestampNs).encodeFrame() {
+            conn.send(content: pong, completion: .idempotent)
+            return
+        }
         lock.lock()
         if !waiters.isEmpty {
             let cont = waiters.removeFirst()

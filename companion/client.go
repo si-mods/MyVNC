@@ -83,6 +83,7 @@ type Options struct {
 	LogicalHeight     uint16
 	ScaleMilli        uint16
 	MaxFPS            uint16
+	MaxKbps           int // limit for the video bitrate a viewer asks for; 0 for none
 	Logger            *slog.Logger
 	DialContext       func(ctx context.Context, network, addr string) (net.Conn, error)
 	VerifyCertificate func(certs []*x509.Certificate, verr error) error

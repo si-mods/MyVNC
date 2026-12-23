@@ -210,6 +210,14 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     public var onAudioFrame: ((AudioFrame) -> Void)?
     public var onStreamError: ((Error) -> Void)?
     public var onFrameActivity: ((Bool) -> Void)?
+    /// Whether the connection can take another picture; nil for always. True
+    /// means that the picture is encoded. Set before `start`, called on the
+    /// capture queue.
+    public var admitsPicture: (() -> Bool)?
+
+    // Capture queue only.
+    private var hold = PictureHold<CMSampleBuffer>()
+    private var holdPollScheduled = false
 
     public var excludedWindowIDs: Set<CGWindowID> {
         get {
@@ -423,6 +431,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
 
         captureQueue.sync {
+            hold.clear()
             if let oldSession {
                 Self.finishAndInvalidate(session: oldSession)
             }
@@ -617,7 +626,9 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, fps)))
         streamConfig.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         streamConfig.showsCursor = showsCursor
-        streamConfig.queueDepth = 4
+        // Three pictures in the encoder, one held by the gate, two to capture into:
+        // without a free one, the last picture before the screen stops is lost.
+        streamConfig.queueDepth = 6
         streamConfig.capturesAudio = captureAudio
         if captureAudio {
             streamConfig.sampleRate = 48_000
@@ -633,15 +644,62 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
         switch type {
         case .screen:
-            let changed = sampleBufferHasScreenActivity(sampleBuffer)
-            onFrameActivity?(changed)
-            if changed {
-                encodeVideoSampleBuffer(sampleBuffer)
-            }
+            handleScreenSampleBuffer(sampleBuffer)
         case .audio:
             handleAudioSampleBuffer(sampleBuffer)
         @unknown default:
             break
+        }
+    }
+
+    private func handleScreenSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
+        let changed = sampleBufferHasScreenActivity(sampleBuffer)
+        onFrameActivity?(changed)
+        guard changed else { return }
+        if let ready = hold.offer(sampleBuffer, open: admitsPicture?() ?? true) {
+            encodeVideoSampleBuffer(ready)
+        } else {
+            scheduleHoldPoll()
+        }
+    }
+
+    // MARK: - Synthetic input (tests)
+
+    /// Starts the encoder without a capture stream; `feed` supplies pictures.
+    func startWithoutCapture() throws {
+        lock.lock()
+        let config = (codec, width, height, fps, bitrateKbps)
+        lock.unlock()
+        let session = try Self.createCompressionSession(
+            owner: self, codec: config.0, width: config.1, height: config.2, fps: config.3, bitrateKbps: config.4
+        )
+        lock.lock()
+        generation &+= 1
+        sessionGeneration = generation
+        compressionSession = session
+        isStopping = false
+        forceNextKeyframe = true
+        lock.unlock()
+    }
+
+    func feed(_ sampleBuffer: CMSampleBuffer) {
+        captureQueue.async { [weak self] in self?.handleScreenSampleBuffer(sampleBuffer) }
+    }
+
+    /// Encodes the held picture as soon as the gate opens. The screen may have
+    /// stopped changing, so no later capture is sure to do it.
+    private func scheduleHoldPoll() {
+        guard !holdPollScheduled else { return }
+        holdPollScheduled = true
+        captureQueue.asyncAfter(deadline: .now() + .milliseconds(10)) { [weak self] in
+            guard let self else { return }
+            self.holdPollScheduled = false
+            guard self.hold.held != nil else { return }
+            if let ready = self.hold.poll(open: self.admitsPicture?() ?? true) {
+                self.encodeVideoSampleBuffer(ready)
+            } else {
+                self.scheduleHoldPoll()
+            }
         }
     }
 

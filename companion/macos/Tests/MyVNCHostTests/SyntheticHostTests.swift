@@ -1,0 +1,94 @@
+import CoreMedia
+import CoreVideo
+import XCTest
+@testable import MyVNCHostCore
+
+/// A host with synthetic pictures instead of screen capture, for tests of the
+/// whole path against the Go client (viewer/synthetic_host_test.go). It needs
+/// no Screen Recording permission. Opt-in: MYVNC_TEST_SYNTHETIC_HOST is the
+/// number of seconds to serve, MYVNC_TEST_PORT the port. With
+/// MYVNC_TEST_NO_GATE=1 the host sends without a limit.
+final class SyntheticHostTests: XCTestCase {
+    func testServeSyntheticHost() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let seconds = env["MYVNC_TEST_SYNTHETIC_HOST"].flatMap(Double.init),
+              let port = env["MYVNC_TEST_PORT"].flatMap(UInt16.init) else {
+            throw XCTSkip("set MYVNC_TEST_SYNTHETIC_HOST and MYVNC_TEST_PORT to serve synthetic pictures")
+        }
+        let server = try CompanionServer(config: CompanionConfig(
+            port: port,
+            token: "synthetic",
+            enableVirtualDisplay: false,
+            enableAudio: false,
+            enableBonjour: false,
+            enableCurtain: false,
+            lockOnDisconnect: false,
+            enableLidAwake: false,
+            enableAdaptiveFPS: false
+        ))
+        server.screenLockedProvider = { false }
+        server.enableCapturePipeline = false
+        defer { server.stop() }
+
+        let pictures = (0..<60).compactMap { Self.picture(tick: $0) }
+        XCTAssertEqual(pictures.count, 60)
+        try server.start()
+
+        var encoder: ScreenCaptureEncoder?
+        var tick = 0
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end {
+            Thread.sleep(forTimeInterval: 1.0 / 60)
+            guard let active = server.activeEncoder else { continue }
+            if active !== encoder {
+                encoder = active
+                if env["MYVNC_TEST_NO_GATE"] == "1" { active.admitsPicture = nil }
+                try active.startWithoutCapture()
+            }
+            tick += 1
+            // Motion for five seconds, then one: still pictures are not captured.
+            if tick % 360 < 300, let sample = Self.sample(pictures[tick % pictures.count]) {
+                active.feed(sample)
+            }
+        }
+    }
+
+    /// Moving blocks with a faint texture: enough detail for any bitrate, and
+    /// still compressible to a low one, as pure noise is not.
+    private static func picture(tick: Int) -> CVPixelBuffer? {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, 1280, 720, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
+        guard let buffer else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        for plane in 0..<2 {
+            let base = CVPixelBufferGetBaseAddressOfPlane(buffer, plane)!.assumingMemoryBound(to: UInt8.self)
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane)
+            for y in 0..<CVPixelBufferGetHeightOfPlane(buffer, plane) {
+                for x in 0..<stride {
+                    let block = UInt32(truncatingIfNeeded: ((x + tick * 8) / 64) &* 73_856_093 ^ (y / 64) &* 19_349_663)
+                    let grain = UInt32(truncatingIfNeeded: (x &* 7_919 ^ y &* 104_729 ^ tick &* 1_299_709) &* 2_654_435_761)
+                    base[y * stride + x] = plane == 0 ? UInt8(64 + (block >> 9) & 0x7F + (grain >> 27)) : 128
+                }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        return buffer
+    }
+
+    private static func sample(_ buffer: CVPixelBuffer) -> CMSampleBuffer? {
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer, formatDescriptionOut: &format)
+        guard let format else { return nil }
+        var timing = CMSampleTimingInfo(
+            duration: .invalid,
+            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+            decodeTimeStamp: .invalid
+        )
+        var sample: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(
+            allocator: nil, imageBuffer: buffer, formatDescription: format, sampleTiming: &timing, sampleBufferOut: &sample
+        )
+        return sample
+    }
+}

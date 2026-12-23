@@ -529,6 +529,7 @@ func (a *app) runCompanion(ctx context.Context, t *tab, server, compAddr string,
 			LogicalHeight: p.logicalH,
 			ScaleMilli:    p.scaleMilli,
 			MaxFPS:        p.maxFPS,
+			MaxKbps:       p.cfg.MaxKbps,
 			Logger:        lg,
 			DialContext:   p.dialFn,
 			VerifyCertificate: func(certs []*x509.Certificate, verr error) error {

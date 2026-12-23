@@ -61,6 +61,7 @@ On startup, `myvnc-host` prints the listening port, pairing token, SHA-256 certi
 - Capabilities bitmask: `h264`, `hevc`, `chroma444`, `fps120`, `virtualDisplay`, `audioPCM`, `windowGather`, `coreHIDTouch`, `clipboard`, `screenLocked`, `directUnlock`, `cursorShape`.
 - Lock screen: `screenLocked` reports that the Mac is locked. With `directUnlock` (macOS 27+) the session runs on the lock screen and the user signs in there. Without it the host refuses the session, and the client signs in over macOS Screen Sharing first.
 - Video: Annex-B H.264/HEVC frames with SPS/PPS/VPS prepended on keyframes.
+- Flow control: the client sets the bitrate with `Feedback` (`0x41`). The host sends a `Ping` after each picture and holds new ones while the `Pong` is overdue. See [bandwidth.md](bandwidth.md#mac-companion-mdp).
 - Cursor: with `cursorShape` on both sides the cursor is left out of the video. The host sends its shape (premultiplied RGBA and hotspot, `0x24`) whenever it changes, and the client draws it at the local pointer. Otherwise, or if macOS does not provide the cursor, it stays in the video.
 - Audio: Interleaved S16LE PCM (48 kHz stereo by default).
 - Lifecycle: On client disconnect, the host stops capture, restores any windows moved by `GatherWindows`, deactivates CoreHID touch if active, and tears down the virtual display.

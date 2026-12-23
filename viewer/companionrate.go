@@ -1,0 +1,147 @@
+package viewer
+
+import "time"
+
+// Adaptive video bitrate for a Mac Companion session. The video shares one TCP
+// connection with everything else, so a link that is too slow shows as delay,
+// never as loss: pictures wait in the Mac's buffers. The client sees that
+// delay, picks the target and reports it in Feedback.TargetBitrateKbps, which
+// every host version follows.
+const (
+	compRateStart  = 12000 // kbit/s, what a host starts at
+	compRateMin    = 500   // the host's floor
+	compRateMax    = 40000 // the host's ceiling
+	compRateEvery  = 500 * time.Millisecond
+	compRateIdle   = time.Second           // a longer gap between pictures starts a new window
+	compRateHigh   = 80 * time.Millisecond // standing delay that means congestion
+	compRateLow    = 30 * time.Millisecond // standing delay that allows an increase
+	compRateSteady = 10 * time.Millisecond // smallest change that a growing queue shows
+	compRateQuiet  = 2 * time.Second       // without congestion before an increase
+	compRateFrames = 3                     // pictures that make a window conclusive
+	compRateStuck  = 4                     // cuts without effect before the path itself counts as slower
+	compRateDrain  = 20 * time.Millisecond // a queue this much shorter than a window ago is draining
+	compRateBase   = 30 * time.Second      // half the life of the delay baseline
+)
+
+// companionRate turns the arrival of pictures into a target bitrate. One
+// goroutine.
+type companionRate struct {
+	target, max int // kbit/s
+	// Lowest delay in this and the previous compRateBase, each valid when its
+	// flag is set. The clocks of the two computers differ, so a delay only
+	// means something relative to them.
+	base, prevBase       time.Duration
+	haveBase, havePrev   bool
+	baseAt               time.Time
+	winAt, lastAt        time.Time // window start, last picture
+	bytes, frames        int
+	low                  time.Duration // lowest delay in the window
+	congested, stuckCuts int           // congested windows and cuts in a row
+	lastStanding         time.Duration
+	lastCut, quietFrom   time.Time // last cut, last sign of congestion
+}
+
+func newCompanionRate(maxKbps int) *companionRate {
+	limit := compRateMax
+	if maxKbps > 0 {
+		limit = min(max(maxKbps, compRateMin), limit)
+	}
+	return &companionRate{target: min(compRateStart, limit), max: limit}
+}
+
+// observe records a picture of n bytes captured at pts, on the Mac's clock,
+// and received at now. At the end of a window it returns true, and target is
+// up to date.
+func (r *companionRate) observe(now time.Time, pts time.Duration, n int) bool {
+	delay := time.Duration(now.UnixNano()) - pts
+	if r.lastAt.IsZero() || now.Sub(r.lastAt) > compRateIdle {
+		r.winAt, r.bytes, r.frames = now, 0, 0
+	}
+	r.lastAt = now
+	r.rebase(now, delay)
+	if r.frames == 0 || delay < r.low {
+		r.low = delay
+	}
+	r.bytes += n
+	r.frames++
+	dt := now.Sub(r.winAt)
+	if dt < compRateEvery {
+		return false
+	}
+	r.step(now, dt)
+	r.winAt, r.bytes, r.frames = now, 0, 0
+	return true
+}
+
+// rebase keeps the lowest delay of the last one to two compRateBase.
+func (r *companionRate) rebase(now time.Time, delay time.Duration) {
+	if r.haveBase && now.Sub(r.baseAt) >= compRateBase {
+		r.prevBase, r.havePrev = r.base, true
+		r.haveBase = false
+	}
+	if !r.haveBase {
+		r.base, r.haveBase, r.baseAt = delay, true, now
+	}
+	r.base = min(r.base, delay)
+}
+
+func (r *companionRate) baseline() time.Duration {
+	if r.havePrev {
+		return min(r.base, r.prevBase)
+	}
+	return r.base
+}
+
+// step ends a window of dt. The lowest delay in it tells a standing queue from
+// the short one behind a large picture.
+func (r *companionRate) step(now time.Time, dt time.Duration) {
+	standing := r.low - r.baseline()
+	change := standing - r.lastStanding
+	r.lastStanding = standing
+	delivered := int(float64(r.bytes) * 8 / 1000 / dt.Seconds())
+	switch {
+	case standing >= compRateHigh:
+		r.congested++
+		if r.frames < compRateFrames && r.congested < 2 {
+			return // one late picture proves nothing
+		}
+		if !r.lastCut.IsZero() && now.Add(-standing).Before(r.lastCut) {
+			return // captured before the last cut, which cannot show yet
+		}
+		switch {
+		case r.stuckCuts > 0 && change <= -compRateDrain:
+			r.stuckCuts = 1
+			r.quietFrom = now
+			return // the last cut was enough
+		case change >= compRateDrain:
+			r.stuckCuts = 1 // the queue grows: it is this stream's
+		default:
+			r.stuckCuts++
+		}
+		if r.stuckCuts > compRateStuck {
+			// Sending less did not shorten the delay: it is the path's, as
+			// after a change of network, and not this stream's queue.
+			r.base, r.haveBase, r.baseAt, r.havePrev = r.low, true, now, false
+			r.stuckCuts = 0
+			return
+		}
+		// What arrived is what the link carries: go below it, by more for a
+		// longer queue, to drain it in about two seconds.
+		keep := 100 - min(max(int(standing*100/(2*time.Second)), 15), 50)
+		r.target = max(min(r.target, delivered)*keep/100, r.target/4, compRateMin)
+		r.lastCut, r.quietFrom = now, now
+	case standing > compRateLow && (change >= compRateSteady || change <= -compRateSteady):
+		r.congested = 0
+	default:
+		r.congested, r.stuckCuts = 0, 0
+		// A steady delay under compRateHigh is the encoder's: a queue would grow.
+		// Increase only on demand: a still screen says nothing about the link.
+		if now.Sub(r.quietFrom) >= compRateQuiet && delivered*10 >= r.target*7 {
+			if r.lastCut.IsZero() {
+				r.target = min(r.target*108/100+100, r.max)
+			} else { // the limit is known to be near: approach it slowly
+				r.target = min(r.target*104/100+25, r.max)
+			}
+		}
+	}
+}
