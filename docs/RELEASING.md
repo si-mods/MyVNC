@@ -2,7 +2,7 @@
 
 Workflow: `.github/workflows/ci.yml`. Push to `main` and PRs run gofmt, `go vet`
 (`CGO_ENABLED=0`), `go test`, `go tool mygo build`, an installer test, and upload the
-build as an artifact. A `v*` tag also publishes a release with
+build as an artifact for 7 days. A `v*` tag also publishes a release with
 `MyVNC-Setup-<ver>-amd64.exe`, `MyVNC-<ver>-amd64.exe`, the update files and `SHA256SUMS.txt`.
 
 ## Cut a release
