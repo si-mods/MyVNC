@@ -517,6 +517,8 @@ func (h *testClientHandler) OnClipboard(text string) {
 	}
 }
 
+func (h *testClientHandler) OnCursorShape(CursorShape) {}
+
 type testServerHandler struct {
 	mu         sync.Mutex
 	configs    []ConfigureDisplay

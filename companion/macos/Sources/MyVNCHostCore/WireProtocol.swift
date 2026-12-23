@@ -8,6 +8,7 @@ public enum WireConstants {
     public static let headerSize = 12
     public static let maxPayloadSize: UInt32 = 16 * 1024 * 1024
     public static let maxClipboardSize: Int = 4 * 1024 * 1024
+    public static let maxCursorSize = 256
     public static let defaultPort: UInt16 = 5910
     public static let protocolVersion: UInt16 = 1
     public static let serviceType = "_myvnc-host._tcp"
@@ -29,6 +30,7 @@ public enum WireError: Error, Equatable, Sendable {
     case tooManyContacts(Int)
     case unknownMessageType(UInt8)
     case invalidEnumValue(field: String, value: UInt8)
+    case invalidCursorShape
 }
 
 // MARK: - Capabilities
@@ -54,6 +56,7 @@ public struct Caps: OptionSet, Equatable, Sendable {
     public static let sessionTakeover = Caps(rawValue: 1 << 11)
     public static let directUnlock    = Caps(rawValue: 1 << 12)
     public static let ardConflict     = Caps(rawValue: 1 << 13)
+    public static let cursorShape     = Caps(rawValue: 1 << 14)
 }
 
 // MARK: - Message Types
@@ -72,6 +75,7 @@ public enum MessageType: UInt8, Sendable {
     case displayChanged   = 0x21
     case gatherWindows    = 0x22
     case gatherResult     = 0x23
+    case cursorShape      = 0x24
 
     case pointerEvent     = 0x30
     case scrollEvent      = 0x31
@@ -1268,5 +1272,57 @@ public struct SessionTakenOver: WireMessage {
         let byClientName = try r.readString16()
         try r.ensureEmpty()
         return SessionTakenOver(byClientName: byClientName)
+    }
+}
+
+/// The host's current cursor in display pixels: top-down RGBA with
+/// premultiplied alpha, `width * 4` bytes per row.
+public struct CursorShape: WireMessage {
+    public static let messageType: MessageType = .cursorShape
+
+    public var width: UInt16
+    public var height: UInt16
+    public var hotX: UInt16
+    public var hotY: UInt16
+    public var pixels: Data
+
+    public init(width: UInt16, height: UInt16, hotX: UInt16, hotY: UInt16, pixels: Data) {
+        self.width = width
+        self.height = height
+        self.hotX = hotX
+        self.hotY = hotY
+        self.pixels = pixels
+    }
+
+    private func validate() throws {
+        let sizes = 1...UInt16(WireConstants.maxCursorSize)
+        guard sizes.contains(width), sizes.contains(height), hotX < width, hotY < height,
+              pixels.count == Int(width) * Int(height) * 4 else {
+            throw WireError.invalidCursorShape
+        }
+    }
+
+    public func encodePayload() throws -> Data {
+        try validate()
+        var w = ByteWriter(capacity: 8 + pixels.count)
+        w.writeUInt16(width)
+        w.writeUInt16(height)
+        w.writeUInt16(hotX)
+        w.writeUInt16(hotY)
+        w.writeData(pixels)
+        return w.data
+    }
+
+    public static func decodePayload(_ data: Data) throws -> CursorShape {
+        var r = ByteReader(data)
+        let shape = CursorShape(
+            width: try r.readUInt16(),
+            height: try r.readUInt16(),
+            hotX: try r.readUInt16(),
+            hotY: try r.readUInt16(),
+            pixels: r.readRemainingData()
+        )
+        try shape.validate()
+        return shape
     }
 }

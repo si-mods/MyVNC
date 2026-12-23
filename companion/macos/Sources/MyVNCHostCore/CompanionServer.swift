@@ -96,6 +96,10 @@ private final class ClientSession {
     var pacerTimer: DispatchSourceTimer?
     var lastClipboardChangeCount: Int = NSPasteboard.general.changeCount
     var clipboardTimer: DispatchSourceTimer?
+    var wantsCursorShape = false
+    var cursorScale: Double = 1
+    var lastCursorShape: CursorShape?
+    var cursorTimer: DispatchSourceTimer?
     var powerActivityTimer: DispatchSourceTimer?
     var streamRecoveryAttempts: Int = 0
 
@@ -133,6 +137,9 @@ public final class CompanionServer {
     public var onListenerState: ((Result<UInt16, Error>) -> Void)?
     public var screenLockedProvider: () -> Bool = CompanionServer.defaultIsScreenLocked
     public var enableCapturePipeline: Bool = true
+    /// Returns the system cursor at a scale in pixels per point, or nil when it
+    /// is unavailable. Called on the server queue only.
+    public var cursorProvider: (Double) -> CursorShape? = CursorCapture().current(scale:)
 
     public static func defaultIsScreenLocked() -> Bool {
         guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else {
@@ -433,6 +440,8 @@ public final class CompanionServer {
         old.powerActivityTimer = nil
         let pacerTimer = old.pacerTimer
         old.pacerTimer = nil
+        let cursorTimer = old.cursorTimer
+        old.cursorTimer = nil
         let encoder = old.encoder
         let pipelineTask = old.pipelineTask
         old.encoder = nil
@@ -444,6 +453,7 @@ public final class CompanionServer {
         clipboardTimer?.cancel()
         powerTimer?.cancel()
         pacerTimer?.cancel()
+        cursorTimer?.cancel()
 
         let msg = SessionTakenOver(byClientName: clientName)
         if let encoded = try? msg.encodeFrame() {
@@ -465,6 +475,8 @@ public final class CompanionServer {
         session.powerActivityTimer = nil
         let pacerTimer = session.pacerTimer
         session.pacerTimer = nil
+        let cursorTimer = session.cursorTimer
+        session.cursorTimer = nil
         let encoder = ownedPipeline ? session.encoder : nil
         let pipelineTask = ownedPipeline ? session.pipelineTask : nil
         if ownedPipeline {
@@ -478,6 +490,7 @@ public final class CompanionServer {
         timer?.cancel()
         powerTimer?.cancel()
         pacerTimer?.cancel()
+        cursorTimer?.cancel()
         session.connection.cancel()
 
         guard ownedPipeline else { return }
@@ -522,6 +535,8 @@ public final class CompanionServer {
         session.powerActivityTimer = nil
         let pacerTimer = session.pacerTimer
         session.pacerTimer = nil
+        let cursorTimer = session.cursorTimer
+        session.cursorTimer = nil
         let encoder = ownedPipeline ? session.encoder : nil
         let pipelineTask = ownedPipeline ? session.pipelineTask : nil
         if ownedPipeline {
@@ -535,6 +550,7 @@ public final class CompanionServer {
         timer?.cancel()
         powerTimer?.cancel()
         pacerTimer?.cancel()
+        cursorTimer?.cancel()
         session.connection.cancel()
 
         guard ownedPipeline else { return }
@@ -721,7 +737,7 @@ public final class CompanionServer {
                 let newBitrate = session.bitrateController.apply(feedback: fb)
                 getEncoder(for: session)?.updateBitrate(kbps: newBitrate)
 
-            case .welcome, .authResult, .videoFrame, .audioFrame, .sessionTakenOver, .displayChanged, .gatherResult:
+            case .welcome, .authResult, .videoFrame, .audioFrame, .sessionTakenOver, .displayChanged, .gatherResult, .cursorShape:
                 // Server-to-client messages ignored if unexpectedly received.
                 break
             }
@@ -740,6 +756,7 @@ public final class CompanionServer {
         }
 
         session.clientName = hello.clientName
+        session.wantsCursorShape = hello.caps.contains(.cursorShape)
 
         if config.codec == .hevc && hello.caps.contains(.hevc) {
             session.negotiatedCodec = .hevc
@@ -914,6 +931,11 @@ public final class CompanionServer {
             on: session
         )
 
+        // The cursor leaves the video only once the client has its shape, so a
+        // host that cannot read the cursor still shows one.
+        session.cursorScale = Double(displayResult.geometry.scaleMilli) / 1000
+        let sendsCursor = session.wantsCursorShape && sendCursorShapeIfChanged(to: session)
+
         var curtainWindowIDs: Set<CGWindowID> = []
         if config.enableCurtain {
             let excluded: Set<CGDirectDisplayID> = displayResult.isVirtual ? [displayResult.displayID] : []
@@ -926,7 +948,8 @@ public final class CompanionServer {
             height: displayResult.geometry.pixelHeight,
             fps: displayResult.geometry.refreshHz,
             bitrateKbps: session.bitrateController.currentBitrateKbps,
-            captureAudio: config.enableAudio
+            captureAudio: config.enableAudio,
+            showsCursor: !sendsCursor
         )
         if !curtainWindowIDs.isEmpty {
             encoder.updateExcludedWindowIDs(curtainWindowIDs)
@@ -975,6 +998,9 @@ public final class CompanionServer {
         stateLock.unlock()
 
         startClipboardMonitor(for: session)
+        if sendsCursor {
+            startCursorMonitor(for: session)
+        }
         if config.enableAdaptiveFPS {
             startPacerTimer(for: session)
         }
@@ -1027,6 +1053,8 @@ public final class CompanionServer {
             ),
             on: session
         )
+
+        session.cursorScale = Double(result.geometry.scaleMilli) / 1000
 
         guard let encoder = getEncoder(for: session) else { return }
         if config.enableCurtain {
@@ -1236,6 +1264,7 @@ public final class CompanionServer {
                 ),
                 on: session
             )
+            session.cursorScale = Double(result.geometry.scaleMilli) / 1000
             guard let encoder = self.getEncoder(for: session) else { return }
             self.enqueuePipelineOp(
                 .start(
@@ -1300,6 +1329,42 @@ public final class CompanionServer {
         }
         let previousTimer = session.clipboardTimer
         session.clipboardTimer = timer
+        stateLock.unlock()
+
+        previousTimer?.cancel()
+        timer.resume()
+    }
+
+    /// Sends the system cursor if it differs from what the client has. Returns
+    /// false when the client has no shape because macOS does not provide one.
+    @discardableResult
+    private func sendCursorShapeIfChanged(to session: ClientSession) -> Bool {
+        guard let shape = cursorProvider(session.cursorScale) else {
+            return session.lastCursorShape != nil
+        }
+        if shape != session.lastCursorShape {
+            session.lastCursorShape = shape
+            send(shape, on: session)
+        }
+        return true
+    }
+
+    private func startCursorMonitor(for session: ClientSession) {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(16), repeating: .milliseconds(16), leeway: .milliseconds(4))
+        timer.setEventHandler { [weak self, weak session] in
+            guard let self, let session, self.isSessionAuthenticated(session) else { return }
+            self.sendCursorShapeIfChanged(to: session)
+        }
+
+        stateLock.lock()
+        guard activeSession?.id == session.id, session.state == .authenticated else {
+            stateLock.unlock()
+            timer.cancel()
+            return
+        }
+        let previousTimer = session.cursorTimer
+        session.cursorTimer = timer
         stateLock.unlock()
 
         previousTimer?.cancel()
@@ -1413,7 +1478,7 @@ public final class CompanionServer {
     }
 
     private func serverCaps() -> Caps {
-        var caps: Caps = [.h264, .hevc, .fps120, .windowGather, .clipboard, .curtain, .sessionTakeover]
+        var caps: Caps = [.h264, .hevc, .fps120, .windowGather, .clipboard, .curtain, .sessionTakeover, .cursorShape]
         if config.enableVirtualDisplay && VirtualDisplayManager.isSupported {
             caps.insert(.virtualDisplay)
         }

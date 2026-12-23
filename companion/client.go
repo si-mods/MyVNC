@@ -96,6 +96,7 @@ type Handler interface {
 	OnDisplayChanged(DisplayChanged)
 	OnGatherResult(GatherResult)
 	OnClipboard(string)
+	OnCursorShape(CursorShape)
 }
 
 // ProbeInfo holds the server Welcome message and leaf certificate returned by Probe.
@@ -502,6 +503,14 @@ func (c *Client) dispatch(frame Frame) error {
 		}
 		if c.h != nil {
 			c.h.OnClipboard(text)
+		}
+	case MsgCursorShape:
+		cs, err := UnmarshalCursorShape(frame.Payload)
+		if err != nil {
+			return err
+		}
+		if c.h != nil {
+			c.h.OnCursorShape(cs)
 		}
 	case MsgSessionTakenOver:
 		msg, err := DecodeSessionTakenOver(frame.Payload)

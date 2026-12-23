@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import MyVNCHostCore
@@ -657,136 +658,6 @@ final class MyVNCHostTests: XCTestCase {
         wait(for: [readyExp], timeout: 5.0)
         XCTAssertGreaterThan(boundPort, 0)
 
-        // Helper TLS 1.3 client over Network.framework accepting the self-signed test cert.
-        final class TestMYCClient {
-            let conn: NWConnection
-            let queue = DispatchQueue(label: "test.myc.client.\(UUID().uuidString)")
-            let buffer = FrameBuffer()
-            private let lock = NSLock()
-            private var frames: [Frame] = []
-            private var waiters: [CheckedContinuation<Frame, Error>] = []
-
-            init(port: UInt16) throws {
-                let tls = NWProtocolTLS.Options()
-                sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
-                sec_protocol_options_set_verify_block(
-                    tls.securityProtocolOptions,
-                    { _, _, complete in complete(true) },
-                    queue
-                )
-                let tcp = NWProtocolTCP.Options()
-                tcp.noDelay = true
-                let params = NWParameters(tls: tls, tcp: tcp)
-                guard let nwPort = NWEndpoint.Port(rawValue: port) else {
-                    throw CompanionServerError.invalidPort(port)
-                }
-                self.conn = NWConnection(host: .ipv4(.loopback), port: nwPort, using: params)
-            }
-
-            func connect(timeout: TimeInterval = 5.0) throws {
-                let sem = DispatchSemaphore(value: 0)
-                var connectErr: Error?
-                conn.stateUpdateHandler = { state in
-                    switch state {
-                    case .ready:
-                        sem.signal()
-                    case .failed(let err):
-                        connectErr = err
-                        sem.signal()
-                    default:
-                        break
-                    }
-                }
-                conn.start(queue: queue)
-                if sem.wait(timeout: .now() + timeout) == .timedOut {
-                    throw NSError(domain: "TestMYCClient", code: 1, userInfo: [NSLocalizedDescriptionKey: "connect timeout"])
-                }
-                if let connectErr { throw connectErr }
-                startReceiving()
-            }
-
-            private func startReceiving() {
-                conn.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
-                    guard let self else { return }
-                    if let data, !data.isEmpty {
-                        self.buffer.append(data)
-                        while let frame = try? self.buffer.nextFrame() {
-                            self.enqueue(frame)
-                        }
-                    }
-                    if !isComplete && error == nil {
-                        self.startReceiving()
-                    }
-                }
-            }
-
-            private func enqueue(_ frame: Frame) {
-                lock.lock()
-                if !waiters.isEmpty {
-                    let cont = waiters.removeFirst()
-                    lock.unlock()
-                    cont.resume(returning: frame)
-                } else {
-                    frames.append(frame)
-                    lock.unlock()
-                }
-            }
-
-            func send<M: WireMessage>(_ msg: M) throws {
-                let data = try msg.encodeFrame()
-                let sem = DispatchSemaphore(value: 0)
-                var sendErr: Error?
-                conn.send(content: data, completion: .contentProcessed { err in
-                    sendErr = err
-                    sem.signal()
-                })
-                _ = sem.wait(timeout: .now() + 5.0)
-                if let sendErr { throw sendErr }
-            }
-
-            func nextFrame(timeout: TimeInterval = 5.0) throws -> Frame {
-                let deadline = Date().addingTimeInterval(timeout)
-                while Date() < deadline {
-                    lock.lock()
-                    if !frames.isEmpty {
-                        let f = frames.removeFirst()
-                        lock.unlock()
-                        return f
-                    }
-                    lock.unlock()
-                    Thread.sleep(forTimeInterval: 0.01)
-                }
-                throw NSError(domain: "TestMYCClient", code: 2, userInfo: [NSLocalizedDescriptionKey: "read frame timeout"])
-            }
-
-            func handshake(clientName: String, token: String) throws -> (Welcome, AuthResult) {
-                try send(Hello(
-                    caps: [.h264, .hevc],
-                    logicalW: 1280,
-                    logicalH: 720,
-                    scaleMilli: 1000,
-                    maxFPS: 60,
-                    clientName: clientName
-                ))
-                let welcomeFrame = try nextFrame()
-                XCTAssertEqual(welcomeFrame.type, MessageType.welcome.rawValue)
-                let welcome = try Welcome.decodePayload(welcomeFrame.payload)
-
-                let clientNonce = Data(repeating: 0x22, count: WireConstants.nonceSize)
-                let proof = try computeClientProof(token: token, serverNonce: welcome.serverNonce, clientNonce: clientNonce)
-                try send(Auth(clientNonce: clientNonce, clientProof: proof))
-
-                let authFrame = try nextFrame()
-                XCTAssertEqual(authFrame.type, MessageType.authResult.rawValue)
-                let authResult = try AuthResult.decodePayload(authFrame.payload)
-                return (welcome, authResult)
-            }
-
-            func close() {
-                conn.cancel()
-            }
-        }
-
         // 1. Client A connects and authenticates.
         let clientA = try TestMYCClient(port: boundPort)
         defer { clientA.close() }
@@ -841,5 +712,240 @@ final class MyVNCHostTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.02)
         }
         XCTAssertEqual(lockQueue.sync { lockCallCount }, 1)
+    }
+
+    // MARK: - Cursor Shape
+
+    func testCursorShapeWire() throws {
+        let shape = CursorShape(width: 2, height: 1, hotX: 1, hotY: 0, pixels: Data([1, 2, 3, 4, 5, 6, 7, 8]))
+        let payload = try shape.encodePayload()
+        // The same vector is in companion/cursor_test.go.
+        XCTAssertEqual(payload, Data([0, 2, 0, 1, 0, 1, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8]))
+        XCTAssertEqual(try CursorShape.decodePayload(payload), shape)
+        XCTAssertEqual(MessageType.cursorShape.rawValue, 0x24)
+        XCTAssertEqual(Caps.cursorShape.rawValue, 1 << 14)
+
+        XCTAssertThrowsError(try CursorShape.decodePayload(payload.dropLast()))
+        XCTAssertThrowsError(try CursorShape(width: 1, height: 1, hotX: 1, hotY: 0, pixels: Data(count: 4)).encodePayload())
+        XCTAssertThrowsError(try CursorShape(width: 257, height: 1, hotX: 0, hotY: 0, pixels: Data(count: 257 * 4)).encodePayload())
+    }
+
+    func testCursorShapeRendering() throws {
+        // Red top half, transparent bottom half.
+        let image = NSImage(size: NSSize(width: 10, height: 20), flipped: true) { _ in
+            NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: 10, height: 10).fill()
+            return true
+        }
+        let shape = try XCTUnwrap(CursorCapture.shape(image: image, hotSpot: NSPoint(x: 3, y: 4), scale: 2))
+        XCTAssertEqual([shape.width, shape.height, shape.hotX, shape.hotY], [20, 40, 6, 8])
+        let top = (5 * 20 + 10) * 4, bottom = (35 * 20 + 10) * 4
+        XCTAssertGreaterThan(shape.pixels[top], 240)
+        XCTAssertEqual(shape.pixels[top + 3], 255)
+        XCTAssertEqual(shape.pixels[bottom + 3], 0)
+
+        // Oversized cursors shrink to the limit, hotspot included.
+        let big = try XCTUnwrap(CursorCapture.shape(image: image, hotSpot: NSPoint(x: 10, y: 20), scale: 100))
+        XCTAssertEqual([big.width, big.height, big.hotX, big.hotY], [128, 256, 127, 255])
+        XCTAssertNoThrow(try big.encodePayload())
+    }
+
+    func testCursorShapeNegotiation() throws {
+        let server = try CompanionServer(
+            config: CompanionConfig(
+                port: 0,
+                token: "CURSOR9999",
+                enableVirtualDisplay: false,
+                enableAudio: false,
+                enableBonjour: false,
+                enableAdaptiveFPS: false
+            )
+        )
+        server.screenLockedProvider = { false }
+        server.enableCapturePipeline = false
+        let lock = NSLock()
+        var pixel: UInt8 = 1
+        server.cursorProvider = { _ in
+            lock.lock()
+            defer { lock.unlock() }
+            return CursorShape(width: 1, height: 1, hotX: 0, hotY: 0, pixels: Data(repeating: pixel, count: 4))
+        }
+        defer { server.stop() }
+
+        let readyExp = expectation(description: "server ready")
+        var boundPort: UInt16 = 0
+        server.onListenerState = { result in
+            if case .success(let port) = result {
+                boundPort = port
+                readyExp.fulfill()
+            }
+        }
+        try server.start()
+        wait(for: [readyExp], timeout: 5.0)
+
+        // A client without the capability gets no shapes: its next frame is the pong.
+        let old = try TestMYCClient(port: boundPort)
+        defer { old.close() }
+        try old.connect()
+        let (welcome, _) = try old.handshake(clientName: "old", token: "CURSOR9999")
+        XCTAssertTrue(welcome.caps.contains(.cursorShape))
+        XCTAssertEqual(try old.nextFrame().type, MessageType.displayChanged.rawValue)
+        Thread.sleep(forTimeInterval: 0.1)
+        try old.send(Ping(timestampNs: 1))
+        XCTAssertEqual(try old.nextFrame().type, MessageType.pong.rawValue)
+
+        // A capable one gets the shape at once, then only changes.
+        let new = try TestMYCClient(port: boundPort)
+        defer { new.close() }
+        try new.connect()
+        _ = try new.handshake(clientName: "new", token: "CURSOR9999", caps: [.h264, .hevc, .cursorShape])
+        XCTAssertEqual(try new.nextFrame().type, MessageType.displayChanged.rawValue)
+        XCTAssertEqual(try CursorShape.decodePayload(new.nextFrame().payload).pixels, Data(repeating: 1, count: 4))
+        Thread.sleep(forTimeInterval: 0.1)
+        lock.lock()
+        pixel = 2
+        lock.unlock()
+        XCTAssertEqual(try CursorShape.decodePayload(new.nextFrame().payload).pixels, Data(repeating: 2, count: 4))
+        Thread.sleep(forTimeInterval: 0.1)
+        try new.send(Ping(timestampNs: 2))
+        XCTAssertEqual(try new.nextFrame().type, MessageType.pong.rawValue)
+    }
+
+    /// Reads the real system cursor where the test host has one.
+    func testSystemCursorCapture() throws {
+        guard NSCursor.currentSystem != nil else { throw XCTSkip("no system cursor") }
+        let shape = try XCTUnwrap(CursorCapture().current(scale: 2))
+        XCTAssertNoThrow(try shape.encodePayload())
+        XCTAssertTrue(shape.pixels.contains { $0 != 0 })
+    }
+}
+
+// Helper TLS 1.3 client over Network.framework accepting the self-signed test cert.
+private final class TestMYCClient {
+    let conn: NWConnection
+    let queue = DispatchQueue(label: "test.myc.client.\(UUID().uuidString)")
+    let buffer = FrameBuffer()
+    private let lock = NSLock()
+    private var frames: [Frame] = []
+    private var waiters: [CheckedContinuation<Frame, Error>] = []
+
+    init(port: UInt16) throws {
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
+        sec_protocol_options_set_verify_block(
+            tls.securityProtocolOptions,
+            { _, _, complete in complete(true) },
+            queue
+        )
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let params = NWParameters(tls: tls, tcp: tcp)
+        guard let nwPort = NWEndpoint.Port(rawValue: port) else {
+            throw CompanionServerError.invalidPort(port)
+        }
+        self.conn = NWConnection(host: .ipv4(.loopback), port: nwPort, using: params)
+    }
+
+    func connect(timeout: TimeInterval = 5.0) throws {
+        let sem = DispatchSemaphore(value: 0)
+        var connectErr: Error?
+        conn.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                sem.signal()
+            case .failed(let err):
+                connectErr = err
+                sem.signal()
+            default:
+                break
+            }
+        }
+        conn.start(queue: queue)
+        if sem.wait(timeout: .now() + timeout) == .timedOut {
+            throw NSError(domain: "TestMYCClient", code: 1, userInfo: [NSLocalizedDescriptionKey: "connect timeout"])
+        }
+        if let connectErr { throw connectErr }
+        startReceiving()
+    }
+
+    private func startReceiving() {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            if let data, !data.isEmpty {
+                self.buffer.append(data)
+                while let frame = try? self.buffer.nextFrame() {
+                    self.enqueue(frame)
+                }
+            }
+            if !isComplete && error == nil {
+                self.startReceiving()
+            }
+        }
+    }
+
+    private func enqueue(_ frame: Frame) {
+        lock.lock()
+        if !waiters.isEmpty {
+            let cont = waiters.removeFirst()
+            lock.unlock()
+            cont.resume(returning: frame)
+        } else {
+            frames.append(frame)
+            lock.unlock()
+        }
+    }
+
+    func send<M: WireMessage>(_ msg: M) throws {
+        let data = try msg.encodeFrame()
+        let sem = DispatchSemaphore(value: 0)
+        var sendErr: Error?
+        conn.send(content: data, completion: .contentProcessed { err in
+            sendErr = err
+            sem.signal()
+        })
+        _ = sem.wait(timeout: .now() + 5.0)
+        if let sendErr { throw sendErr }
+    }
+
+    func nextFrame(timeout: TimeInterval = 5.0) throws -> Frame {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            lock.lock()
+            if !frames.isEmpty {
+                let f = frames.removeFirst()
+                lock.unlock()
+                return f
+            }
+            lock.unlock()
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        throw NSError(domain: "TestMYCClient", code: 2, userInfo: [NSLocalizedDescriptionKey: "read frame timeout"])
+    }
+
+    func handshake(clientName: String, token: String, caps: Caps = [.h264, .hevc]) throws -> (Welcome, AuthResult) {
+        try send(Hello(
+            caps: caps,
+            logicalW: 1280,
+            logicalH: 720,
+            scaleMilli: 1000,
+            maxFPS: 60,
+            clientName: clientName
+        ))
+        let welcomeFrame = try nextFrame()
+        XCTAssertEqual(welcomeFrame.type, MessageType.welcome.rawValue)
+        let welcome = try Welcome.decodePayload(welcomeFrame.payload)
+
+        let clientNonce = Data(repeating: 0x22, count: WireConstants.nonceSize)
+        let proof = try computeClientProof(token: token, serverNonce: welcome.serverNonce, clientNonce: clientNonce)
+        try send(Auth(clientNonce: clientNonce, clientProof: proof))
+
+        let authFrame = try nextFrame()
+        XCTAssertEqual(authFrame.type, MessageType.authResult.rawValue)
+        let authResult = try AuthResult.decodePayload(authFrame.payload)
+        return (welcome, authResult)
+    }
+
+    func close() {
+        conn.cancel()
     }
 }

@@ -373,6 +373,25 @@ func TestCompanionSessionEndToEnd(t *testing.T) {
 	}
 	h.mu.Unlock()
 
+	// The host's cursor becomes the session's sprite, which hides the local one.
+	if sc.Hello().Caps&companion.CapCursorShape == 0 {
+		t.Error("client does not advertise CapCursorShape")
+	}
+	if err := sc.SendCursorShape(companion.CursorShape{
+		Width: 3, Height: 2, HotX: 2, HotY: 1, Pix: bytes.Repeat([]byte{255}, 3*2*4),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "cursor shape", func() bool {
+		postMu.Lock()
+		defer postMu.Unlock()
+		if s.CursorImage == nil {
+			return false
+		}
+		w, h := s.CursorImage.Size()
+		return w == 3 && h == 2 && s.Hotspot == image.Pt(2, 1)
+	})
+
 	// 7. Pointer (normalized coords + RFB->Companion button mapping), Scroll, Key, Keyframe, Clipboard.
 	// Note DisplayChanged above set size to 2560x1440.
 	s.Pointer(0, 0, 0)

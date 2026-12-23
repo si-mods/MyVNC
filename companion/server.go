@@ -500,6 +500,15 @@ func (sc *ServerConn) SendGatherResult(res GatherResult) error {
 	return sc.send(MsgGatherResult, payload)
 }
 
+// SendCursorShape sends the current cursor shape to the client.
+func (sc *ServerConn) SendCursorShape(shape CursorShape) error {
+	payload, err := MarshalCursorShape(shape)
+	if err != nil {
+		return err
+	}
+	return sc.send(MsgCursorShape, payload)
+}
+
 // SendClipboard sends UTF-8 clipboard text to the client.
 func (sc *ServerConn) SendClipboard(text string) error {
 	payload, err := MarshalClipboard(text)
