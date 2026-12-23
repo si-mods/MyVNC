@@ -662,8 +662,10 @@ func main() {
 			StateKey:          "main",
 			TitleBarStyle:     mygo.TitleBarHidden,
 			HideWindowButtons: ownControls,
-			BackgroundColor:   "light-dark(#efe1e6, #231e27)",
-			Content:           ui.View(a.view),
+			// macOS centers the buttons in its own, lower title bar.
+			TrafficLightPosition: &mygo.Point{X: trafficInset, Y: trafficInset},
+			BackgroundColor:      "light-dark(#efe1e6, #231e27)",
+			Content:              ui.View(a.view),
 		})
 		a.win = win
 		// What a connection posts changes the state the view shows.

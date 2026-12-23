@@ -17,6 +17,11 @@ import (
 const (
 	titleH = 44 // the title bar
 	cardR  = 12 // the cards' corners
+
+	// trafficInset puts macOS's window buttons, 14 high, on the title bar's
+	// center line, as far from the window's top as from its left edge. The
+	// last icon button's glyph is within 1 of that from the right edge.
+	trafficInset = (titleH - 14) / 2
 )
 
 // ownControls tells that the title bar draws the window's controls: on

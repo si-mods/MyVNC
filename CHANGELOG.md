@@ -10,6 +10,7 @@ from it and fails when the file exists but has no section for the version in `my
 - Clearer switch from Screen Sharing to MDP: the banner says what changes and whether a pairing code is needed, the switch has its own progress view, and a failed or canceled switch returns to the previous connection.
 - The Dock and menu bar appear in MDP sessions again: the virtual display sometimes failed to become the Main Display, because macOS was not yet ready to arrange it. The Mac host now retries until it is. Update MyVNC on the Mac.
 - The home page no longer shows a card while the Mac Companion is running. Its status, address and pairing code are in Settings → Share This Mac.
+- On macOS, the window buttons are centered in the title bar, in line with the app's name and the buttons on the right.
 - No more notice about windows moved to the virtual display on each MDP connection.
 
 ## 0.10.3
