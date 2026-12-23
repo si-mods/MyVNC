@@ -429,6 +429,29 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertEqual(origins[2]?.y, 0)
     }
 
+    /// Creates a real virtual display, so it runs only on request:
+    /// MYVNC_TEST_VIRTUAL_DISPLAY=1 swift test
+    func testVirtualDisplayBecomesMainAndRestores() throws {
+        guard ProcessInfo.processInfo.environment["MYVNC_TEST_VIRTUAL_DISPLAY"] == "1" else {
+            throw XCTSkip("set MYVNC_TEST_VIRTUAL_DISPLAY=1 to rearrange this Mac's displays")
+        }
+        let before = CGMainDisplayID()
+        for _ in 0..<5 {
+            let manager = VirtualDisplayManager(enabled: true)
+            manager.onLog = { print("display: \($0)") }
+            defer { manager.teardown() }
+            let made = manager.configure(logicalW: 1948, logicalH: 1108, scaleMilli: 1000, refreshHz: 60)
+            XCTAssertTrue(made.isVirtual)
+            XCTAssertEqual(CGMainDisplayID(), made.displayID)
+            XCTAssertEqual(CGDisplayBounds(made.displayID).origin, .zero)
+            let resized = manager.configure(logicalW: 1600, logicalH: 900, scaleMilli: 1000, refreshHz: 60)
+            XCTAssertEqual(CGMainDisplayID(), resized.displayID)
+            manager.teardown()
+            Thread.sleep(forTimeInterval: 0.5)
+            XCTAssertEqual(CGMainDisplayID(), before)
+        }
+    }
+
     func testModifierKeyCodeFlagMapping() {
         XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x37), .maskCommand)
         XCTAssertEqual(KeyMapper.modifierFlag(forKeyCode: 0x36), .maskCommand)
@@ -533,6 +556,90 @@ final class MyVNCHostTests: XCTestCase {
         let frame = try XCTUnwrap(try fb.nextFrame())
         let decoded = try Welcome.decodePayload(frame.payload)
         XCTAssertTrue(decoded.caps.contains(.screenLocked))
+    }
+
+    /// A Control left down by an earlier session must not turn clicks into
+    /// right clicks, and is released when the next session starts.
+    func testStaleModifiersDoNotReachEvents() throws {
+        let injector = InputInjector()
+        var events: [CGEvent] = []
+        injector.post = { events.append($0) }
+        var down: Set<CGKeyCode> = [0x3B, 0x38]
+        injector.isKeyDown = { down.contains($0) }
+
+        injector.resetModifiers()
+        XCTAssertEqual(Set(events.map { CGKeyCode($0.getIntegerValueField(.keyboardEventKeycode)) }), [0x3B, 0x38])
+        XCTAssertTrue(events.allSatisfy { $0.type == .flagsChanged && $0.flags.isDisjoint(with: [.maskControl, .maskShift]) })
+        down = []
+        events = []
+        injector.resetModifiers()
+        XCTAssertTrue(events.isEmpty)
+
+        let display = CGMainDisplayID()
+        let click = { (kind: PointerKind, buttons: UInt8) in
+            injector.handlePointer(PointerEvent(x: 0.5, y: 0.5, buttons: buttons, kind: kind), displayID: display)
+        }
+        click(.down, 1)
+        click(.up, 0)
+        XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseUp])
+        XCTAssertTrue(events.allSatisfy { !$0.flags.contains(.maskControl) })
+
+        // Control held by this client still makes a Control-click.
+        events = []
+        injector.handleKey(KeyEvent(keySym: 0xFFE3, scanCode: 0x1D, down: true, mods: 0))
+        click(.down, 1)
+        XCTAssertTrue(try XCTUnwrap(events.last).flags.contains(.maskControl))
+    }
+
+    func testDirectUnlockOSVersions() {
+        for (version, want) in [("27.0", true), ("27.3", true), ("28.1", true), ("26.4", false), ("15.6", false), ("", false)] {
+            XCTAssertEqual(CompanionServer.supportsDirectUnlock(osVersion: version), want, version)
+        }
+    }
+
+    /// A locked Mac serves its lock screen only when direct unlock works there.
+    func testLockedHostAcceptsSessionOnlyWithDirectUnlock() throws {
+        for direct in [true, false] {
+            let server = try CompanionServer(config: CompanionConfig(
+                port: 0,
+                token: "LOCKED9999",
+                enableVirtualDisplay: false,
+                enableAudio: false,
+                enableBonjour: false,
+                enableCurtain: false,
+                lockOnDisconnect: false,
+                enableLidAwake: false,
+                enableAdaptiveFPS: false
+            ))
+            server.screenLockedProvider = { true }
+            server.supportsDirectUnlock = direct
+            server.enableCapturePipeline = false
+            defer { server.stop() }
+
+            let readyExp = expectation(description: "server ready")
+            var boundPort: UInt16 = 0
+            server.onListenerState = { result in
+                if case .success(let port) = result {
+                    boundPort = port
+                    readyExp.fulfill()
+                }
+            }
+            try server.start()
+            wait(for: [readyExp], timeout: 5.0)
+
+            let client = try TestMYCClient(port: boundPort)
+            defer { client.close() }
+            try client.connect()
+            let (welcome, auth) = try client.handshake(clientName: "locked", token: "LOCKED9999")
+            XCTAssertTrue(welcome.caps.contains(.screenLocked))
+            XCTAssertEqual(welcome.caps.contains(.directUnlock), direct)
+            XCTAssertEqual(auth.ok, direct)
+            if direct {
+                XCTAssertEqual(try client.nextFrame().type, MessageType.displayChanged.rawValue)
+            } else {
+                XCTAssertTrue(auth.reason.hasPrefix("screen_locked"))
+            }
+        }
     }
 
     // MARK: - Window Gather Geometry

@@ -267,7 +267,7 @@ func Dial(ctx context.Context, addr string, opt Options, h Handler) (*Client, er
 		cleanup()
 		return nil, err
 	}
-	if welcome.Caps&CapScreenLocked != 0 {
+	if welcome.Caps.LockBlocked() {
 		cleanup()
 		return nil, ErrScreenLocked
 	}

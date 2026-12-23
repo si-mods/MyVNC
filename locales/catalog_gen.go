@@ -2671,7 +2671,7 @@ func (msgs Messages) CompanionFPS120() string {
 	return Catalog.Format(msgs.locale, "companionFPS120", nil)
 }
 
-// CompanionTokenPrompt says "Enter the pairing token shown by MyVNC Host on this Mac."
+// CompanionTokenPrompt says "To find the code, open Settings → Share This Mac in MyVNC on the Mac."
 // in the language the app shows.
 //
 // Prompt text asking for the Mac Companion pairing token.
@@ -2679,7 +2679,7 @@ func CompanionTokenPrompt() string {
 	return i18n.Say(func(l string) string { return In(l).CompanionTokenPrompt() })
 }
 
-// CompanionTokenPrompt says "Enter the pairing token shown by MyVNC Host on this Mac."
+// CompanionTokenPrompt says "To find the code, open Settings → Share This Mac in MyVNC on the Mac."
 // in the language of msgs.
 //
 // Prompt text asking for the Mac Companion pairing token.
@@ -2687,7 +2687,7 @@ func (msgs Messages) CompanionTokenPrompt() string {
 	return Catalog.Format(msgs.locale, "companionTokenPrompt", nil)
 }
 
-// CompanionTokenRejected says "The pairing token was not accepted. Enter the current token shown by MyVNC Host on this Mac."
+// CompanionTokenRejected says "That pairing code no longer works. Find the current one under Settings → Share This Mac in MyVNC on the Mac."
 // in the language the app shows.
 //
 // Prompt text shown when a stored Mac Companion pairing token is rejected.
@@ -2695,7 +2695,7 @@ func CompanionTokenRejected() string {
 	return i18n.Say(func(l string) string { return In(l).CompanionTokenRejected() })
 }
 
-// CompanionTokenRejected says "The pairing token was not accepted. Enter the current token shown by MyVNC Host on this Mac."
+// CompanionTokenRejected says "That pairing code no longer works. Find the current one under Settings → Share This Mac in MyVNC on the Mac."
 // in the language of msgs.
 //
 // Prompt text shown when a stored Mac Companion pairing token is rejected.
@@ -2783,38 +2783,6 @@ func RestoreWindows() string {
 // Session panel button that restores gathered Mac windows.
 func (msgs Messages) RestoreWindows() string {
 	return Catalog.Format(msgs.locale, "restoreWindows", nil)
-}
-
-// GatherMoved says "Moved {n} windows to the virtual display."
-// in the language the app shows.
-//
-// Toast after gathering windows onto the virtual display.
-func GatherMoved(n int) string {
-	return i18n.Say(func(l string) string { return In(l).GatherMoved(n) })
-}
-
-// GatherMoved says "Moved {n} windows to the virtual display."
-// in the language of msgs.
-//
-// Toast after gathering windows onto the virtual display.
-func (msgs Messages) GatherMoved(n int) string {
-	return Catalog.Format(msgs.locale, "gatherMoved", map[string]any{"n": n})
-}
-
-// GatherRestored says "Restored {n} windows."
-// in the language the app shows.
-//
-// Toast after restoring previously gathered windows.
-func GatherRestored(n int) string {
-	return i18n.Say(func(l string) string { return In(l).GatherRestored(n) })
-}
-
-// GatherRestored says "Restored {n} windows."
-// in the language of msgs.
-//
-// Toast after restoring previously gathered windows.
-func (msgs Messages) GatherRestored(n int) string {
-	return Catalog.Format(msgs.locale, "gatherRestored", map[string]any{"n": n})
 }
 
 // GatherNoWindows says "No windows needed to be moved."
@@ -6005,7 +5973,7 @@ func (msgs Messages) MacHostPortHint() string {
 	return Catalog.Format(msgs.locale, "macHostPortHint", nil)
 }
 
-// CompanionLockedFallback says "Mac is locked — sign in via Screen Sharing; switching to MDP once unlocked."
+// CompanionLockedFallback says "This Mac is locked. Sign in here; MyVNC then switches to MDP."
 // in the language the app shows.
 //
 // Toast shown when an MDP connection bridges to macOS Screen Sharing so the
@@ -6014,7 +5982,7 @@ func CompanionLockedFallback() string {
 	return i18n.Say(func(l string) string { return In(l).CompanionLockedFallback() })
 }
 
-// CompanionLockedFallback says "Mac is locked — sign in via Screen Sharing; switching to MDP once unlocked."
+// CompanionLockedFallback says "This Mac is locked. Sign in here; MyVNC then switches to MDP."
 // in the language of msgs.
 //
 // Toast shown when an MDP connection bridges to macOS Screen Sharing so the
@@ -6059,7 +6027,7 @@ func (msgs Messages) CompanionScreenLockedNoARD() string {
 	return Catalog.Format(msgs.locale, "companionScreenLockedNoARD", nil)
 }
 
-// MdpUpgradeAvailableTitle says "MDP high-speed protocol available"
+// MdpUpgradeAvailableTitle says "A smoother connection is available"
 // in the language the app shows.
 //
 // Banner headline in an active VNC/ARD session when an MDP host becomes
@@ -6068,7 +6036,7 @@ func MdpUpgradeAvailableTitle() string {
 	return i18n.Say(func(l string) string { return In(l).MdpUpgradeAvailableTitle() })
 }
 
-// MdpUpgradeAvailableTitle says "MDP high-speed protocol available"
+// MdpUpgradeAvailableTitle says "A smoother connection is available"
 // in the language of msgs.
 //
 // Banner headline in an active VNC/ARD session when an MDP host becomes
@@ -6077,25 +6045,91 @@ func (msgs Messages) MdpUpgradeAvailableTitle() string {
 	return Catalog.Format(msgs.locale, "mdpUpgradeAvailableTitle", nil)
 }
 
-// MdpUpgradeAvailableDetail says "Upgrade this session to MDP (TLS 1.3 · up to {fps} Hz) for lower latency, virtual display, and audio."
+// MdpUpgradeAvailableDetail says "This Mac is shared with MyVNC. MDP, MyVNC's own protocol, responds faster than Screen Sharing. The picture pauses for…"
 // in the language the app shows.
 //
-// Banner detail explaining the benefits of upgrading an active VNC/ARD
-// session to MDP.
-func MdpUpgradeAvailableDetail(fps int) string {
-	return i18n.Say(func(l string) string { return In(l).MdpUpgradeAvailableDetail(fps) })
+// Banner detail: why to switch an active VNC/ARD session to MDP, and what
+// happens during the switch.
+func MdpUpgradeAvailableDetail() string {
+	return i18n.Say(func(l string) string { return In(l).MdpUpgradeAvailableDetail() })
 }
 
-// MdpUpgradeAvailableDetail says "Upgrade this session to MDP (TLS 1.3 · up to {fps} Hz) for lower latency, virtual display, and audio."
+// MdpUpgradeAvailableDetail says "This Mac is shared with MyVNC. MDP, MyVNC's own protocol, responds faster than Screen Sharing. The picture pauses for…"
 // in the language of msgs.
 //
-// Banner detail explaining the benefits of upgrading an active VNC/ARD
-// session to MDP.
-func (msgs Messages) MdpUpgradeAvailableDetail(fps int) string {
-	return Catalog.Format(msgs.locale, "mdpUpgradeAvailableDetail", map[string]any{"fps": fps})
+// Banner detail: why to switch an active VNC/ARD session to MDP, and what
+// happens during the switch.
+func (msgs Messages) MdpUpgradeAvailableDetail() string {
+	return Catalog.Format(msgs.locale, "mdpUpgradeAvailableDetail", nil)
 }
 
-// MdpUpgradeNow says "Upgrade to MDP"
+// MdpUpgradePairingNote says "You need the Mac's pairing code: Settings → Share This Mac in MyVNC on the Mac."
+// in the language the app shows.
+//
+// Second line of the MDP banner when no pairing code is saved for the Mac.
+func MdpUpgradePairingNote() string {
+	return i18n.Say(func(l string) string { return In(l).MdpUpgradePairingNote() })
+}
+
+// MdpUpgradePairingNote says "You need the Mac's pairing code: Settings → Share This Mac in MyVNC on the Mac."
+// in the language of msgs.
+//
+// Second line of the MDP banner when no pairing code is saved for the Mac.
+func (msgs Messages) MdpUpgradePairingNote() string {
+	return Catalog.Format(msgs.locale, "mdpUpgradePairingNote", nil)
+}
+
+// MdpSwitching says "Switching to MDP…"
+// in the language the app shows.
+//
+// Headline while an active VNC/ARD session is moving to MDP.
+func MdpSwitching() string {
+	return i18n.Say(func(l string) string { return In(l).MdpSwitching() })
+}
+
+// MdpSwitching says "Switching to MDP…"
+// in the language of msgs.
+//
+// Headline while an active VNC/ARD session is moving to MDP.
+func (msgs Messages) MdpSwitching() string {
+	return Catalog.Format(msgs.locale, "mdpSwitching", nil)
+}
+
+// MdpSwitchFailed says "Could not switch to MDP; returning to the previous connection. {reason}"
+// in the language the app shows.
+//
+// Toast when switching an active session to MDP failed and the previous
+// connection is being restored.
+func MdpSwitchFailed(reason string) string {
+	return i18n.Say(func(l string) string { return In(l).MdpSwitchFailed(reason) })
+}
+
+// MdpSwitchFailed says "Could not switch to MDP; returning to the previous connection. {reason}"
+// in the language of msgs.
+//
+// Toast when switching an active session to MDP failed and the previous
+// connection is being restored.
+func (msgs Messages) MdpSwitchFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "mdpSwitchFailed", map[string]any{"reason": reason})
+}
+
+// PairingTitle says "Pair with this Mac"
+// in the language the app shows.
+//
+// Title of the dialog that asks for a Mac's pairing code.
+func PairingTitle() string {
+	return i18n.Say(func(l string) string { return In(l).PairingTitle() })
+}
+
+// PairingTitle says "Pair with this Mac"
+// in the language of msgs.
+//
+// Title of the dialog that asks for a Mac's pairing code.
+func (msgs Messages) PairingTitle() string {
+	return Catalog.Format(msgs.locale, "pairingTitle", nil)
+}
+
+// MdpUpgradeNow says "Switch to MDP"
 // in the language the app shows.
 //
 // Button and menu item that upgrades an active VNC/ARD session to MDP.
@@ -6103,7 +6137,7 @@ func MdpUpgradeNow() string {
 	return i18n.Say(func(l string) string { return In(l).MdpUpgradeNow() })
 }
 
-// MdpUpgradeNow says "Upgrade to MDP"
+// MdpUpgradeNow says "Switch to MDP"
 // in the language of msgs.
 //
 // Button and menu item that upgrades an active VNC/ARD session to MDP.

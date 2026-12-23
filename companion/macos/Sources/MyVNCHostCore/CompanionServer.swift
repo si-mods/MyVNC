@@ -136,10 +136,33 @@ public final class CompanionServer {
     public var onLog: ((String) -> Void)?
     public var onListenerState: ((Result<UInt16, Error>) -> Void)?
     public var screenLockedProvider: () -> Bool = CompanionServer.defaultIsScreenLocked
+    /// Whether capture and input keep working on the lock screen, so a client
+    /// can unlock this Mac within its MDP session.
+    public var supportsDirectUnlock: Bool = CompanionServer.defaultSupportsDirectUnlock
     public var enableCapturePipeline: Bool = true
     /// Returns the system cursor at a scale in pixels per point, or nil when it
     /// is unavailable. Called on the server queue only.
     public var cursorProvider: (Double) -> CursorShape? = CursorCapture().current(scale:)
+
+    /// Observed on macOS 27: ScreenCaptureKit keeps delivering frames and the
+    /// lock screen takes CGEvent input. Older versions are unverified and keep
+    /// the Screen Sharing bridge. The version comes from the kernel because
+    /// availability checks can report a compatibility version for older SDKs.
+    public static let defaultSupportsDirectUnlock: Bool = {
+        var size = 0
+        guard sysctlbyname("kern.osproductversion", nil, &size, nil, 0) == 0, size > 0 else { return false }
+        var buf = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.osproductversion", &buf, &size, nil, 0) == 0 else { return false }
+        return supportsDirectUnlock(osVersion: String(cString: buf))
+    }()
+
+    public static func supportsDirectUnlock(osVersion: String) -> Bool {
+        guard let major = osVersion.split(separator: ".").first.flatMap({ Int($0) }) else { return false }
+        return major >= 27
+    }
+
+    /// The screen is locked and this Mac cannot serve its lock screen over MDP.
+    private var isLockBlocking: Bool { !supportsDirectUnlock && screenLockedProvider() }
 
     public static func defaultIsScreenLocked() -> Bool {
         guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else {
@@ -169,6 +192,7 @@ public final class CompanionServer {
         self.curtainManager = curtainManager
         self.screenSharingDetector = screenSharingDetector
         self.pairingManager = pairingManager ?? PairingManager(persistentToken: config.token)
+        displayManager.onLog = { [weak self] in self?.log($0) }
     }
 
     deinit {
@@ -850,8 +874,8 @@ public final class CompanionServer {
             return
         }
 
-        if screenLockedProvider() {
-            log("Rejecting companion session: macOS screen is locked (ScreenCaptureKit is suspended by WindowServer)")
+        if isLockBlocking {
+            log("Rejecting companion session: macOS screen is locked and direct unlock is unsupported")
             setSessionClosing(session)
             let locked = AuthResult(
                 ok: false,
@@ -893,6 +917,7 @@ public final class CompanionServer {
         send(AuthResult(ok: true, serverProof: serverProof, reason: ""), on: session)
         log("Client authenticated (codec: \(session.negotiatedCodec == .hevc ? "HEVC" : "H.264"))")
 
+        inputInjector.resetModifiers() // left down by an earlier session, Screen Sharing's included
         powerAssertions.beginSession()
         if config.enableLidAwake {
             _ = lidAwakeManager.beginHold()
@@ -1218,7 +1243,7 @@ public final class CompanionServer {
 
     private func handleCaptureStreamError(_ error: Error, session: ClientSession) {
         guard isSessionAuthenticated(session) else { return }
-        if screenLockedProvider() {
+        if isLockBlocking {
             log("Capture interrupted while macOS screen is locked; closing session")
             cleanupIfActive(session)
             return
@@ -1238,12 +1263,12 @@ public final class CompanionServer {
         }
 
         let delayMs = attempt * 350
-        log("Transient capture stop while unlocked (attempt \(attempt)/\(maxAttempts)); recovering display in \(delayMs)ms")
+        log("Transient capture stop (attempt \(attempt)/\(maxAttempts)); recovering display in \(delayMs)ms")
         powerAssertions.declareUserActivity(throttled: false)
 
         queue.asyncAfter(deadline: .now() + .milliseconds(delayMs)) { [weak self, weak session] in
             guard let self, let session, self.isSessionAuthenticated(session) else { return }
-            if self.screenLockedProvider() {
+            if self.isLockBlocking {
                 self.log("macOS screen locked during capture recovery; closing session")
                 self.cleanupIfActive(session)
                 return
@@ -1490,6 +1515,9 @@ public final class CompanionServer {
         }
         if screenLockedProvider() {
             caps.insert(.screenLocked)
+        }
+        if supportsDirectUnlock {
+            caps.insert(.directUnlock)
         }
         if isARDConflictActive {
             caps.insert(.ardConflict)

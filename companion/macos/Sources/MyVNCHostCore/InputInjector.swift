@@ -210,21 +210,42 @@ public final class InputInjector {
     private var clickCount: Int64 = 1
     private let lock = NSLock()
 
+    /// Seams for tests: where events go, and which keys macOS thinks are down.
+    public var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
+    public var isKeyDown: (CGKeyCode) -> Bool = { CGEventSource.keyState(.hidSystemState, key: $0) }
+
     public init() {}
 
-    /// Releases any tracked modifier state (called on session teardown so no
-    /// modifier stays stuck if a client disconnects mid-chord).
+    /// Command, Shift, Option and Control, left and right. Caps Lock is a
+    /// toggle, not a held key, and stays as it is.
+    private static let modifierKeyCodes: [CGKeyCode] = [0x37, 0x36, 0x38, 0x3C, 0x3A, 0x3D, 0x3B, 0x3E]
+
+    /// The held modifiers' flags, with their left/right device bits (NX_DEVICE*KEYMASK).
+    private static let modifierMask: UInt64 = CGEventFlags([.maskShift, .maskControl, .maskAlternate, .maskCommand]).rawValue | 0x207F
+
+    /// Releases every modifier macOS still holds, at the start and end of a
+    /// session: a client can vanish mid-chord, and so can a Screen Sharing
+    /// session before this one. A Control left down turns each click into a
+    /// right click. Each key needs its own release; one for Command does not
+    /// clear Control.
     public func resetModifiers() {
         lock.lock()
-        let hadMods = !heldModifiers.isEmpty
         heldModifiers = []
         activeButtons = 0
         lock.unlock()
-        if hadMods, let ev = CGEvent(keyboardEventSource: source, virtualKey: 0x37, keyDown: false) {
+        for key in Self.modifierKeyCodes where isKeyDown(key) {
+            guard let ev = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false) else { continue }
             ev.type = .flagsChanged
-            ev.flags = []
-            ev.post(tap: .cghidEventTap)
+            setModifiers([], on: ev)
+            post(ev)
         }
+    }
+
+    /// Gives an event exactly the client's modifiers. A new event starts with
+    /// the system's, which may be stale; its other flags (Caps Lock, keypad,
+    /// function keys) are kept.
+    private func setModifiers(_ mods: CGEventFlags, on event: CGEvent) {
+        event.flags = CGEventFlags(rawValue: event.flags.rawValue & ~Self.modifierMask).union(mods)
     }
 
     /// Maps normalized coordinates in [0, 1] into a display's CoreGraphics point bounds.
@@ -324,13 +345,11 @@ public final class InputInjector {
             mouseCursorPosition: point,
             mouseButton: button
         ) {
-            if !currentMods.isEmpty {
-                cgEvent.flags = currentMods
-            }
+            setModifiers(currentMods, on: cgEvent)
             if currentClickState > 0 {
                 cgEvent.setIntegerValueField(.mouseEventClickState, value: currentClickState)
             }
-            cgEvent.post(tap: .cghidEventTap)
+            post(cgEvent)
         }
     }
 
@@ -357,13 +376,11 @@ public final class InputInjector {
         lock.lock()
         let currentMods = heldModifiers
         lock.unlock()
-        if !currentMods.isEmpty {
-            cgEvent.flags = currentMods
-        }
+        setModifiers(currentMods, on: cgEvent)
         if event.phase != 0 {
             cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(event.phase))
         }
-        cgEvent.post(tap: .cghidEventTap)
+        post(cgEvent)
     }
 
     public func handleKey(_ event: KeyEvent) {
@@ -381,8 +398,8 @@ public final class InputInjector {
             lock.unlock()
             if let cgEvent = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: event.down) {
                 cgEvent.type = .flagsChanged
-                cgEvent.flags = flags
-                cgEvent.post(tap: .cghidEventTap)
+                setModifiers(flags, on: cgEvent)
+                post(cgEvent)
             }
             return
         }
@@ -397,9 +414,7 @@ public final class InputInjector {
         lock.lock()
         let flags = heldModifiers.union(KeyMapper.modifierFlags(from: event.mods))
         lock.unlock()
-        if !flags.isEmpty {
-            cgEvent.flags = flags
-        }
-        cgEvent.post(tap: .cghidEventTap)
+        setModifiers(flags, on: cgEvent)
+        post(cgEvent)
     }
 }

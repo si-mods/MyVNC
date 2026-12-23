@@ -195,12 +195,12 @@ func TestSettingsMacHostLifecycleAndPermissions(t *testing.T) {
 		return a.mh.running && a.macHostToken() != tok
 	})
 
-	// Home view displays the running quick-access card.
+	// The home view stays free of host status; it lives in Settings.
 	a.closeSettings()
 	a.tt.Frame()
 	homeTexts := strings.Join(a.tt.Texts(), "|")
-	if !strings.Contains(homeTexts, "Mac Companion is running") || !strings.Contains(homeTexts, "Copy Pairing Code") {
-		t.Fatalf("home view missing mac host card; texts=%q", homeTexts)
+	if !a.mh.running || strings.Contains(homeTexts, "Mac Companion is running") || strings.Contains(homeTexts, "Copy Pairing Code") {
+		t.Fatalf("home view shows mac host status (running=%v); texts=%q", a.mh.running, homeTexts)
 	}
 
 	// Turn OFF cleanly and ensure every spawned handle was stopped.
@@ -308,7 +308,7 @@ func TestMacHostRealBinaryHandshake(t *testing.T) {
 			return nil
 		},
 	}, nil)
-	if probe.Welcome.Caps&companion.CapScreenLocked != 0 {
+	if probe.Welcome.Caps.LockBlocked() {
 		if !errors.Is(err, companion.ErrScreenLocked) {
 			_ = h1.Stop()
 			t.Fatalf("locked host Dial(%s) err = %v, want companion.ErrScreenLocked", addr, err)

@@ -792,6 +792,11 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	}
 	t.connecting, t.cancel = false, nil
 	t.authOpen, t.keyOpen, t.warnOpen, t.certOpen = false, false, false, false
+	t.authPairing = false
+	if t.mdpSwitching && s == nil {
+		a.switchBack(t, server, err)
+		return
+	}
 	t.takenOverBy = ""
 	t.ardConflictNote = ""
 	// A computer removed while its tab was open stays removed: a
@@ -1153,6 +1158,14 @@ func (a *app) disconnectRDP(t *tab) {
 	a.updateGrab()
 }
 
+// releaseKeys lets go of the keys held in t, whose session is about to be
+// closed from this side: the Mac keeps a modifier it never saw released.
+func (a *app) releaseKeys(t *tab) {
+	if a.sc != nil && t == a.active {
+		a.sendKeys(a.sc.Reset())
+	}
+}
+
 func (a *app) endSession(t *tab) {
 	a.saveThumbnail(t.server, t.sess.Snapshot())
 	t.sess.ReleaseVideo()
@@ -1162,7 +1175,7 @@ func (a *app) endSession(t *tab) {
 		a.sc.Reset() // the server is gone: nothing to release
 	}
 	t.menuOpen = false
-	t.lockedBridge = false
+	t.lockedBridge, t.mdpSwitching, t.gatherAsked = false, false, false
 	t.mdpOfferAddr, t.mdpOfferInfo = "", nil
 	a.setTitle(t, false)
 	a.updateGrab()

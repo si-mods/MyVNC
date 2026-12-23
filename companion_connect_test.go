@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"image"
 	"net"
 	"strconv"
@@ -60,6 +61,12 @@ func (h *testCompanionServer) OnAudio(*companion.ServerConn, companion.AudioFram
 
 func startTestCompanionServer(t *testing.T, token string) *testCompanionServer {
 	t.Helper()
+	return startTestCompanionServerCaps(t, token, 0)
+}
+
+// startTestCompanionServerCaps is startTestCompanionServer with extra capabilities.
+func startTestCompanionServerCaps(t *testing.T, token string, extra companion.Caps) *testCompanionServer {
+	t.Helper()
 	cert, _, err := companion.GenerateSelfSignedCert("127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
@@ -70,7 +77,7 @@ func startTestCompanionServer(t *testing.T, token string) *testCompanionServer {
 		Token:     token,
 		Welcome: companion.Welcome{
 			Caps: companion.CapH264 | companion.CapHEVC | companion.Cap120Hz |
-				companion.CapVirtualDisplay | companion.CapWindowGather | companion.CapCoreHIDTouch,
+				companion.CapVirtualDisplay | companion.CapWindowGather | companion.CapCoreHIDTouch | extra,
 			PixelW:    1280,
 			PixelH:    800,
 			RefreshHz: 120,
@@ -138,6 +145,21 @@ func TestCompanionAutoUpgradeAndUIActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.until("gather windows acknowledged", func() bool { return tb.sess.CompanionGathered() })
+	a.until("gather result handled", func() bool { return !tb.gatherAsked })
+	// The host gathers on every connect too; neither is announced.
+	a.handleGatherResult(tb, companion.GatherResult{Moved: 1, Status: companion.GatherOK})
+	a.handleGatherResult(tb, companion.GatherResult{Status: companion.GatherNoPermission})
+	a.tt.Frame()
+	const denied = "Accessibility permission is required"
+	if texts := strings.Join(a.tt.Texts(), "|"); strings.Contains(texts, denied) || strings.Contains(texts, "virtual display") {
+		t.Errorf("an automatic gather was announced: %q", texts)
+	}
+	tb.gatherAsked = true
+	a.handleGatherResult(tb, companion.GatherResult{Status: companion.GatherNoPermission})
+	a.tt.Frame()
+	if texts := strings.Join(a.tt.Texts(), "|"); !strings.Contains(texts, denied) {
+		t.Errorf("a failed request was not announced: %q", texts)
+	}
 	a.openMenu()
 	a.tt.Frame()
 	if !a.tt.HasText("Restore windows") {
@@ -187,7 +209,7 @@ func TestCompanionAutoFallbackOnTokenCancel(t *testing.T) {
 		t.Error("pairing token prompt should not ask for username")
 	}
 	a.tt.Frame()
-	if !a.tt.HasText("Enter the pairing token shown by MyVNC Host on this Mac.") {
+	if !a.tt.HasText("To find the code, open Settings → Share This Mac in MyVNC on the Mac.") {
 		t.Errorf("missing companion token prompt text: %q", a.tt.Texts())
 	}
 	if err := a.tt.Click("Cancel"); err != nil {
@@ -251,7 +273,7 @@ func TestCompanionDirectSchemeAndTouchForwarding(t *testing.T) {
 	if tb.authUserNeeded {
 		t.Error("mdp:// token prompt should not request username")
 	}
-	a.typeInto("Password", "direct-tok")
+	a.typeInto("Pairing code", "direct-tok")
 	if err := a.tt.Click("OK"); err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +372,7 @@ func TestCompanionCredentialIsolationAndUsernamePreserved(t *testing.T) {
 	// Because t.pass was not sent as the Companion token, the pairing token prompt opens cleanly.
 	a.until("companion token prompt", func() bool { return tb.authOpen })
 	a.tt.Frame()
-	a.typeInto("Password", "comp-tok")
+	a.typeInto("Pairing code", "comp-tok")
 	if err := a.tt.Click("OK"); err != nil {
 		t.Fatal(err)
 	}
@@ -548,13 +570,17 @@ func TestExistingARDSessionPromptsAndUpgradesToMDP(t *testing.T) {
 	a.tt.Frame()
 
 	texts := strings.Join(a.tt.Texts(), "|")
-	if !strings.Contains(texts, "MDP high-speed protocol available") || !strings.Contains(texts, "Upgrade to MDP") {
+	if !strings.Contains(texts, "A smoother connection is available") || !strings.Contains(texts, "Switch to MDP") {
 		t.Fatalf("missing in-session MDP upgrade banner; texts=%q", texts)
 	}
 
-	// Click "Upgrade to MDP" and verify the same tab switches to MDP seamlessly.
-	if err := a.tt.Click("Upgrade to MDP"); err != nil {
-		t.Fatalf("click Upgrade to MDP: %v", err)
+	if strings.Contains(texts, "pairing code") {
+		t.Errorf("banner asks for a pairing code that is already saved; texts=%q", texts)
+	}
+
+	// Click "Switch to MDP" and verify the same tab switches to MDP seamlessly.
+	if err := a.tt.Click("Switch to MDP"); err != nil {
+		t.Fatalf("click Switch to MDP: %v", err)
 	}
 	a.tt.Frame()
 	a.until("tab upgraded to live MDP session", func() bool {
@@ -562,6 +588,88 @@ func TestExistingARDSessionPromptsAndUpgradesToMDP(t *testing.T) {
 	})
 	if level, kind := a.active.security(); level != viewer.LevelSecure || kind != "MDP · TLS 1.3" {
 		t.Fatalf("after upgrade security() = (%q, %q), want (secure, MDP · TLS 1.3)", level, kind)
+	}
+}
+
+// TestFailedMDPSwitchReturnsToPreviousConnection covers a switch that fails
+// and one the user cancels: the tab goes back to VNC/ARD, not to an error.
+func TestFailedMDPSwitchReturnsToPreviousConnection(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cancel=%v", cancel), func(t *testing.T) {
+			vncAddr, _ := fakeServer(t, 1, 64, 32)
+			cs := startTestCompanionServer(t, "switch-tok")
+			a := newTestApp(t)
+			a.cfg.CompanionMode = "auto"
+			a.cfg.CompanionPort = cs.port
+			a.companionOfferInterval = 40 * time.Millisecond
+			if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
+				t.Fatal(err)
+			}
+			var ready atomic.Bool
+			a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+				if !ready.Load() {
+					return nil, errors.New("mdp host not running yet")
+				}
+				return companion.Probe(ctx, addr, opt)
+			}
+			a.tt.Resize(1040, 820)
+			a.open(vncAddr)
+			a.until("VNC session", func() bool { return a.active != nil && a.active.sess != nil })
+			ready.Store(true)
+			tb := a.active
+			a.until("offer", func() bool { return tb.mdpOfferAddr != "" })
+			a.tt.Frame()
+			if texts := strings.Join(a.tt.Texts(), "|"); !strings.Contains(texts, "You need the Mac's pairing code") {
+				t.Errorf("banner does not say a pairing code is needed; texts=%q", texts)
+			}
+
+			// The fake server takes one connection; the way back needs another.
+			back, _ := fakeServer(t, 1, 64, 32)
+			target, err := viewer.ParseURL(back)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tb.mdpOfferTarget = target
+			a.upgradeTabToMDP(tb)
+			a.until("pairing prompt", func() bool { return tb.authOpen })
+			if !tb.authPairing || !tb.mdpSwitching {
+				t.Errorf("authPairing=%v mdpSwitching=%v, want both", tb.authPairing, tb.mdpSwitching)
+			}
+			a.tt.Frame()
+			if texts := strings.Join(a.tt.Texts(), "|"); !strings.Contains(texts, "Switching to MDP") || !strings.Contains(texts, "Pair with this Mac") {
+				t.Errorf("switching view: texts=%q", texts)
+			}
+			if cancel {
+				tb.cancel()
+			} else {
+				tb.authReply <- creds{pass: "wrong", ok: true}
+				tb.authReply = nil
+			}
+			a.until("back on VNC", func() bool { return tb.sess != nil })
+			if tb.sess.IsCompanion() || tb.mdpSwitching || tb.errText != "" || !tb.mdpOfferDismiss {
+				t.Errorf("companion=%v switching=%v errText=%q dismissed=%v", tb.sess.IsCompanion(), tb.mdpSwitching, tb.errText, tb.mdpOfferDismiss)
+			}
+		})
+	}
+}
+
+// TestLockedHostWithDirectUnlockStaysOnMDP: such a host serves its lock
+// screen, so the user signs in there without a detour over Screen Sharing.
+func TestLockedHostWithDirectUnlockStaysOnMDP(t *testing.T) {
+	vncAddr, _ := fakeServer(t, 1, 64, 32)
+	cs := startTestCompanionServerCaps(t, "direct-tok", companion.CapScreenLocked|companion.CapDirectUnlock)
+	a := newTestApp(t)
+	a.cfg.Remember = true
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = cs.port
+	a.saveCredential(cs.addr, credCompanion, credential{Pass: "direct-tok"})
+	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
+		t.Fatal(err)
+	}
+	a.open(vncAddr)
+	a.until("session", func() bool { return a.active != nil && a.active.sess != nil })
+	if !a.active.sess.IsCompanion() || a.active.lockedBridge {
+		t.Fatalf("companion=%v lockedBridge=%v, want MDP without a bridge", a.active.sess.IsCompanion(), a.active.lockedBridge)
 	}
 }
 
