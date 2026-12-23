@@ -220,7 +220,7 @@ public final class AppKitCurtainBackend: CurtainWindowBackend {
 
     /// An event tap, because it tells which process an event came from.
     public func watchEscape(_ handler: (() -> Void)?) {
-        Self.runOnMainSync {
+        DispatchQueue.main.async { [self] in
             escape = handler
             if let tap = escapeTap {
                 CGEvent.tapEnable(tap: tap, enable: handler != nil)
@@ -453,10 +453,12 @@ public final class CurtainManager {
     /// Dismisses all curtain windows and clears tracked window IDs. Safe to call repeatedly.
     public func deactivate() {
         lock.lock()
+        let active = _isActive
         _isActive = false
         let handles = Array(windowsByDisplay.values)
         windowsByDisplay.removeAll()
         lock.unlock()
+        guard active else { return }
 
         watchLock(false)
         backend.watchEscape(nil)
