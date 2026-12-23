@@ -175,6 +175,7 @@ public final class VirtualDisplayManager {
                     _isVirtual = true
                     _currentGeometry = target
                     promoteVirtualDisplayToMainLocked(id, virtualLogicalWidth: logicalWidth)
+                    selectModeLocked(id, target: target)
                     return DisplayConfigurationResult(displayID: id, geometry: target, isVirtual: true)
                 }
             }
@@ -195,6 +196,7 @@ public final class VirtualDisplayManager {
                 _isVirtual = true
                 _currentGeometry = target
                 promoteVirtualDisplayToMainLocked(created.displayID, virtualLogicalWidth: logicalWidth)
+                selectModeLocked(created.displayID, target: target)
                 return DisplayConfigurationResult(
                     displayID: created.displayID,
                     geometry: target,
@@ -225,6 +227,36 @@ public final class VirtualDisplayManager {
         _activeDisplayID = mainID
         _isVirtual = false
         _currentGeometry = Self.readDisplayGeometry(displayID: mainID, fallbackRefreshHz: 60)
+    }
+
+    /// Index of the mode with target's pixels, and of those the one nearest its
+    /// scale, or nil when there is none.
+    public static func modeIndex(
+        for target: DisplayGeometry,
+        in modes: [(width: Int, pixelWidth: Int, pixelHeight: Int)]
+    ) -> Int? {
+        let points = Double(target.pixelWidth) / target.scaleFactor
+        return modes.indices
+            .filter { modes[$0].pixelWidth == target.pixelWidth && modes[$0].pixelHeight == target.pixelHeight }
+            .min { abs(Double(modes[$0].width) - points) < abs(Double(modes[$1].width) - points) }
+    }
+
+    /// Switches the display to the mode asked for. macOS remembers the last mode
+    /// of a display by its serial number, which counts from 1 in each run of the
+    /// host, and gives a new virtual display the mode an older one ended with:
+    /// the picture then has black bars and the pointer is off.
+    private func selectModeLocked(_ id: CGDirectDisplayID, target: DisplayGeometry) {
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        guard let current = CGDisplayCopyDisplayMode(id),
+              let modes = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode],
+              let index = Self.modeIndex(for: target, in: modes.map { ($0.width, $0.pixelWidth, $0.pixelHeight) })
+        else { return }
+        let want = modes[index]
+        if current.pixelWidth == want.pixelWidth, current.pixelHeight == want.pixelHeight, current.width == want.width {
+            return
+        }
+        let err = CGDisplaySetDisplayMode(id, want, nil)
+        onLog?("Virtual display \(id) came up at \(current.pixelWidth)x\(current.pixelHeight); set to \(want.pixelWidth)x\(want.pixelHeight) (error \(err.rawValue))")
     }
 
     /// Pure display-arrangement helper: places the virtual display at origin (0, 0)
