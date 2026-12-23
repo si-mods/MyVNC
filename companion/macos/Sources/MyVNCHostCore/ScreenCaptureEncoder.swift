@@ -217,6 +217,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
 
     // Capture queue only.
     private var hold = PictureHold<CMSampleBuffer>()
+    private var budget = PictureBudget()
     private var holdPollScheduled = false
 
     public var excludedWindowIDs: Set<CGWindowID> {
@@ -432,6 +433,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
 
         captureQueue.sync {
             hold.clear()
+            budget = PictureBudget()
             if let oldSession {
                 Self.finishAndInvalidate(session: oldSession)
             }
@@ -554,7 +556,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
                 self.lock.unlock()
                 return
             }
-            let base = self.bitrateKbps
+            let base = self.scaledBitrateLocked
             let boosted = min(max(Int((Double(base) * safeMultiplier).rounded()), 500), self.maxBitrateKbps)
             self.forceNextKeyframe = true
             let session = self.compressionSession
@@ -604,7 +606,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
                 self.lock.unlock()
                 return
             }
-            let target = self.bitrateKbps
+            let target = self.scaledBitrateLocked
             self.lock.unlock()
             VTSessionSetProperty(
                 session,
@@ -612,6 +614,11 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
                 value: NSNumber(value: target * 1000)
             )
         }
+    }
+
+    /// The bitrate after `budget`. Capture queue only, with the lock held.
+    private var scaledBitrateLocked: Int {
+        max(500, Int(Double(bitrateKbps) * budget.scale))
     }
 
     private func makeStreamConfiguration(
@@ -656,7 +663,15 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         let changed = sampleBufferHasScreenActivity(sampleBuffer)
         onFrameActivity?(changed)
         guard changed else { return }
+        budget.pictureCaptured()
+        if budget.update() {
+            lock.lock()
+            let kbps = bitrateKbps
+            lock.unlock()
+            updateBitrate(kbps: kbps)
+        }
         if let ready = hold.offer(sampleBuffer, open: admitsPicture?() ?? true) {
+            budget.pictureAdmitted()
             encodeVideoSampleBuffer(ready)
         } else {
             scheduleHoldPoll()
@@ -696,6 +711,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             self.holdPollScheduled = false
             guard self.hold.held != nil else { return }
             if let ready = self.hold.poll(open: self.admitsPicture?() ?? true) {
+                self.budget.pictureAdmitted()
                 self.encodeVideoSampleBuffer(ready)
             } else {
                 self.scheduleHoldPoll()
@@ -811,7 +827,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         if restoreBitrateAfterEncode {
             crispBitrateRestorePending = false
         }
-        let normalBitrateKbps = bitrateKbps
+        let normalBitrateKbps = scaledBitrateLocked
         lock.unlock()
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)

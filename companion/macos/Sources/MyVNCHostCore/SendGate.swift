@@ -6,8 +6,10 @@ import Foundation
 /// in the send buffers and the delay grows without limit. The host sends a
 /// `Ping` after a picture; the client's `Pong` shows that the picture arrived.
 /// A window limits the pictures between capture and answer. It shrinks when an
-/// answer is overdue and grows with each prompt one. While the gate is closed
-/// the encoder holds the newest picture instead of adding to the queue.
+/// answer is overdue and grows with each prompt one. As pictures differ in size,
+/// the bytes in flight are limited too, to what the bitrate sends in the time an
+/// answer may take. While the gate is closed the encoder holds the newest
+/// picture instead of adding to the queue.
 ///
 /// Model: `specs/tla/SendGate.tla`. Thread-safe.
 final class SendGate: @unchecked Sendable {
@@ -29,7 +31,9 @@ final class SendGate: @unchecked Sendable {
     private struct Sent {
         let id: UInt64
         let at: TimeInterval
-        let isPicture: Bool
+        let bytes: Int // 0 unless a picture
+
+        var isPicture: Bool { bytes > 0 }
     }
 
     private let lock = NSLock()
@@ -38,6 +42,7 @@ final class SendGate: @unchecked Sendable {
     private var unanswered: [Sent] = []
     private var window = SendGate.initialWindow
     private var shrunkAt: UInt64 = 0 // the next ID at the last shrink
+    private var kbps = 12_000
     private var hasAnswer = false
     private var baseline: TimeInterval?
     private var previousBaseline: TimeInterval?
@@ -45,6 +50,13 @@ final class SendGate: @unchecked Sendable {
     private var lastSentAt = -TimeInterval.infinity
 
     static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// Sets the video bitrate that the session aims for.
+    func setBitrate(kbps: Int) {
+        lock.lock()
+        self.kbps = kbps
+        lock.unlock()
+    }
 
     /// Whether a picture may be encoded now. True counts it as in flight.
     func admitPicture(at now: TimeInterval = SendGate.now()) -> Bool {
@@ -64,22 +76,24 @@ final class SendGate: @unchecked Sendable {
             shrinkLocked(oldest.id)
             return false
         }
+        let bytes = unanswered.reduce(0) { $0 + $1.bytes }
         return inFlightLocked < window
+            && Double(bytes) < Double(kbps) * 125 * (usualLocked + Self.videoSlack)
     }
 
     /// Records a picture handed to the connection; returns the ping to send after it.
-    func pictureSent(at now: TimeInterval = SendGate.now()) -> UInt64 {
+    func pictureSent(bytes: Int, at now: TimeInterval = SendGate.now()) -> UInt64 {
         lock.lock()
         defer { lock.unlock() }
         if !encoding.isEmpty { encoding.removeFirst() }
-        return recordLocked(now, isPicture: true)
+        return recordLocked(now, bytes: max(bytes, 1))
     }
 
     /// Returns a ping that measures the round trip of an empty connection.
     func probeSent(at now: TimeInterval = SendGate.now()) -> UInt64 {
         lock.lock()
         defer { lock.unlock() }
-        return recordLocked(now, isPicture: false)
+        return recordLocked(now)
     }
 
     /// Whether sound may be sent. Late sound is dropped, not held.
@@ -95,7 +109,7 @@ final class SendGate: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard now - (unanswered.last?.at ?? -.infinity) >= Self.audioPingInterval else { return nil }
-        return recordLocked(now, isPicture: false)
+        return recordLocked(now)
     }
 
     /// Records the client's answer, which covers every earlier ping too.
@@ -146,15 +160,52 @@ final class SendGate: @unchecked Sendable {
         shrunkAt = nextID
     }
 
-    private func recordLocked(_ now: TimeInterval, isPicture: Bool) -> UInt64 {
+    private func recordLocked(_ now: TimeInterval, bytes: Int = 0) -> UInt64 {
         let id = nextID
         nextID += 1
-        if isPicture { lastSentAt = now }
+        if bytes > 0 { lastSentAt = now }
         // A client that never answers must not grow the list. The first entry
         // stays: it tells how long the client has been silent.
         if !hasAnswer, unanswered.count >= 256 { unanswered.remove(at: 1) }
-        unanswered.append(Sent(id: id, at: now, isPicture: isPicture))
+        unanswered.append(Sent(id: id, at: now, bytes: bytes))
         return id
+    }
+}
+
+/// Shrinks the pictures while the gate skips many. The encoder keeps its average
+/// bitrate, so it would spend the share of the skipped pictures on the next one,
+/// which then takes even longer to send. Not thread-safe: the capture queue owns it.
+struct PictureBudget {
+    static let period: TimeInterval = 0.5
+    static let minPictures = 6
+    static let minScale = 0.1
+
+    /// Share of the bitrate that the encoder may use.
+    private(set) var scale = 1.0
+    private var captured = 0
+    private var admitted = 0
+    private var startedAt: TimeInterval?
+
+    mutating func pictureCaptured() { captured += 1 }
+
+    mutating func pictureAdmitted() { admitted += 1 }
+
+    /// Ends a period when it is due. Returns whether `scale` changed.
+    mutating func update(at now: TimeInterval = SendGate.now()) -> Bool {
+        guard let start = startedAt else {
+            startedAt = now
+            return false
+        }
+        guard now - start >= Self.period, captured >= Self.minPictures else { return false }
+        let share = Double(admitted) / Double(captured)
+        (captured, admitted, startedAt) = (0, 0, now)
+        let old = scale
+        if share < 0.5 {
+            scale = max(Self.minScale, scale * max(0.5, share * 2))
+        } else if share > 0.8 {
+            scale = min(1, scale * 1.15)
+        }
+        return scale != old
     }
 }
 

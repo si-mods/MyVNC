@@ -764,6 +764,7 @@ public final class CompanionServer {
                 let newBitrate = session.bitrateController.apply(feedback: fb)
                 // Setting it again would cancel the boost of a pending crisp keyframe.
                 if newBitrate != oldBitrate {
+                    session.sendGate.setBitrate(kbps: newBitrate)
                     getEncoder(for: session)?.updateBitrate(kbps: newBitrate)
                 }
 
@@ -1003,7 +1004,7 @@ public final class CompanionServer {
             self.queue.async {
                 guard self.isSessionAuthenticated(session) else { return }
                 self.send(videoFrame, on: session)
-                self.send(Ping(timestampNs: session.sendGate.pictureSent()), on: session)
+                self.send(Ping(timestampNs: session.sendGate.pictureSent(bytes: videoFrame.bitstream.count)), on: session)
             }
         }
         encoder.onAudioFrame = { [weak self, weak session] audioFrame in

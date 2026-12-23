@@ -1,6 +1,7 @@
 package viewer
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"net"
@@ -39,12 +40,14 @@ func (c *slowConn) Read(b []byte) (int, error) {
 // TestSyntheticHost measures a session with the Swift host's
 // testServeSyntheticHost over a slow link. MYVNC_TEST_HOST is its address,
 // MYVNC_TEST_KBPS the speed of the link; MYVNC_TEST_NO_FEEDBACK=1 keeps the
-// client silent, as before 0.10.5.
+// client silent, as before 0.10.5. With MYVNC_TEST_TOKEN, a pairing code, it
+// measures a real host.
 func TestSyntheticHost(t *testing.T) {
 	addr := os.Getenv("MYVNC_TEST_HOST")
 	if addr == "" {
 		t.Skip("set MYVNC_TEST_HOST to the address of the Swift test host")
 	}
+	token := cmp.Or(os.Getenv("MYVNC_TEST_TOKEN"), "synthetic")
 	kbps, err := strconv.ParseFloat(os.Getenv("MYVNC_TEST_KBPS"), 64)
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +56,7 @@ func TestSyntheticHost(t *testing.T) {
 	newVideoDecoder = func(media.Codec, mf.Mode) (videoDecoder, error) { return nopDecoder{}, nil }
 	t.Cleanup(func() { newVideoDecoder = prev })
 	s, err := ConnectCompanion(context.Background(), addr, companion.Options{
-		Token: "synthetic", MaxFPS: 60,
+		Token: token, MaxFPS: 60,
 		VerifyCertificate: func([]*x509.Certificate, error) error { return nil },
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			c, err := new(net.Dialer).DialContext(ctx, network, addr)
@@ -75,6 +78,7 @@ func TestSyntheticHost(t *testing.T) {
 		at, delay time.Duration
 		bytes     int
 		target    int // before this picture
+		pts       uint64
 	}
 	var got []arrival
 	targetNow := func() int {
@@ -86,7 +90,7 @@ func TestSyntheticHost(t *testing.T) {
 	start := time.Now()
 	s.onVideoForTest = func(f companion.VideoFrame) {
 		now := time.Now()
-		got = append(got, arrival{now.Sub(start), time.Duration(now.UnixNano()) - time.Duration(f.PTSUs)*time.Microsecond, len(f.Data), targetNow()})
+		got = append(got, arrival{now.Sub(start), time.Duration(now.UnixNano()) - time.Duration(f.PTSUs)*time.Microsecond, len(f.Data), targetNow(), f.PTSUs})
 	}
 	done := make(chan struct{})
 	go func() { _ = s.Run(); close(done) }()
@@ -96,6 +100,7 @@ func TestSyntheticHost(t *testing.T) {
 	if len(got) == 0 {
 		t.Fatal("no pictures")
 	}
+	t.Logf("last picture captured at %d ms", got[len(got)-1].pts/1000)
 	base := slices.MinFunc(got, func(a, b arrival) int { return int(a.delay - b.delay) }).delay
 	for sec := range 20 {
 		var delays []time.Duration
