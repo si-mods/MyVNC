@@ -131,6 +131,8 @@ jobs:
         with:
           name: MyVNC-windows-amd64
           path: build/release/*
+          # Releases keep their own copy; the default is 90 days.
+          retention-days: 7
 
   build-macos:
     # Same-repo work runs on si-mods' Mac mini, whose keychain signing needs
@@ -236,3 +238,4 @@ jobs:
         with:
           name: MyVNC-darwin-arm64
           path: build/release/*
+          retention-days: 7
