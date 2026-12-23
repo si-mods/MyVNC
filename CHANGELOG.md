@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.10.3
+
+- Fix the double mouse pointer in MDP sessions (#157): the Mac host no longer draws the cursor into the video. It sends the cursor's shape, and MyVNC draws it at the local pointer, so there is one pointer that follows the mouse without video delay. Update MyVNC on both the Mac and the viewing computer; with an older version on either side, two pointers still appear.
+- View-only MDP sessions no longer show the remote pointer, as in Screen Sharing (ARD) sessions (#157).
+
 ## 0.10.2
 
 - Fix macOS shutdown deadlock with Mac Companion Host (#154): eliminated a deterministic main-thread deadlock when quitting MyVNC or toggling/restarting Mac Companion Host while `myvnc-host` is running (broadcast-closed `waitDone` for concurrent `Wait`/`Stop` plus `SIGTERM` → `SIGKILL` escalation on startup cancellation and early exit).
