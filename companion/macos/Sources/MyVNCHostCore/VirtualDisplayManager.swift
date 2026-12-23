@@ -241,22 +241,74 @@ public final class VirtualDisplayManager {
             .min { abs(Double(modes[$0].width) - points) < abs(Double(modes[$1].width) - points) }
     }
 
-    /// Switches the display to the mode asked for. macOS remembers the last mode
-    /// of a display by its serial number, which counts from 1 in each run of the
-    /// host, and gives a new virtual display the mode an older one ended with:
-    /// the picture then has black bars and the pointer is off.
+    /// This program, to run with setModeOption; nil leaves the mode to macOS.
+    public var modeHelper: URL?
+    public static let setModeOption = "--set-display-mode"
+
+    /// Makes sure the display has the mode asked for. macOS remembers the last
+    /// mode of a display by its serial number, which counts from 1 in each run of
+    /// the host, and gives a new virtual display the mode an older one ended with;
+    /// a changed display may keep its mode too. The picture then has black bars
+    /// and the wrong scale. The process that owns a virtual display cannot read
+    /// its modes, so a short-lived second one of this program sets the mode.
     private func selectModeLocked(_ id: CGDirectDisplayID, target: DisplayGeometry) {
-        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-        guard let current = CGDisplayCopyDisplayMode(id),
-              let modes = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode],
-              let index = Self.modeIndex(for: target, in: modes.map { ($0.width, $0.pixelWidth, $0.pixelHeight) })
-        else { return }
-        let want = modes[index]
-        if current.pixelWidth == want.pixelWidth, current.pixelHeight == want.pixelHeight, current.width == want.width {
+        guard let modeHelper else { return }
+        let process = Process()
+        process.executableURL = modeHelper
+        process.arguments = [Self.setModeOption, "\(id),\(target.pixelWidth),\(target.pixelHeight),\(target.scaleMilli)"]
+        process.environment = [:] // the host's has the pairing code
+        let output = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        let done = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in done.signal() }
+        do {
+            try process.run()
+        } catch {
+            onLog?("Cannot set the mode of virtual display \(id): \(error)")
             return
         }
-        let err = CGDisplaySetDisplayMode(id, want, nil)
-        onLog?("Virtual display \(id) came up at \(current.pixelWidth)x\(current.pixelHeight); set to \(want.pixelWidth)x\(want.pixelHeight) (error \(err.rawValue))")
+        guard done.wait(timeout: .now() + 4) == .success else {
+            process.terminate()
+            onLog?("Setting the mode of virtual display \(id) timed out")
+            return
+        }
+        let text = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty { onLog?("Virtual display \(id): \(text)") }
+    }
+
+    /// Runs setModeOption, in the second process: waits for the display to show
+    /// up and sets its mode. Returns what it did, empty if nothing was to do.
+    public static func setMode(argument: String) -> String {
+        let n = argument.split(separator: ",").compactMap { Int($0) }
+        guard n.count == 4, let id = CGDirectDisplayID(exactly: n[0]) else { return "bad argument" }
+        let target = DisplayGeometry(pixelWidth: n[1], pixelHeight: n[2], scaleMilli: max(n[3], 1), refreshHz: 60)
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        let deadline = Date().addingTimeInterval(2)
+        var result = "no mode of \(n[1])x\(n[2])"
+        while Date() < deadline {
+            if let current = CGDisplayCopyDisplayMode(id),
+               let modes = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode],
+               let index = modeIndex(for: target, in: modes.map { ($0.width, $0.pixelWidth, $0.pixelHeight) }) {
+                let want = modes[index]
+                if current.width == want.width, current.pixelWidth == want.pixelWidth, current.pixelHeight == want.pixelHeight {
+                    return result.hasPrefix("mode set") ? result : ""
+                }
+                // For the login session: a plain CGDisplaySetDisplayMode ends
+                // with this process. The loop checks it.
+                var cfg: CGDisplayConfigRef?
+                if CGBeginDisplayConfiguration(&cfg) == .success, let cfg {
+                    CGConfigureDisplayWithDisplayMode(cfg, id, want, nil)
+                    let err = CGCompleteDisplayConfiguration(cfg, .forSession)
+                    let change = "\(current.pixelWidth)x\(current.pixelHeight) (\(current.width) points wide) to \(want.pixelWidth)x\(want.pixelHeight) (\(want.width))"
+                    result = err == .success ? "mode set from \(change)" : "mode not set from \(change), error \(err.rawValue)"
+                }
+            }
+            usleep(30_000)
+        }
+        return result
     }
 
     /// Pure display-arrangement helper: places the virtual display at origin (0, 0)

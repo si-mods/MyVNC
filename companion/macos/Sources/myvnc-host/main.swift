@@ -133,6 +133,12 @@ private func generatePairingToken(length: Int = 8) -> String {
     return String(bytes.map { alphabet[Int($0) % alphabet.count] })
 }
 
+// The host runs itself with this option; see VirtualDisplayManager.modeHelper.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == VirtualDisplayManager.setModeOption {
+    print(VirtualDisplayManager.setMode(argument: CommandLine.arguments[2]))
+    exit(0)
+}
+
 private func writeStderr(_ message: String) {
     if let data = (message + "\n").data(using: .utf8) {
         FileHandle.standardError.write(data)
@@ -215,7 +221,7 @@ if let explicit = options.token, !explicit.isEmpty {
     token = generatePairingToken()
 }
 
-let config = CompanionConfig(
+var config = CompanionConfig(
     port: options.port,
     token: token,
     defaultFPS: options.fps,
@@ -228,6 +234,7 @@ let config = CompanionConfig(
     enableLidAwake: options.enableLidAwake,
     enableAdaptiveFPS: options.enableAdaptiveFPS
 )
+config.displayModeHelper = Bundle.main.executableURL
 
 let identityDirURL = options.identityDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
 let server: CompanionServer
