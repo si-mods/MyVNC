@@ -9,6 +9,7 @@ from it and fails when the file exists but has no section for the version in `my
 - Fix black bars, and a wrong scale, after an MDP window was enlarged: the Mac host brought its virtual display back at the size from the start of the session. Update MyVNC on the Mac.
 - Text typed into an MDP session by an agent keeps its capitals and symbols, and accented, Chinese and other characters no longer get lost. The Mac host took each character for a key and forgot Shift. Update MyVNC on the Mac.
 - Fix Command shortcuts such as Command-S and Command-C doing nothing in MDP sessions after an arrow key was pressed: macOS kept the fn flag of the arrow key, and the Mac host passed it on. Update MyVNC on the Mac.
+- Fix black bars and clicks in the wrong place in some new MDP sessions: macOS gave the virtual display the resolution of an earlier session. The Mac host now sets the one asked for. Update MyVNC on the Mac.
 
 ## 0.10.5
 

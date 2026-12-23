@@ -15,6 +15,8 @@ public struct CompanionConfig: Sendable {
     public var lockOnDisconnect: Bool
     public var enableLidAwake: Bool
     public var enableAdaptiveFPS: Bool
+    /// See VirtualDisplayManager.modeHelper.
+    public var displayModeHelper: URL?
 
     public init(
         port: UInt16 = WireConstants.defaultPort,
@@ -195,6 +197,7 @@ public final class CompanionServer {
         self.screenSharingDetector = screenSharingDetector
         self.pairingManager = pairingManager ?? PairingManager(persistentToken: config.token)
         displayManager.onLog = { [weak self] in self?.log($0) }
+        displayManager.modeHelper = config.displayModeHelper
     }
 
     deinit {

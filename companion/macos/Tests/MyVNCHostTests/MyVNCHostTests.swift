@@ -647,6 +647,19 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertTrue(events.allSatisfy { $0.flags.isDisjoint(with: sticky) && $0.flags.contains(.maskCommand) })
     }
 
+    func testModeIndexPicksPixelsThenScale() {
+        let modes = [(1600, 1600, 1200), (2560, 2560, 1600), (1280, 2560, 1600), (1920, 1920, 1080)]
+            .map { (width: $0.0, pixelWidth: $0.1, pixelHeight: $0.2) }
+        let index = { (w: Int, h: Int, scale: Int) in
+            VirtualDisplayManager.modeIndex(
+                for: DisplayGeometry(pixelWidth: w, pixelHeight: h, scaleMilli: scale, refreshHz: 60), in: modes)
+        }
+        XCTAssertEqual(index(1920, 1080, 1000), 3)
+        XCTAssertEqual(index(2560, 1600, 1000), 1)
+        XCTAssertEqual(index(2560, 1600, 2000), 2)
+        XCTAssertNil(index(1024, 768, 1000))
+    }
+
     func testDirectUnlockOSVersions() {
         for (version, want) in [("27.0", true), ("27.3", true), ("28.1", true), ("26.4", false), ("15.6", false), ("", false)] {
             XCTAssertEqual(CompanionServer.supportsDirectUnlock(osVersion: version), want, version)
