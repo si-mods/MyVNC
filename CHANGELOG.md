@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## Unreleased
+
+- Closing MyVNC on a shared Mac no longer cuts off the devices connected to it. While the Mac Companion Host is on, the close button, Command-W and Command-Q only put the window away: sharing goes on, and an icon in the menu bar shows the address and brings the window back. "Quit and Stop Sharing" in its menu ends it. Without sharing, MyVNC quits as before.
+- "Launch at login & keep running" starts MyVNC in the menu bar, without its window. Turning it on no longer starts a second MyVNC, which failed on the port in use and switched sharing off, and turning it off no longer ends a MyVNC started at login.
+
 ## 0.10.6
 
 - `MyVNC --mcp` connects to MDP hosts: an agent can see and operate a Mac Companion with the same tools as a VNC or ARD session (`protocol: "mdp"`). The pairing code comes from `MYVNC_MCP_PAIRING_CODE`, and the Mac's certificate must be one you trusted in MyVNC or named by its fingerprint. When MyVNC on the Mac lacks the Accessibility permission, the input tools say so instead of reporting success.

@@ -5797,7 +5797,7 @@ func (msgs Messages) MacHostEnable() string {
 	return Catalog.Format(msgs.locale, "macHostEnable", nil)
 }
 
-// MacHostEnableHint says "Starts automatically when MyVNC opens and stops cleanly when MyVNC closes."
+// MacHostEnableHint says "Closing the window keeps sharing on: MyVNC stays in the menu bar. Quit from its icon there to stop."
 // in the language the app shows.
 //
 // Hint under the Enable Mac Companion Host switch.
@@ -5805,7 +5805,7 @@ func MacHostEnableHint() string {
 	return i18n.Say(func(l string) string { return In(l).MacHostEnableHint() })
 }
 
-// MacHostEnableHint says "Starts automatically when MyVNC opens and stops cleanly when MyVNC closes."
+// MacHostEnableHint says "Closing the window keeps sharing on: MyVNC stays in the menu bar. Quit from its icon there to stop."
 // in the language of msgs.
 //
 // Hint under the Enable Mac Companion Host switch.
@@ -6679,4 +6679,54 @@ func MacHostResetLockout() string {
 // Button to clear pairing brute-force lockout on the host Mac.
 func (msgs Messages) MacHostResetLockout() string {
 	return Catalog.Format(msgs.locale, "macHostResetLockout", nil)
+}
+
+// TrayOpen says "Open MyVNC"
+// in the language the app shows.
+//
+// Menu bar icon's item that shows the window again.
+func TrayOpen() string {
+	return i18n.Say(func(l string) string { return In(l).TrayOpen() })
+}
+
+// TrayOpen says "Open MyVNC"
+// in the language of msgs.
+//
+// Menu bar icon's item that shows the window again.
+func (msgs Messages) TrayOpen() string {
+	return Catalog.Format(msgs.locale, "trayOpen", nil)
+}
+
+// TrayQuit says "Quit and Stop Sharing"
+// in the language the app shows.
+//
+// Menu bar icon's item that ends the app, and with it the sharing of this
+// Mac.
+func TrayQuit() string {
+	return i18n.Say(func(l string) string { return In(l).TrayQuit() })
+}
+
+// TrayQuit says "Quit and Stop Sharing"
+// in the language of msgs.
+//
+// Menu bar icon's item that ends the app, and with it the sharing of this
+// Mac.
+func (msgs Messages) TrayQuit() string {
+	return Catalog.Format(msgs.locale, "trayQuit", nil)
+}
+
+// QuitApp says "Quit MyVNC"
+// in the language the app shows.
+//
+// macOS app menu's Quit item.
+func QuitApp() string {
+	return i18n.Say(func(l string) string { return In(l).QuitApp() })
+}
+
+// QuitApp says "Quit MyVNC"
+// in the language of msgs.
+//
+// macOS app menu's Quit item.
+func (msgs Messages) QuitApp() string {
+	return Catalog.Format(msgs.locale, "quitApp", nil)
 }

@@ -203,6 +203,12 @@ func resolveMacHostLaunchExecutable(execPath string) (string, error) {
 	return exe, nil
 }
 
+// startedByLaunchAgent reports whether launchd runs this process as the
+// LaunchAgent: a bootout would end it, and the sharing with it.
+func startedByLaunchAgent() bool {
+	return os.Getenv("XPC_SERVICE_NAME") == macHostLaunchAgentLabel
+}
+
 // installMacHostLaunchAgent installs ~/Library/LaunchAgents/simods.myvnc.host.plist
 // and best-effort bootstraps it into the current GUI launchd session (non-fatal
 // when running headless without an Aqua session).
@@ -219,6 +225,9 @@ func installMacHostLaunchAgent(execPath string) error {
 	if err != nil {
 		return err
 	}
+	if startedByLaunchAgent() {
+		return nil // loaded already; unloading it would end this process
+	}
 	ctx := context.Background()
 	_ = launchctlBootoutMacHost(ctx)
 	_ = launchctlBootstrapMacHost(ctx, plistPath)
@@ -232,7 +241,9 @@ func uninstallMacHostLaunchAgent() error {
 	if err != nil {
 		return err
 	}
-	_ = launchctlBootoutMacHost(context.Background())
+	if !startedByLaunchAgent() {
+		_ = launchctlBootoutMacHost(context.Background())
+	}
 	return uninstallMacHostLaunchAgentInDir(dir)
 }
 

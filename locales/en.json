@@ -764,7 +764,7 @@
   "@macHostRecheckPermissions": { "description": "Button to recheck macOS Screen Recording and Accessibility permissions." },
   "macHostEnable": "Enable Mac Companion Host",
   "@macHostEnable": { "description": "Toggle that starts or stops the bundled macOS Companion Host." },
-  "macHostEnableHint": "Starts automatically when MyVNC opens and stops cleanly when MyVNC closes.",
+  "macHostEnableHint": "Closing the window keeps sharing on: MyVNC stays in the menu bar. Quit from its icon there to stop.",
   "@macHostEnableHint": { "description": "Hint under the Enable Mac Companion Host switch." },
   "macHostToken": "Pairing code",
   "@macHostToken": { "description": "Label for the Mac Companion pairing code row." },
@@ -878,5 +878,11 @@
   "macHostPairingLockedDetail": "Too many incorrect pairing attempts were received. Reset lockout to allow new devices to pair.",
   "@macHostPairingLockedDetail": { "description": "Warning detail explaining how to reset pairing lockout." },
   "macHostResetLockout": "Reset Lockout",
-  "@macHostResetLockout": { "description": "Button to clear pairing brute-force lockout on the host Mac." }
+  "@macHostResetLockout": { "description": "Button to clear pairing brute-force lockout on the host Mac." },
+  "trayOpen": "Open MyVNC",
+  "@trayOpen": { "description": "Menu bar icon's item that shows the window again." },
+  "trayQuit": "Quit and Stop Sharing",
+  "@trayQuit": { "description": "Menu bar icon's item that ends the app, and with it the sharing of this Mac." },
+  "quitApp": "Quit MyVNC",
+  "@quitApp": { "description": "macOS app menu's Quit item." }
 }

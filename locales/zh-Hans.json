@@ -409,7 +409,7 @@
   "macHostOpenAccessibility": "打开辅助功能设置",
   "macHostRecheckPermissions": "重新检查",
   "macHostEnable": "启用 Mac 伴侣端服务",
-  "macHostEnableHint": "随 MyVNC 自动启动，并在退出 MyVNC 时自动停止。",
+  "macHostEnableHint": "关闭窗口后共享不会中断，MyVNC 会留在菜单栏。要停止共享，请从菜单栏图标退出。",
   "macHostToken": "配对码",
   "macHostTokenHint": "保存在系统钥匙串中，不会写入 config.json。",
   "macHostCodec": "视频编码",
@@ -461,5 +461,8 @@
   "macHostCodeValidHint": "2 分钟内有效 · 仅可使用一次",
   "macHostPairingLockedTitle": "配对已锁定",
   "macHostPairingLockedDetail": "连续收到过多错误的配对尝试。点击解除锁定后即可允许新设备配对。",
-  "macHostResetLockout": "解除锁定"
+  "macHostResetLockout": "解除锁定",
+  "trayOpen": "打开 MyVNC",
+  "trayQuit": "退出并停止共享",
+  "quitApp": "退出 MyVNC"
 }

@@ -279,6 +279,7 @@ type app struct {
 	perf *perfTest // -perftest, else nil
 	hd   *hiddenDesktopCtrl
 	mh   *macHostCtrl
+	bg   *macBackground // macOS only, else nil
 
 	touch                                        touchState
 	screenRect, pillRect, hpBannerRect, chipRect ui.Rect // of the last frame, in window DIPs, for touch
@@ -624,6 +625,18 @@ func main() {
 		mf.SetLogger(lg)
 	}
 	a.version = mygo.App.Version()
+	// One MyVNC a Mac: a second one, as the login item starts, would find the
+	// host's port taken.
+	secondArgs := func([]string) {}
+	if runtime.GOOS == "darwin" && perf == nil && shotPath == "" {
+		mygo.App.OnSecondInstance(func(args []string, _ string) { secondArgs(args) })
+		if !mygo.App.RequestSingleInstanceLock() {
+			return
+		}
+		if backgroundHost {
+			mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+		}
+	}
 	a.log.Info("starting", "app", appName, "version", a.version, "go", runtime.Version())
 	start, argErr := a.parseArgs(args)
 	if errors.Is(argErr, params.ErrHelp) {
@@ -666,8 +679,22 @@ func main() {
 			TrafficLightPosition: &mygo.Point{X: trafficInset, Y: trafficInset},
 			BackgroundColor:      "light-dark(#efe1e6, #231e27)",
 			Content:              ui.View(a.view),
+			Hidden:               runtime.GOOS == "darwin" && backgroundHost,
 		})
 		a.win = win
+		if runtime.GOOS == "darwin" {
+			a.wireBackground(win, backgroundHost)
+			secondArgs = func(args []string) {
+				if _, bg := takeBackgroundHostArg(args); bg {
+					return
+				}
+				a.toFront()
+				if server, err := a.parseArgs(args); err == nil && server != "" {
+					a.server = server
+					a.connect()
+				}
+			}
+		}
 		// What a connection posts changes the state the view shows.
 		a.post = func(f func()) { win.Update(func() { f(); a.bump() }) }
 		// Remote frames only repaint the session canvas unless size or media changes.
@@ -682,7 +709,7 @@ func main() {
 			a.log.Warn("file drop", "err", err)
 		}
 		win.OnClose(func(e *mygo.CloseEvent) {
-			if a.askClose() {
+			if a.askClose() || a.toBackground() {
 				e.PreventDefault()
 			}
 		})
