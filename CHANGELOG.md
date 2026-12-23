@@ -5,7 +5,7 @@ from it and fails when the file exists but has no section for the version in `my
 
 ## 0.10.11
 
-- MDP stays smooth over a VPN or another long way that loses data. The Mac then adds a little repair data (10 to 20%), so the picture and sound no longer wait for each lost packet to be sent again. It switches itself on and off by what it measures; a local network is not affected. Update MyVNC on both computers.
+- MDP is much smoother over a VPN or another long way that loses data. The Mac then adds a little repair data (10 to 20%), so the picture and sound no longer wait for each lost packet to be sent again. It switches itself on and off by what it measures; a local network is not affected. Update MyVNC on both computers.
 - MDP keeps its bitrate below the speed measured at the start unless more arrives. Before, it could climb past a link of a few Mbit/s while little moved; the next large picture then filled the queue, and the picture lagged and turned coarse for many seconds. Update MyVNC on the viewing computer.
 
 ## 0.10.10
