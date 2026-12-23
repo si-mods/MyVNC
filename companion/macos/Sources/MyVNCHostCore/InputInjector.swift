@@ -175,6 +175,23 @@ public enum KeyMapper {
         return keySymToKeyCode[normalizedSym]
     }
 
+    /// The character a key event names by its keysym alone, or nil for a real
+    /// key (one with a scancode) and for keys that type nothing. X11 keysyms
+    /// are Latin-1 as they are, and other Unicode from 0x01000000 on.
+    public static func character(keySym: UInt32, scanCode: UInt32) -> Unicode.Scalar? {
+        guard scanCode == 0 else { return nil }
+        switch keySym {
+        case 0x20...0x7E, 0xA0...0xFF: return Unicode.Scalar(keySym)
+        case 0x0100_0100...0x0110_FFFF: return Unicode.Scalar(keySym - 0x0100_0000)
+        default: return nil
+        }
+    }
+
+    /// Whether the character needs Shift on the US layout keyCode maps to.
+    public static func needsShift(_ c: Unicode.Scalar) -> Bool {
+        ("A"..."Z").contains(c) || "~!@#$%^&*()_+{}|:\"<>?".unicodeScalars.contains(c)
+    }
+
     public static func modifierFlags(from mods: UInt8) -> CGEventFlags {
         var flags: CGEventFlags = []
         if (mods & (1 << 0)) != 0 { flags.insert(.maskShift) }
@@ -384,10 +401,14 @@ public final class InputInjector {
     }
 
     public func handleKey(_ event: KeyEvent) {
-        guard let keyCode = KeyMapper.keyCode(keySym: event.keySym, scanCode: event.scanCode) else {
+        let character = KeyMapper.character(keySym: event.keySym, scanCode: event.scanCode)
+        // A character no key has goes out as text on key 0.
+        guard let keyCode = KeyMapper.keyCode(keySym: event.keySym, scanCode: event.scanCode)
+            ?? (character == nil ? nil : 0)
+        else {
             return
         }
-        if let modFlag = KeyMapper.modifierFlag(forKeyCode: keyCode) {
+        if character == nil, let modFlag = KeyMapper.modifierFlag(forKeyCode: keyCode) {
             lock.lock()
             if event.down {
                 heldModifiers.insert(modFlag)
@@ -412,8 +433,18 @@ public final class InputInjector {
             return
         }
         lock.lock()
-        let flags = heldModifiers.union(KeyMapper.modifierFlags(from: event.mods))
+        var flags = heldModifiers.union(KeyMapper.modifierFlags(from: event.mods))
         lock.unlock()
+        // The client names a character, not a key: type just that, whatever
+        // the Mac's keyboard layout. With Command, Control or Option it is a
+        // shortcut and stays a key.
+        if let character, flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) {
+            if KeyMapper.needsShift(character) { flags.insert(.maskShift) }
+            let text = Array(String(character).utf16)
+            cgEvent.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
+        } else if character != nil, KeyMapper.keyCode(keySym: event.keySym, scanCode: 0) == nil {
+            return // no key for this shortcut
+        }
         setModifiers(flags, on: cgEvent)
         post(cgEvent)
     }

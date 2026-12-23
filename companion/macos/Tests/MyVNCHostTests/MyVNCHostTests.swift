@@ -591,6 +591,42 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(events.last).flags.contains(.maskControl))
     }
 
+    /// A key event without a scancode names a character: it must type that one.
+    func testCharactersKeepTheirCase() throws {
+        let injector = InputInjector()
+        var events: [CGEvent] = []
+        injector.post = { events.append($0) }
+        func text(_ e: CGEvent) -> String {
+            var n = 0
+            var buf = [UniChar](repeating: 0, count: 8)
+            e.keyboardGetUnicodeString(maxStringLength: 8, actualStringLength: &n, unicodeString: &buf)
+            return String(utf16CodeUnits: buf, count: n)
+        }
+        for c in "aZ09 ;:-_~{\"é世😀".unicodeScalars {
+            let sym = c.value < 0x100 ? c.value : 0x0100_0000 + c.value
+            for down in [true, false] {
+                events = []
+                injector.handleKey(KeyEvent(keySym: sym, scanCode: 0, down: down))
+                let e = try XCTUnwrap(events.first, "\(c)")
+                XCTAssertEqual(text(e), String(c))
+                XCTAssertEqual(e.type, down ? .keyDown : .keyUp)
+                XCTAssertEqual(e.flags.contains(.maskShift), "Z:_~{\"".unicodeScalars.contains(c), "\(c)")
+            }
+        }
+
+        // A shortcut stays a key, and one no key has does nothing.
+        injector.handleKey(KeyEvent(keySym: 0xFFEB, scanCode: 0, down: true))
+        events = []
+        injector.handleKey(KeyEvent(keySym: 0x61, scanCode: 0, down: true))
+        injector.handleKey(KeyEvent(keySym: 0x0100_4E16, scanCode: 0, down: true))
+        XCTAssertEqual(events.map { $0.getIntegerValueField(.keyboardEventKeycode) }, [0])
+        XCTAssertTrue(try XCTUnwrap(events.first).flags.contains(.maskCommand))
+
+        // A real key, with a scancode, is left to the Mac's layout.
+        XCTAssertNil(KeyMapper.character(keySym: 0x41, scanCode: 0x1E))
+        XCTAssertNil(KeyMapper.character(keySym: 0xFF0D, scanCode: 0))
+    }
+
     func testDirectUnlockOSVersions() {
         for (version, want) in [("27.0", true), ("27.3", true), ("28.1", true), ("26.4", false), ("15.6", false), ("", false)] {
             XCTAssertEqual(CompanionServer.supportsDirectUnlock(osVersion: version), want, version)
