@@ -31,6 +31,7 @@ func (a *app) bump() {
 	if a.rev != nil {
 		a.rev.Set(a.rev.Peek() + 1)
 	}
+	a.syncTray()
 }
 
 // bumpFrame tells the session canvas that a remote frame arrived without
