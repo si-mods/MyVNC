@@ -144,7 +144,7 @@ func cfgSnapshot(c viewer.Config) settingsSnapshot {
 		MacHostFPS:              c.MacHostFPS,
 		MacHostVirtualDisplay:   c.MacHostVirtualDisplay,
 		MacHostAudio:            c.MacHostAudio,
-		MacHostCurtain:          c.MacHostCurtain,
+		MacHostCurtain:          c.EffectiveMacHostCurtain(),
 		MacHostLockOnDisconnect: c.MacHostLockOnDisconnect,
 		MacHostLidAwake:         c.MacHostLidAwake,
 		MacHostLaunchAtLogin:    c.MacHostLaunchAtLogin,
@@ -324,6 +324,7 @@ func newApp(dir string) *app {
 	a.hd = newHiddenDesktopCtrl(runtime.GOOS == "windows", a.cfg.HiddenDesktopPort)
 	a.mh = newMacHostCtrl(runtime.GOOS == "darwin", a.cfg.MacHostPort)
 	a.mh.adaptiveFPS = a.cfg.EffectiveMacHostAdaptiveFPS()
+	a.mh.curtain = a.cfg.EffectiveMacHostCurtain()
 	a.settingsSnap = cfgSnapshot(a.cfg)
 	return a
 }

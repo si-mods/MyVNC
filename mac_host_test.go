@@ -484,7 +484,7 @@ func TestSettingsMacHostYoseiControls(t *testing.T) {
 		t.Fatalf("LaunchAgent hooks: install=%d uninstall=%d, want 1/1", gotInst, gotUninst)
 	}
 
-	// Toggle LidAwake, Privacy Curtain, Lock on Disconnect, and Adaptive FPS (off).
+	// Toggle LidAwake, Privacy Curtain (off), Lock on Disconnect, and Adaptive FPS (off).
 	clickSwitch("Keep awake with lid closed")
 	a.until("restarted with lid awake", func() bool {
 		mu.Lock()
@@ -492,10 +492,10 @@ func TestSettingsMacHostYoseiControls(t *testing.T) {
 		return len(reqs) > 0 && reqs[len(reqs)-1].LidAwake
 	})
 	clickSwitch("Privacy curtain")
-	a.until("restarted with curtain", func() bool {
+	a.until("restarted without curtain", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return len(reqs) > 0 && reqs[len(reqs)-1].Curtain
+		return len(reqs) > 0 && !reqs[len(reqs)-1].Curtain
 	})
 	clickSwitch("Lock Mac on disconnect")
 	a.until("restarted with lock on disconnect", func() bool {
@@ -515,9 +515,9 @@ func TestSettingsMacHostYoseiControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !saved.MacHostLidAwake || !saved.MacHostCurtain || !saved.MacHostLockOnDisconnect || saved.EffectiveMacHostAdaptiveFPS() {
+	if !saved.MacHostLidAwake || saved.EffectiveMacHostCurtain() || !saved.MacHostLockOnDisconnect || saved.EffectiveMacHostAdaptiveFPS() {
 		t.Fatalf("saved config mismatch: lid=%v curtain=%v lock=%v adaptive=%v",
-			saved.MacHostLidAwake, saved.MacHostCurtain, saved.MacHostLockOnDisconnect, saved.EffectiveMacHostAdaptiveFPS())
+			saved.MacHostLidAwake, saved.EffectiveMacHostCurtain(), saved.MacHostLockOnDisconnect, saved.EffectiveMacHostAdaptiveFPS())
 	}
 
 	// Verify --background-host flag is accepted cleanly by CLI parsing.

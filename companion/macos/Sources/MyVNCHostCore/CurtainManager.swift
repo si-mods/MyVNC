@@ -7,6 +7,7 @@ import Foundation
 
 public struct CurtainDisplayDescriptor: Equatable, Hashable, Sendable {
     public let displayID: CGDirectDisplayID
+    /// From the top left of the main display, as CoreGraphics has it.
     public let frame: CGRect
     public let isVirtual: Bool
     public let isBuiltIn: Bool
@@ -33,6 +34,7 @@ public protocol CurtainWindowHandle: AnyObject {
     var windowID: CGWindowID { get }
     var displayID: CGDirectDisplayID { get }
     func show()
+    func move(to frame: CGRect)
     func close()
 }
 
@@ -40,9 +42,18 @@ public protocol CurtainWindowBackend: AnyObject {
     func activeDisplays() -> [CurtainDisplayDescriptor]
     func makeCurtainWindow(
         for display: CurtainDisplayDescriptor,
-        message: String,
-        onEscapeUnlock: (() -> Void)?
+        message: String
     ) -> CurtainWindowHandle?
+    /// Calls `handler` on the main thread after the displays changed.
+    func watchDisplays(_ handler: @escaping () -> Void)
+    /// Calls `handler` on the main thread when Escape is pressed on this Mac's
+    /// own keyboard; nil ends it.
+    func watchEscape(_ handler: (() -> Void)?)
+}
+
+public extension CurtainWindowBackend {
+    func watchDisplays(_ handler: @escaping () -> Void) {}
+    func watchEscape(_ handler: (() -> Void)?) {}
 }
 
 // MARK: - Live AppKit Curtain Window
@@ -52,17 +63,12 @@ private final class AppKitCurtainWindowHandle: CurtainWindowHandle {
     let displayID: CGDirectDisplayID
 
     private var window: NSWindow?
-    private var keyMonitor: Any?
 
-    init(
-        display: CurtainDisplayDescriptor,
-        message: String,
-        onEscapeUnlock: (() -> Void)?
-    ) {
+    init(display: CurtainDisplayDescriptor, message: String) {
         self.displayID = display.displayID
 
         let win = NSWindow(
-            contentRect: display.frame,
+            contentRect: CGRect(origin: .zero, size: display.frame.size),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -74,7 +80,7 @@ private final class AppKitCurtainWindowHandle: CurtainWindowHandle {
         win.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         win.ignoresMouseEvents = true
         win.isReleasedWhenClosed = false
-        win.setFrame(display.frame, display: true)
+        win.animationBehavior = .none
 
         if !message.isEmpty, let contentView = win.contentView {
             let label = NSTextField(labelWithString: message)
@@ -91,14 +97,6 @@ private final class AppKitCurtainWindowHandle: CurtainWindowHandle {
 
         self.window = win
         self.windowID = win.windowNumber > 0 ? CGWindowID(win.windowNumber) : kCGNullWindowID
-
-        if let onEscapeUnlock {
-            self.keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
-                if event.keyCode == 53 { // Escape
-                    onEscapeUnlock()
-                }
-            }
-        }
     }
 
     func show() {
@@ -107,13 +105,36 @@ private final class AppKitCurtainWindowHandle: CurtainWindowHandle {
         }
     }
 
+    /// Puts the curtain over `frame`, in CoreGraphics coordinates, and in front.
+    ///
+    /// AppKit counts from the bottom of the main display as it knows it, so its
+    /// own height is the right one to turn the frame over with, even when out of
+    /// date. The window can also be elsewhere than AppKit believes after a display
+    /// change; setting the same frame again does nothing then, hence the nudge.
+    func move(to frame: CGRect) {
+        Self.runOnMainSync { [weak self] in
+            guard let self, let window = self.window else { return }
+            if self.actualFrame != frame {
+                let height = NSScreen.screens.first?.frame.height ?? CGDisplayBounds(CGMainDisplayID()).height
+                let next = CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
+                if window.frame == next {
+                    window.setFrame(next.offsetBy(dx: 1, dy: 0), display: false)
+                }
+                window.setFrame(next, display: true)
+            }
+            window.orderFrontRegardless()
+        }
+    }
+
+    private var actualFrame: CGRect? {
+        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              let bounds = list.first?[kCGWindowBounds as String] else { return nil }
+        return CGRect(dictionaryRepresentation: bounds as! CFDictionary)
+    }
+
     func close() {
         Self.runOnMainSync { [weak self] in
             guard let self else { return }
-            if let monitor = self.keyMonitor {
-                NSEvent.removeMonitor(monitor)
-                self.keyMonitor = nil
-            }
             self.window?.orderOut(nil)
             self.window?.close()
             self.window = nil
@@ -132,6 +153,10 @@ private final class AppKitCurtainWindowHandle: CurtainWindowHandle {
 /// Live AppKit curtain backend covering physical `NSScreen` instances.
 public final class AppKitCurtainBackend: CurtainWindowBackend {
     private let virtualDisplayDetector: ScreenSharingDetector
+    private var displaysChanged: (() -> Void)?
+    private var changePending = false
+    private var escape: (() -> Void)?
+    private var escapeTap: CFMachPort?
 
     public init(virtualDisplayDetector: ScreenSharingDetector = ScreenSharingDetector()) {
         self.virtualDisplayDetector = virtualDisplayDetector
@@ -139,41 +164,98 @@ public final class AppKitCurtainBackend: CurtainWindowBackend {
 
     public func activeDisplays() -> [CurtainDisplayDescriptor] {
         let virtualIDs = Set(virtualDisplayDetector.activeVirtualDisplayIDs())
-        return Self.runOnMainSync {
-            NSScreen.screens.compactMap { screen in
-                guard let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-                    return nil
-                }
-                let displayID = CGDirectDisplayID(screenNumber.uint32Value)
-                let vendor = CGDisplayVendorNumber(displayID)
-                let isBuiltIn = CGDisplayIsBuiltin(displayID) != 0
-                let name = screen.localizedName
-                let isMyVNCVirtual = vendor == ScreenSharingDetector.myVNCVendorID
-                    || name.localizedCaseInsensitiveContains("myvnc")
-                let isVirtual = !isBuiltIn && (virtualIDs.contains(displayID) || isMyVNCVirtual)
-                return CurtainDisplayDescriptor(
-                    displayID: displayID,
-                    frame: screen.frame,
-                    isVirtual: isVirtual,
-                    isBuiltIn: isBuiltIn,
-                    name: name
-                )
-            }
+        // Not NSScreen, which follows a display change later.
+        var ids = [CGDirectDisplayID](repeating: 0, count: 32)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).map { id in
+            let isBuiltIn = CGDisplayIsBuiltin(id) != 0
+            let isMyVNC = CGDisplayVendorNumber(id) == ScreenSharingDetector.myVNCVendorID
+            return CurtainDisplayDescriptor(
+                displayID: id,
+                frame: CGDisplayBounds(id),
+                isVirtual: !isBuiltIn && (virtualIDs.contains(id) || isMyVNC),
+                isBuiltIn: isBuiltIn
+            )
         }
     }
 
     public func makeCurtainWindow(
         for display: CurtainDisplayDescriptor,
-        message: String,
-        onEscapeUnlock: (() -> Void)?
+        message: String
     ) -> CurtainWindowHandle? {
         Self.runOnMainSync {
-            AppKitCurtainWindowHandle(
-                display: display,
-                message: message,
-                onEscapeUnlock: onEscapeUnlock
-            )
+            AppKitCurtainWindowHandle(display: display, message: message)
         }
+    }
+
+    public func watchDisplays(_ handler: @escaping () -> Void) {
+        displaysChanged = handler
+        CGDisplayRegisterReconfigurationCallback(Self.reconfigured, Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    private static let reconfigured: CGDisplayReconfigurationCallBack = { _, flags, context in
+        guard !flags.contains(.beginConfigurationFlag), let context else { return }
+        Unmanaged<AppKitCurtainBackend>.fromOpaque(context).takeUnretainedValue().noteDisplayChange()
+    }
+
+    deinit {
+        if displaysChanged != nil {
+            CGDisplayRemoveReconfigurationCallback(Self.reconfigured, Unmanaged.passUnretained(self).toOpaque())
+        }
+        if let escapeTap { CFMachPortInvalidate(escapeTap) }
+    }
+
+    /// One change arrives as several calls, before AppKit knows of it.
+    private func noteDisplayChange() {
+        DispatchQueue.main.async { [self] in
+            guard !changePending else { return }
+            changePending = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [self] in
+                changePending = false
+                displaysChanged?()
+            }
+        }
+    }
+
+    /// An event tap, because it tells which process an event came from.
+    public func watchEscape(_ handler: (() -> Void)?) {
+        Self.runOnMainSync {
+            escape = handler
+            if let tap = escapeTap {
+                CGEvent.tapEnable(tap: tap, enable: handler != nil)
+                return
+            }
+            guard handler != nil, let tap = CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: .listenOnly,
+                eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue),
+                callback: { _, type, event, context in
+                    if let context {
+                        Unmanaged<AppKitCurtainBackend>.fromOpaque(context).takeUnretainedValue().tapped(type, event)
+                    }
+                    return Unmanaged.passUnretained(event)
+                },
+                userInfo: Unmanaged.passUnretained(self).toOpaque()
+            ) else { return }
+            escapeTap = tap
+            CFRunLoopAddSource(CFRunLoopGetMain(), CFMachPortCreateRunLoopSource(nil, tap, 0), .commonModes)
+        }
+    }
+
+    private func tapped(_ type: CGEventType, _ event: CGEvent) {
+        if type == .tapDisabledByTimeout, escape != nil, let escapeTap {
+            CGEvent.tapEnable(tap: escapeTap, enable: true)
+        } else if type == .keyDown, Self.isLocalEscape(event) {
+            escape?()
+        }
+    }
+
+    /// The remote user's keys come from a process, those of a keyboard do not.
+    static func isLocalEscape(_ event: CGEvent) -> Bool {
+        event.getIntegerValueField(.keyboardEventKeycode) == 53
+            && event.getIntegerValueField(.eventSourceUnixProcessID) == 0
     }
 
     private static func runOnMainSync<T>(_ block: () -> T) -> T {
@@ -190,24 +272,42 @@ public final class AppKitCurtainBackend: CurtainWindowBackend {
 /// during a remote MDP session, exposing `activeWindowIDs` so `ScreenCaptureEncoder`
 /// can exclude them via `SCContentFilter(display:excludingWindows:)`.
 public final class CurtainManager {
-    public static let defaultMessage = "Remote session active — press Esc to unlock"
+    public static let defaultMessage = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        ? "这台 Mac 正被远程使用 · 按 Esc 锁定并登录"
+        : "This Mac is in use remotely · press Esc to lock it and sign in"
 
     private let lock = NSLock()
     private let backend: CurtainWindowBackend
     private let lockScreenHandler: () -> Bool
+    private let isScreenLocked: () -> Bool
 
     private var windowsByDisplay: [CGDirectDisplayID: CurtainWindowHandle] = [:]
     private var _isActive: Bool = false
+    private var excluded: Set<CGDirectDisplayID> = []
+    private var activation = 0
+    private var wasLocked = false
+    private var lockTimer: DispatchSourceTimer?
 
-    /// Optional callback fired if the local user dismisses the curtain via Escape.
-    public var onLocalUnlock: (() -> Void)?
+    /// A sign-in this soon after a key of the remote user is theirs.
+    static let remoteSignIn: TimeInterval = 10
+    private var remoteKeyAt = Date.distantPast
+
+    /// Records that the remote user pressed a key.
+    public func noteRemoteKey(now: Date = Date()) {
+        lock.lock()
+        remoteKeyAt = now
+        lock.unlock()
+    }
 
     public init(
         backend: CurtainWindowBackend? = nil,
-        lockScreenHandler: (() -> Bool)? = nil
+        lockScreenHandler: (() -> Bool)? = nil,
+        isScreenLocked: @escaping () -> Bool = CompanionServer.defaultIsScreenLocked
     ) {
         self.backend = backend ?? AppKitCurtainBackend()
         self.lockScreenHandler = lockScreenHandler ?? CurtainManager.lockScreenImmediate
+        self.isScreenLocked = isScreenLocked
+        self.backend.watchDisplays { [weak self] in self?.displaysChanged() }
     }
 
     deinit {
@@ -261,7 +361,11 @@ public final class CurtainManager {
     ) -> Set<CGWindowID> {
         lock.lock()
         _isActive = true
+        activation += 1
         lock.unlock()
+        // Escape at the Mac gives the lock screen, not the desktop.
+        backend.watchEscape { [weak self] in self?.lockMacNow() }
+        watchLock(true)
         return refresh(excludingDisplayIDs: excludingDisplayIDs, message: message)
     }
 
@@ -274,6 +378,7 @@ public final class CurtainManager {
     ) -> Set<CGWindowID> {
         lock.lock()
         let active = _isActive
+        excluded = excludingDisplayIDs
         lock.unlock()
         guard active else { return [] }
 
@@ -285,35 +390,40 @@ public final class CurtainManager {
 
         var staleHandles: [CurtainWindowHandle] = []
         var missingDisplays: [CurtainDisplayDescriptor] = []
+        var kept: [(CurtainWindowHandle, CGRect)] = []
 
         lock.lock()
         for (displayID, handle) in windowsByDisplay where !targetIDs.contains(displayID) {
             staleHandles.append(handle)
             windowsByDisplay.removeValue(forKey: displayID)
         }
-        for display in targets where windowsByDisplay[display.displayID] == nil {
-            missingDisplays.append(display)
+        for display in targets {
+            if let handle = windowsByDisplay[display.displayID] {
+                kept.append((handle, display.frame))
+            } else {
+                missingDisplays.append(display)
+            }
         }
         lock.unlock()
 
-        for handle in staleHandles {
-            handle.close()
+        // A display moves when another one comes, goes or changes size. Its
+        // window stays behind, and would leave it open to view.
+        for (handle, frame) in kept {
+            handle.move(to: frame)
         }
 
-        let escapeHandler: () -> Void = { [weak self] in
-            guard let self else { return }
-            self.deactivate()
-            self.onLocalUnlock?()
+        for handle in staleHandles {
+            handle.close()
         }
 
         var newlyCreated: [(CGDirectDisplayID, CurtainWindowHandle)] = []
         for display in missingDisplays {
             if let handle = backend.makeCurtainWindow(
                 for: display,
-                message: message,
-                onEscapeUnlock: escapeHandler
+                message: message
             ) {
                 handle.show()
+                handle.move(to: display.frame)
                 newlyCreated.append((display.displayID, handle))
             }
         }
@@ -326,9 +436,12 @@ public final class CurtainManager {
             }
             return []
         }
+        // Two refreshes at once can both find a display without a curtain.
+        var spare: [CurtainWindowHandle] = []
         for (displayID, handle) in newlyCreated {
-            windowsByDisplay[displayID] = handle
+            if let old = windowsByDisplay.updateValue(handle, forKey: displayID) { spare.append(old) }
         }
+        defer { spare.forEach { $0.close() } }
         var ids = Set<CGWindowID>()
         for handle in windowsByDisplay.values where handle.windowID != kCGNullWindowID {
             ids.insert(handle.windowID)
@@ -345,8 +458,75 @@ public final class CurtainManager {
         windowsByDisplay.removeAll()
         lock.unlock()
 
+        watchLock(false)
+        backend.watchEscape(nil)
         for handle in handles {
             handle.close()
+        }
+    }
+
+    /// Puts every curtain where its display is now.
+    private func displaysChanged() {
+        lock.lock()
+        let ids = excluded
+        lock.unlock()
+        refresh(excludingDisplayIDs: ids)
+    }
+
+    /// Follows the lock screen, which shows above the curtain. Somebody who
+    /// signs in at the Mac gets the desktop; the remote user's password does not
+    /// open it to the room.
+    func checkLock(now: Date = Date()) {
+        let locked = isScreenLocked()
+        lock.lock()
+        let signedIn = _isActive && wasLocked && !locked
+        wasLocked = locked
+        let remote = now.timeIntervalSince(remoteKeyAt) <= Self.remoteSignIn
+        lock.unlock()
+        if signedIn, !remote {
+            deactivate()
+        }
+    }
+
+    private func watchLock(_ on: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        lockTimer?.cancel()
+        lockTimer = nil
+        guard on else { return }
+        wasLocked = isScreenLocked()
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.25, repeating: 0.25)
+        var ticks = 0
+        timer.setEventHandler { [weak self] in
+            self?.checkLock()
+            ticks += 1
+            if ticks % 4 == 0 { self?.displaysChanged() }
+        }
+        timer.resume()
+        lockTimer = timer
+    }
+
+    /// Locks the Mac and only then takes the curtain away, unless another
+    /// session has raised it again.
+    public func lockThenDeactivate() {
+        lock.lock()
+        let mine = activation
+        lock.unlock()
+        waitForLock(tries: lockMacNow() ? 30 : 0, activation: mine)
+    }
+
+    private func waitForLock(tries: Int, activation mine: Int) {
+        lock.lock()
+        let current = activation == mine
+        lock.unlock()
+        guard current else { return }
+        if tries == 0 || isScreenLocked() {
+            deactivate()
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [self] in
+                waitForLock(tries: tries - 1, activation: mine)
+            }
         }
     }
 

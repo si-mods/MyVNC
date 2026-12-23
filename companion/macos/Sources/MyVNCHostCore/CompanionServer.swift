@@ -539,7 +539,6 @@ public final class CompanionServer {
             let canTeardown = self.activeSession.map { !$0.ownedPipeline } ?? true
             self.stateLock.unlock()
             guard canTeardown else { return }
-            self.curtainManager.deactivate()
             if self.config.enableLidAwake {
                 _ = self.lidAwakeManager.endHold()
             }
@@ -550,8 +549,11 @@ public final class CompanionServer {
             }
             self.touchController.deactivate()
             self.displayManager.teardown()
+            // Last, or the room sees the desktop before it is locked.
             if lockOnDisconnect {
-                _ = self.curtainManager.lockMacNow()
+                self.curtainManager.lockThenDeactivate()
+            } else {
+                self.curtainManager.deactivate()
             }
         }
     }
@@ -741,6 +743,7 @@ public final class CompanionServer {
                 let ev = try KeyEvent.decodePayload(frame.payload)
                 powerAssertions.declareUserActivity(throttled: true)
                 recordPacerUserInput(for: session)
+                curtainManager.noteRemoteKey()
                 inputInjector.handleKey(ev)
 
             case .touchEvent:

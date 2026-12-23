@@ -1,6 +1,6 @@
 import CoreGraphics
 import Foundation
-import MyVNCHostCore
+@testable import MyVNCHostCore
 import XCTest
 
 // MARK: - Test Doubles
@@ -78,20 +78,22 @@ private final class MockCurtainWindow: CurtainWindowHandle {
     let windowID: CGWindowID
     let displayID: CGDirectDisplayID
     let message: String
-    let escapeHandler: (() -> Void)?
-
+    private(set) var frame = CGRect.null
     private(set) var shown = false
     private(set) var closed = false
 
-    init(windowID: CGWindowID, displayID: CGDirectDisplayID, message: String, escapeHandler: (() -> Void)?) {
+    init(windowID: CGWindowID, displayID: CGDirectDisplayID, message: String) {
         self.windowID = windowID
         self.displayID = displayID
         self.message = message
-        self.escapeHandler = escapeHandler
     }
 
     func show() {
         shown = true
+    }
+
+    func move(to frame: CGRect) {
+        self.frame = frame
     }
 
     func close() {
@@ -114,18 +116,27 @@ private final class MockCurtainBackend: CurtainWindowBackend {
 
     func makeCurtainWindow(
         for display: CurtainDisplayDescriptor,
-        message: String,
-        onEscapeUnlock: (() -> Void)?
+        message: String
     ) -> CurtainWindowHandle? {
         nextWindowID += 1
         let win = MockCurtainWindow(
             windowID: nextWindowID,
             displayID: display.displayID,
-            message: message,
-            escapeHandler: onEscapeUnlock
+            message: message
         )
         createdWindows.append(win)
         return win
+    }
+
+    private(set) var displaysChanged: (() -> Void)?
+    private(set) var escape: (() -> Void)?
+
+    func watchDisplays(_ handler: @escaping () -> Void) {
+        displaysChanged = handler
+    }
+
+    func watchEscape(_ handler: (() -> Void)?) {
+        escape = handler
     }
 }
 
@@ -390,22 +401,106 @@ final class PowerCurtainConflictTests: XCTestCase {
         XCTAssertTrue(backend.createdWindows[1].closed)
         XCTAssertFalse(backend.createdWindows[0].closed)
 
-        // Simulating local Escape dismisses curtain and fires onLocalUnlock.
-        var localUnlockFired = false
-        curtain.onLocalUnlock = { localUnlockFired = true }
-        backend.createdWindows[0].escapeHandler?()
-        XCTAssertTrue(localUnlockFired)
-        XCTAssertFalse(curtain.isActive)
-        XCTAssertTrue(curtain.activeWindowIDs.isEmpty)
-        XCTAssertTrue(backend.createdWindows[0].closed)
-
-        // Lock screen delegates cleanly to the injected handler.
-        XCTAssertTrue(curtain.lockMacNow())
+        // Escape at the Mac locks it; the curtain stays until somebody signs in.
+        backend.escape?()
         XCTAssertEqual(lockInvoked, 1)
+        XCTAssertTrue(curtain.isActive)
+        XCTAssertFalse(backend.createdWindows[0].closed)
+
+        curtain.deactivate()
+        XCTAssertTrue(backend.createdWindows[0].closed)
+        XCTAssertNil(backend.escape)
 
         // Repeated deactivate is safe and idempotent.
         curtain.deactivate()
         XCTAssertFalse(curtain.isActive)
+    }
+
+    private func curtainFixture() -> (CurtainManager, MockCurtainBackend, setLocked: (Bool) -> Void) {
+        final class Flag: @unchecked Sendable { var on = false }
+        let flag = Flag()
+        let backend = MockCurtainBackend(displays: [CurtainDisplayDescriptor(
+            displayID: 10, frame: CGRect(x: 1920, y: 180, width: 1440, height: 900), isVirtual: false
+        )])
+        let curtain = CurtainManager(
+            backend: backend, lockScreenHandler: { flag.on = true; return true }, isScreenLocked: { flag.on }
+        )
+        return (curtain, backend, { flag.on = $0 })
+    }
+
+    func testCurtainFollowsItsDisplay() {
+        let (curtain, backend, _) = curtainFixture()
+        curtain.activate(excludingDisplayIDs: [30])
+        let moved = CGRect(x: 2560, y: 540, width: 1440, height: 900)
+        backend.displays = [
+            CurtainDisplayDescriptor(displayID: 10, frame: moved, isVirtual: false),
+            CurtainDisplayDescriptor(displayID: 30, frame: CGRect(x: 0, y: 0, width: 2560, height: 1440), isVirtual: false),
+        ]
+        backend.displaysChanged?()
+        XCTAssertEqual(backend.createdWindows.count, 1)
+        XCTAssertEqual(backend.createdWindows[0].frame, moved)
+        curtain.deactivate()
+    }
+
+    func testSigningInAtTheMacOpensTheCurtain() {
+        let (curtain, backend, setLocked) = curtainFixture()
+        let now = Date()
+        curtain.activate()
+        backend.escape?()
+        curtain.checkLock(now: now)
+        XCTAssertTrue(curtain.isActive)
+        setLocked(false)
+        curtain.checkLock(now: now)
+        XCTAssertFalse(curtain.isActive)
+    }
+
+    func testSigningInFromAfarKeepsTheCurtain() {
+        let (curtain, backend, setLocked) = curtainFixture()
+        let now = Date()
+        curtain.activate()
+        backend.escape?()
+        curtain.checkLock(now: now)
+        curtain.noteRemoteKey(now: now.addingTimeInterval(-3))
+        setLocked(false)
+        curtain.checkLock(now: now)
+        XCTAssertTrue(curtain.isActive)
+        curtain.deactivate()
+    }
+
+    func testDisconnectLocksBeforeTheCurtainOpens() {
+        let (curtain, backend, _) = curtainFixture()
+        curtain.activate()
+        curtain.lockThenDeactivate()
+        XCTAssertFalse(curtain.isActive)
+
+        // A Mac that cannot lock must not keep a black screen without a session.
+        let stuck = CurtainManager(backend: backend, lockScreenHandler: { false }, isScreenLocked: { false })
+        stuck.activate()
+        stuck.lockThenDeactivate()
+        XCTAssertFalse(stuck.isActive)
+    }
+
+    func testANewSessionKeepsItsCurtainWhileTheOldOneLocks() {
+        let backend = MockCurtainBackend(displays: [CurtainDisplayDescriptor(
+            displayID: 10, frame: CGRect(x: 0, y: 0, width: 1440, height: 900), isVirtual: false
+        )])
+        var locked = false
+        let curtain = CurtainManager(backend: backend, lockScreenHandler: { true }, isScreenLocked: { locked })
+        curtain.activate()
+        curtain.lockThenDeactivate()
+        curtain.activate()
+        locked = true
+        RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        XCTAssertTrue(curtain.isActive)
+        curtain.deactivate()
+    }
+
+    func testOnlyTheMacsOwnKeyboardCountsAsEscape() throws {
+        let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))
+        event.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+        XCTAssertTrue(AppKitCurtainBackend.isLocalEscape(event))
+        event.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(getpid()))
+        XCTAssertFalse(AppKitCurtainBackend.isLocalEscape(event))
     }
 
     // MARK: - ScreenSharingDetector

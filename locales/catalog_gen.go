@@ -6485,7 +6485,7 @@ func (msgs Messages) MacHostCurtain() string {
 	return Catalog.Format(msgs.locale, "macHostCurtain", nil)
 }
 
-// MacHostCurtainHint says "Cover physical displays with a black curtain during remote sessions while keeping capture clear."
+// MacHostCurtainHint says "During a remote session, the Mac's own displays are black. Esc on its keyboard locks the Mac, for you to sign in there."
 // in the language the app shows.
 //
 // Hint under the Privacy curtain toggle.
@@ -6493,7 +6493,7 @@ func MacHostCurtainHint() string {
 	return i18n.Say(func(l string) string { return In(l).MacHostCurtainHint() })
 }
 
-// MacHostCurtainHint says "Cover physical displays with a black curtain during remote sessions while keeping capture clear."
+// MacHostCurtainHint says "During a remote session, the Mac's own displays are black. Esc on its keyboard locks the Mac, for you to sign in there."
 // in the language of msgs.
 //
 // Hint under the Privacy curtain toggle.
