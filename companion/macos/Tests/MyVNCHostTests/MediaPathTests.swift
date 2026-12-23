@@ -2,6 +2,23 @@ import XCTest
 @testable import MyVNCHostCore
 
 final class MediaPathTests: XCTestCase {
+    func testParityOnlyOnALongWayThatLoses() {
+        var plan = ParityPlan()
+        plan.reported(highest: 200, received: 100) // before the path was up
+        XCTAssertEqual(plan.groups(pieces: 20, roundTrip: 0.1), 0)
+        plan.reported(highest: 1200, received: 1100)
+        XCTAssertEqual(plan.groups(pieces: 20, roundTrip: 0.1), 0)
+        plan.reported(highest: 2200, received: 2095) // 0.5 %
+        XCTAssertEqual(plan.groups(pieces: 20, roundTrip: 0.1), 2)
+        XCTAssertEqual(plan.groups(pieces: 21, roundTrip: 0.1), 3)
+        XCTAssertEqual(plan.groups(pieces: 20, roundTrip: 0.004), 0)
+        plan.reported(highest: 3200, received: 3075) // 2 %
+        XCTAssertEqual(plan.groups(pieces: 1, roundTrip: 0.1), 1)
+        XCTAssertEqual(plan.groups(pieces: 20, roundTrip: 0.1), 4)
+        for i in 1...200 { plan.reported(highest: 3200 + UInt64(i) * 100, received: 3075 + UInt64(i) * 100) }
+        XCTAssertEqual(plan.groups(pieces: 20, roundTrip: 0.1), 0)
+    }
+
     private func report(echo: UInt64 = 0, highest: UInt64 = 0) -> MediaReport {
         var w = ByteWriter()
         w.writeUInt8(MediaWire.status)

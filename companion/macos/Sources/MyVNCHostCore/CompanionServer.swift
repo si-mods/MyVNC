@@ -112,6 +112,7 @@ private final class ClientSession {
     // The UDP path. All but `media`, which stateLock guards, belong to the server queue.
     var wantsUDPMedia = false
     var wantsLinkProbe = false
+    var takesParity = false
     var decodesAAC = false
     var media: MediaSession?
     var mediaOnUDP = false
@@ -835,6 +836,7 @@ public final class CompanionServer {
         session.wantsCursorShape = hello.caps.contains(.cursorShape)
         session.wantsUDPMedia = hello.caps.contains(.udpMedia)
         session.wantsLinkProbe = hello.caps.contains(.linkProbe)
+        session.takesParity = hello.caps.contains(.parity)
         session.decodesAAC = hello.caps.contains(.audioAAC)
 
         if config.codec == .hevc && hello.caps.contains(.hevc) {
@@ -1154,6 +1156,7 @@ public final class CompanionServer {
         guard let media = socket?.makeSession() else { return }
         media.loses = losesDatagram
         media.measuresLink = session.wantsLinkProbe
+        media.takesParity = session.takesParity
         if session.wantsLinkProbe { session.sendGate.awaitBitrate(until: SendGate.now() + 0.6) }
         media.setBitrate(kbps: session.bitrateController.currentBitrateKbps)
         media.onPath = { [weak self, weak session] udp in

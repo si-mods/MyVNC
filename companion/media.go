@@ -5,6 +5,7 @@ package companion
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/subtle"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -30,6 +31,12 @@ import (
 // slowest part of the way spreads them out, which tells its speed before the
 // first picture.
 //
+// When datagrams get lost on a long way, the host adds parity to each item. The
+// pieces are dealt to groups in turn, and a parity datagram is the XOR of one
+// group: it stands in for any single lost piece, without the round trip of
+// asking. The reports carry the number of datagrams received, from which the
+// host knows the loss.
+//
 // Model: specs/tla/MediaPath.tla. Host: MediaPath.swift.
 const (
 	mediaMaxDatagram = 1200 // fits a tunnel of the usual size
@@ -38,6 +45,7 @@ const (
 	mediaMaxPlain    = mediaMaxDatagram - mediaHeaderSize - mediaTagSize
 	mediaPieceHeader = 10
 	mediaMaxPiece    = mediaMaxPlain - mediaPieceHeader
+	mediaParityHead  = 12 // type, stream, number, group, groups, pieces, size of the last piece
 	mediaReportSize  = 26 // without requests
 	mediaAskSize     = 9
 	mediaMaxAsks     = 100
@@ -67,6 +75,7 @@ const (
 	mediaProbe  uint8 = 3
 	mediaStatus uint8 = 4 // client to host
 	mediaTrain  uint8 = 5 // index, count, padding
+	mediaParity uint8 = 6 // the XOR of a group of pieces
 )
 
 const (
@@ -180,6 +189,9 @@ type mediaItem struct {
 	noticed  time.Time // when a gap was first seen, zero for none
 	asked    time.Time // last request for what is missing
 	answered bool      // the round trip of that request is known
+	// Parity, once some has come: one for each group, and the size of the last piece.
+	parity       [][]byte
+	groups, last int
 }
 
 func (it *mediaItem) complete() bool { return it.pieces != nil && it.have == len(it.pieces) }
@@ -260,6 +272,9 @@ func (r *mediaReceiver) recount() {
 			for _, p := range it.pieces {
 				r.held += len(p)
 			}
+			for _, p := range it.parity {
+				r.held += len(p)
+			}
 		}
 	}
 }
@@ -285,14 +300,7 @@ func (r *mediaReceiver) piece(now time.Time, b []byte) {
 	if s == nil || number < s.next || index >= count || r.held+len(data) > mediaMaxHeld {
 		return
 	}
-	it := s.items[number]
-	if it == nil {
-		it = &mediaItem{}
-		s.items[number] = it
-	}
-	if it.pieces == nil {
-		it.pieces, it.highest = make([][]byte, count), -1
-	}
+	it := s.item(number, count)
 	s.tip = max(s.tip, number)
 	if number > 0 {
 		s.ended = max(s.ended, number-1)
@@ -304,17 +312,96 @@ func (r *mediaReceiver) piece(now time.Time, b []byte) {
 		it.answered = true
 		r.rtt = min(max((r.rtt*3+now.Sub(it.asked))/4, 5*time.Millisecond), time.Second)
 	}
-	it.pieces[index] = append([]byte(nil), data...)
 	it.pieceAt = now
-	it.have++
 	it.highest = max(it.highest, index)
-	r.held += len(data)
-	if index == 0 && b[0] == streamVideo && len(data) > 10 {
-		it.key = data[10]&VideoFlagKeyframe != 0
+	r.store(b[0], it, index, append([]byte(nil), data...))
+	if it.groups > 0 {
+		r.repair(b[0], it, index%it.groups)
 	}
 	if it.complete() {
 		r.deliver(now)
 	}
+}
+
+func (r *mediaReceiver) store(stream uint8, it *mediaItem, index int, data []byte) {
+	it.pieces[index] = data
+	it.have++
+	r.held += len(data)
+	if index == 0 && stream == streamVideo && len(data) > 10 {
+		it.key = data[10]&VideoFlagKeyframe != 0
+	}
+}
+
+// item returns the item with room for count pieces.
+func (s *mediaStream) item(number uint32, count int) *mediaItem {
+	it := s.items[number]
+	if it == nil {
+		it = &mediaItem{}
+		s.items[number] = it
+	}
+	if it.pieces == nil {
+		it.pieces, it.highest = make([][]byte, count), -1
+	}
+	return it
+}
+
+// parity takes a mediaParity datagram without its type.
+func (r *mediaReceiver) parity(now time.Time, b []byte) {
+	if len(b) < mediaParityHead-1 {
+		return
+	}
+	s := r.stream(b[0])
+	number := binary.BigEndian.Uint32(b[1:])
+	group, groups := int(b[5]), int(b[6])
+	count, last := int(binary.BigEndian.Uint16(b[7:])), int(binary.BigEndian.Uint16(b[9:]))
+	data := b[mediaParityHead-1:]
+	if s == nil || number < s.next || group >= groups || groups > count || last > len(data) || r.held+len(data) > mediaMaxHeld {
+		return
+	}
+	it := s.item(number, count)
+	s.tip = max(s.tip, number)
+	if len(it.pieces) != count || it.groups != 0 && it.groups != groups || it.complete() {
+		return
+	}
+	if it.parity == nil {
+		it.parity, it.groups, it.last = make([][]byte, groups), groups, last
+	}
+	if it.parity[group] != nil {
+		return
+	}
+	it.parity[group] = append([]byte(nil), data...)
+	it.pieceAt = now
+	r.held += len(data)
+	r.repair(b[0], it, group)
+	if it.complete() {
+		r.deliver(now)
+	}
+}
+
+// repair fills the only gap in a group.
+func (r *mediaReceiver) repair(stream uint8, it *mediaItem, group int) {
+	p, gap := it.parity[group], -1
+	for i := group; i < len(it.pieces); i += it.groups {
+		if it.pieces[i] == nil {
+			if gap >= 0 {
+				return
+			}
+			gap = i
+		}
+	}
+	if p == nil || gap < 0 {
+		return
+	}
+	data := append([]byte(nil), p...)
+	for i := group; i < len(it.pieces); i += it.groups {
+		if i != gap {
+			subtle.XORBytes(data, data, it.pieces[i]) // the shorter one's length
+		}
+	}
+	if gap == len(it.pieces)-1 {
+		data = data[:it.last]
+	}
+	r.store(stream, it, gap, data)
 }
 
 // tips takes a mediaTip datagram without its type.
@@ -584,6 +671,8 @@ func (l *mediaLink) handle(now time.Time, counter uint64, b []byte) {
 	switch b[0] {
 	case mediaPiece:
 		c.rx.piece(now, b[1:])
+	case mediaParity:
+		c.rx.parity(now, b[1:])
 	case mediaTip:
 		c.rx.tips(b[1:])
 	case mediaProbe:
@@ -616,6 +705,7 @@ func (l *mediaLink) report(asks []mediaAsk) {
 		b = binary.BigEndian.AppendUint16(b, a.first)
 		b = binary.BigEndian.AppendUint16(b, a.count)
 	}
+	b = binary.BigEndian.AppendUint64(b, l.received.Load()) // hosts before parity ignore it
 	l.sendMu.Lock()
 	defer l.sendMu.Unlock()
 	_, _ = l.conn.Write(l.out.seal(b))

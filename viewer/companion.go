@@ -24,7 +24,8 @@ const defaultCompanionCaps = companion.CapH264 |
 	companion.CapClipboard |
 	companion.CapCursorShape |
 	companion.CapUDPMedia |
-	companion.CapLinkProbe
+	companion.CapLinkProbe |
+	companion.CapParity
 
 // decodes444 reports whether a GPU decodes HEVC 4:4:4 in mode m. In software it
 // is too slow for a desktop's size and frame rate.

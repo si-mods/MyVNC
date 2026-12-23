@@ -84,6 +84,7 @@ const (
 	CapUDPMedia        Caps = 1 << 16 // pictures and sound can travel over encrypted UDP, see media.go
 	CapLinkProbe       Caps = 1 << 17 // viewer measures the link from a train of datagrams, see media.go
 	CapAudioAAC        Caps = 1 << 18 // viewer decodes AudioAAC, which the host sends over a slow link
+	CapParity          Caps = 1 << 19 // viewer repairs losses from parity datagrams, see media.go
 )
 
 // LockBlocked reports a host that is locked and cannot serve its lock screen.
