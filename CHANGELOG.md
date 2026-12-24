@@ -3,6 +3,14 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## Unreleased
+
+- Esc and signing in at the Mac now also brings back the Dock, the menu bar and your windows to the Mac's own display. Before, only the privacy curtain went away, and they stayed on the remote session's display. The session goes on; "Gather windows" on the viewer takes them again. Update MyVNC on the Mac.
+- MDP recovers within a second when a link suddenly gets much slower, for example on a mobile network. Before, the picture could freeze for 6 to 10 seconds. Update MyVNC on both computers.
+- MDP stays smooth on a link that loses up to 10% of the data at random: about 45 pictures a second instead of 13. MyVNC now tells such loss from a full link. Update MyVNC on both computers.
+- Where UDP is blocked, the first MDP picture on a 1 Mbit/s link takes about 2 seconds instead of 7. Update MyVNC on both computers.
+- Fixed: on a narrow link the Mac could hold small pictures back for up to 0.1 s although there was room, and the viewer then lowered the quality for nothing. Update MyVNC on the Mac.
+
 ## 0.10.11
 
 - MDP is much smoother over a VPN or another long way that loses data. The Mac then adds a little repair data (10 to 20%), so the picture and sound no longer wait for each lost packet to be sent again. It switches itself on and off by what it measures; a local network is not affected. Update MyVNC on both computers.

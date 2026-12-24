@@ -130,9 +130,36 @@ final class SendGateTests: XCTestCase {
         gate.setBitrate(kbps: 4_000) // 70 kB in the 140 ms an answer may take
         XCTAssertTrue(gate.admitPicture(at: 101))
         let large = gate.pictureSent(bytes: 200_000, at: 101)
-        XCTAssertFalse(gate.admitPicture(at: 101.01))
-        gate.answered(large, at: 101.05)
+        // Small ones may follow a large picture, another large one ends that.
+        XCTAssertFalse(gate.admitPicture(at: 101.01)) // too soon
         XCTAssertTrue(gate.admitPicture(at: 101.05))
+        _ = gate.pictureSent(bytes: 10_000, at: 101.05)
+        XCTAssertTrue(gate.admitPicture(at: 101.1))
+        _ = gate.pictureSent(bytes: 140_000, at: 101.1)
+        XCTAssertFalse(gate.admitPicture(at: 101.15))
+        gate.answered(large, at: 101.42)
+        XCTAssertFalse(gate.admitPicture(at: 102))
+    }
+
+    func testDroppedPictureFreesItsPlace() {
+        let gate = gate()
+        for _ in 0..<SendGate.initialWindow { XCTAssertTrue(gate.admitPicture(at: 101)) }
+        XCTAssertFalse(gate.admitPicture(at: 101))
+        gate.pictureDropped()
+        XCTAssertTrue(gate.admitPicture(at: 101))
+    }
+
+    func testClosedGateTellsWhatTheLinkCarries() {
+        let gate = gate()
+        XCTAssertTrue(gate.admitPicture(at: 101))
+        let first = gate.pictureSent(bytes: 1_000, at: 101)
+        XCTAssertFalse(gate.admitPicture(at: 101.2))
+        XCTAssertNil(gate.recentWay(at: 101.2))
+        gate.arrived(bytes: 125_000)
+        gate.answered(first, at: 101.7)
+        XCTAssertTrue(gate.admitPicture(at: 101.7))
+        XCTAssertEqual(Double(gate.recentWay(at: 101.7) ?? 0), 2000, accuracy: 1)
+        XCTAssertNil(gate.recentWay(at: 104))
     }
 
     func testBudgetShrinksPicturesWhileManyAreSkipped() {

@@ -79,6 +79,46 @@ final class MediaPathTests: XCTestCase {
         XCTAssertEqual(now - 1, 0.095, accuracy: 0.01)
     }
 
+    func testPacerFollowsAWayThatBecameSlower() throws {
+        var pacer = MediaPacer()
+        pacer.setBitrate(kbps: 20_000) // 10 MB/s
+        pacer.reported(highest: 1000, received: 1000, at: 1)
+        pacer.reported(highest: 2000, received: 1900, at: 1.125) // a lossy radio link
+        XCTAssertNil(pacer.limit)
+        pacer.reported(highest: 2100, received: 1940, at: 1.25)
+        let first = try XCTUnwrap(pacer.limit)
+        XCTAssertEqual(first, 40 * 1200 / 0.125 * 0.9, accuracy: 1)
+        XCTAssertTrue(pacer.collapsed)
+        // Not all at once: the way may not have been full.
+        pacer.reported(highest: 2200, received: 1945, at: 1.375)
+        XCTAssertEqual(try XCTUnwrap(pacer.limit), first / 2, accuracy: 1)
+        // Without loss it rises, faster when it is used.
+        pacer.reported(highest: 2240, received: 1985, at: 1.5)
+        XCTAssertEqual(try XCTUnwrap(pacer.limit), first / 2 * 1.08, accuracy: 1)
+        pacer.forgetLimit()
+        XCTAssertFalse(pacer.collapsed)
+    }
+
+    func testPacerKeepsToTheLimit() {
+        var pacer = MediaPacer()
+        pacer.setBitrate(kbps: 20_000)
+        pacer.reported(highest: 1000, received: 1000, at: 1)
+        pacer.reported(highest: 1100, received: 1040, at: 1.125) // 345.6 kB/s
+        var now = 1.125, sent = 0
+        while sent < 345_600 {
+            if pacer.take(1200, at: now) { sent += 1200 } else { now += 0.001 }
+        }
+        XCTAssertEqual(now - 1.125, 1, accuracy: 0.05)
+    }
+
+    func testPiecesAreChargedWithTheirSize() {
+        for bytes in [1, 700, MediaWire.maxPiece, 5000] {
+            let item = MediaSession.Item(payload: Data(count: bytes), at: 0, since: 0)
+            XCTAssertEqual((0..<item.count).map { item.size($0) }.reduce(0, +), bytes)
+            XCTAssertEqual((0..<item.count).map { item.piece($0).count }, (0..<item.count).map { item.size($0) })
+        }
+    }
+
     func testSealedDatagramOpensOnlyUnchanged() throws {
         let key = Data((0..<32).map { UInt8($0) })
         var out = MediaSeal(key: key, session: 5)

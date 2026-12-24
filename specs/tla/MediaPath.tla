@@ -9,6 +9,10 @@
    counts as arrived. The client decodes in
    order, and asks for a keyframe when it cannot go on.
 
+   On a way that became slower the host discards what waits to be sent, and
+   sends nothing more over UDP before a keyframe. It may ignore a request for
+   one soon after another; the client asks again.
+
    Epochs number the paths. The code has none: a Switch gives the number of the
    next picture instead, and numbers never repeat. The model passes without
    comparing epochs too.                                                      *)
@@ -27,13 +31,14 @@ VARIABLES
   udp,      \* datagram pictures that can still arrive: <<epoch, number>>
   alive,    \* UDP works
   want,     \* a keyframe is asked for
+  skip,     \* pictures were discarded: only a keyframe goes over UDP
   cpath, cepoch, \* what the client was told
   got,      \* UDP pictures received and not yet decoded
   last,     \* last picture decoded, 0 for none
   needKey,  \* the client can only go on with a keyframe
   faults
 
-vars == <<pics, screen, path, epoch, tcp, udp, alive, want, cpath, cepoch,
+vars == <<pics, screen, path, epoch, tcp, udp, alive, want, skip, cpath, cepoch,
           got, last, needKey, faults>>
 
 Pic(n)   == [kind |-> "pic", n |-> n, epoch |-> epoch]
@@ -42,7 +47,7 @@ Mark(e)  == [kind |-> "switch", n |-> 0, epoch |-> e]
 Init ==
   /\ pics = <<[c |-> 0, key |-> TRUE]>> /\ screen = 0
   /\ path = "tcp" /\ epoch = 0 /\ tcp = <<Pic(1)>> /\ udp = {} /\ alive \in BOOLEAN
-  /\ want = FALSE /\ cpath = "tcp" /\ cepoch = 0 /\ got = {}
+  /\ want = FALSE /\ skip = FALSE /\ cpath = "tcp" /\ cepoch = 0 /\ got = {}
   /\ last = 0 /\ needKey = TRUE /\ faults = 0
 
 (* Encodes and sends on the current path. *)
@@ -51,23 +56,23 @@ Send(c, key) ==
   /\ pics' = Append(pics, [c |-> c, key |-> key])
   /\ IF path = "tcp"
        THEN tcp' = Append(tcp, Pic(n)) /\ UNCHANGED udp
-       ELSE udp' = udp \cup {<<epoch, n>>} /\ UNCHANGED tcp
+       ELSE udp' = (IF skip /\ ~key THEN udp ELSE udp \cup {<<epoch, n>>}) /\ UNCHANGED tcp
 
 Change ==
   /\ screen < MaxNew /\ screen' = screen + 1
   /\ Send(screen + 1, FALSE)
-  /\ UNCHANGED <<path, epoch, alive, want, cpath, cepoch, got, last, needKey, faults>>
+  /\ UNCHANGED <<skip, path, epoch, alive, want, cpath, cepoch, got, last, needKey, faults>>
 
 (* A still screen is encoded again. *)
 Keyframe ==
-  /\ want /\ want' = FALSE
+  /\ want /\ want' = FALSE /\ skip' = FALSE
   /\ Send(screen, TRUE)
   /\ UNCHANGED <<screen, path, epoch, alive, cpath, cepoch, got, last, needKey, faults>>
 
 (* A probe came back: UDP works in both directions. *)
 Up ==
   /\ path = "tcp" /\ alive /\ epoch < 2 * MaxUp
-  /\ path' = "udp" /\ epoch' = epoch + 1
+  /\ path' = "udp" /\ epoch' = epoch + 1 /\ skip' = FALSE
   /\ tcp' = Append(tcp, Mark(epoch + 1))
   /\ UNCHANGED <<pics, screen, udp, alive, want, cpath, cepoch, got, last, needKey, faults>>
 
@@ -76,32 +81,40 @@ Up ==
 Down ==
   /\ path = "udp" /\ (~alive \/ faults < MaxFaults)
   /\ faults' = IF alive THEN faults + 1 ELSE faults
-  /\ path' = "tcp" /\ epoch' = epoch + 1
-  /\ tcp' = Append(tcp, Mark(epoch + 1)) /\ want' = TRUE
+  /\ path' = "tcp" /\ epoch' = epoch + 1 /\ skip' = FALSE
+  /\ tcp' = Append(tcp, Mark(epoch + 1)) /\ want' \in {want, TRUE}
   /\ UNCHANGED <<pics, screen, udp, alive, cpath, cepoch, got, last, needKey>>
 
 Fail ==
   /\ alive /\ faults < MaxFaults
   /\ faults' = faults + 1 /\ alive' = FALSE
-  /\ UNCHANGED <<pics, screen, path, epoch, tcp, udp, want, cpath, cepoch, got, last, needKey>>
+  /\ UNCHANGED <<skip, pics, screen, path, epoch, tcp, udp, want, cpath, cepoch, got, last, needKey>>
 
 Recover ==
   /\ ~alive /\ path = "tcp" /\ epoch < 2 * MaxUp
   /\ alive' = TRUE
-  /\ UNCHANGED <<pics, screen, path, epoch, tcp, udp, want, cpath, cepoch, got, last, needKey, faults>>
+  /\ UNCHANGED <<skip, pics, screen, path, epoch, tcp, udp, want, cpath, cepoch, got, last, needKey, faults>>
 
 (* The host forgets a picture that did not arrive. *)
 Forget(d) ==
   /\ faults < MaxFaults /\ faults' = faults + 1
   /\ udp' = udp \ {d}
-  /\ UNCHANGED <<pics, screen, path, epoch, tcp, alive, want, cpath, cepoch, got, last, needKey>>
+  /\ UNCHANGED <<skip, pics, screen, path, epoch, tcp, alive, want, cpath, cepoch, got, last, needKey>>
+
+(* The way became slower. Everything on it is discarded, a keyframe included. *)
+Shed ==
+  /\ path = "udp" /\ faults < MaxFaults /\ faults' = faults + 1
+  /\ \E d \in udp : d[1] = epoch
+  /\ udp' = {d \in udp : d[1] # epoch}
+  /\ skip' = TRUE /\ want' \in {want, TRUE}
+  /\ UNCHANGED <<pics, screen, path, epoch, tcp, alive, cpath, cepoch, got, last, needKey>>
 
 (* Datagrams can come before the switch, or long after the next. *)
 Arrive(d) ==
   /\ alive
   /\ udp' = udp \ {d}
   /\ got' = IF d[1] < cepoch THEN got ELSE got \cup {d}
-  /\ UNCHANGED <<pics, screen, path, epoch, tcp, alive, want, cpath, cepoch, last, needKey, faults>>
+  /\ UNCHANGED <<skip, pics, screen, path, epoch, tcp, alive, want, cpath, cepoch, last, needKey, faults>>
 
 ReadTCP ==
   /\ tcp # <<>> /\ tcp' = Tail(tcp)
@@ -116,7 +129,7 @@ ReadTCP ==
                  THEN UNCHANGED <<last, needKey>>
                  ELSE last' = m.n /\ needKey' = FALSE
             /\ UNCHANGED <<cpath, cepoch, got>>
-  /\ UNCHANGED <<pics, screen, path, epoch, udp, alive, want, faults>>
+  /\ UNCHANGED <<skip, pics, screen, path, epoch, udp, alive, want, faults>>
 
 (* The next picture, or a keyframe that makes those before it needless. *)
 Decode(d) ==
@@ -125,7 +138,7 @@ Decode(d) ==
   /\ pics[d[2]].key \/ (~needKey /\ d[2] = last + 1)
   /\ last' = d[2] /\ needKey' = FALSE
   /\ got' = {x \in got : x[2] > d[2]}
-  /\ UNCHANGED <<pics, screen, path, epoch, tcp, udp, alive, want, cpath, cepoch, faults>>
+  /\ UNCHANGED <<skip, pics, screen, path, epoch, tcp, udp, alive, want, cpath, cepoch, faults>>
 
 (* The client has waited for long, and no keyframe is on its way. *)
 KeyComing ==
@@ -137,9 +150,9 @@ Stuck ==
 Ask ==
   /\ Stuck /\ tcp = <<>> /\ ~want /\ ~KeyComing
   /\ want' = TRUE
-  /\ UNCHANGED <<pics, screen, path, epoch, tcp, udp, alive, cpath, cepoch, got, last, needKey, faults>>
+  /\ UNCHANGED <<skip, pics, screen, path, epoch, tcp, udp, alive, cpath, cepoch, got, last, needKey, faults>>
 
-Next == Change \/ Keyframe \/ Up \/ Down \/ Fail \/ Recover \/ ReadTCP \/ Ask
+Next == Change \/ Shed \/ Keyframe \/ Up \/ Down \/ Fail \/ Recover \/ ReadTCP \/ Ask
         \/ (\E d \in udp : Forget(d) \/ Arrive(d)) \/ (\E d \in got : Decode(d))
 
 Fairness ==

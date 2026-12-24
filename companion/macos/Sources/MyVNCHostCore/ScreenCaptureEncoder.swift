@@ -210,11 +210,18 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
     private var sessionFresh = true
     /// The keyframe that `keyframeLimited` is about has been encoded.
     private var keyframeDone = false
+    /// The encoder's last answer was a picture, and not that it dropped one.
+    private var pictureCameOut = false
+    /// A picture was not sent, so those after it are of no use until `startOver`.
+    private var discarding = false
     private var isStopping = false
     private var generation: UInt64 = 0
     private var sessionGeneration: UInt64 = 0
 
     public var onVideoFrame: ((VideoFrame) -> Void)?
+    /// A picture went to the encoder and none came back: it drops some to keep
+    /// the bitrate. Called on its thread.
+    var onPictureDropped: (() -> Void)?
     public var onAudioFrame: ((AudioFrame) -> Void)?
     public var onStreamError: ((Error) -> Void)?
     public var onFrameActivity: ((Bool) -> Void)?
@@ -232,9 +239,13 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
 
     // Capture queue only.
     private var keyframeLimited = false
+    private var limitedKbps = 0
+    private var startedOverAt = -TimeInterval.infinity
+    private var congested = false
     private var hold = PictureHold<CMSampleBuffer>()
     private var budget = PictureBudget()
     private var holdPollScheduled = false
+    private var dropRetryScheduled = false
     private var refiner = StillRefiner()
     private var refineToken = 0
     private var lastPicture: CVImageBuffer?
@@ -573,6 +584,14 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
                 self.lock.unlock()
                 return
             }
+            // Only the first picture of a session keeps to a limit for sure.
+            let narrow = min(self.scaledBitrateLocked, self.recentWay?() ?? .max) < Self.narrowKbps
+            if narrow, !self.sessionFresh, self.compressionSession != nil {
+                self.lock.unlock()
+                // One that was just sent is still on its way. The viewer asks again.
+                if !self.startedOverLately { self.startOverNow() }
+                return
+            }
             self.forceNextKeyframe = true
             self.lock.unlock()
             // A still screen gives no new picture to carry it.
@@ -861,24 +880,78 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
     }
 
-    /// Replaces the session and encodes the last picture again, as a keyframe.
+    /// What the link carries while it is short of room, in kbit/s, or nil.
+    var recentWay: (() -> Int?)?
+    /// Whether pictures were held for long until now.
+    var wasHeldLong: (() -> Bool)?
+
+    /// Limits the size of every picture, and not only of keyframes.
+    func setCongested(_ on: Bool) {
+        captureQueue.async { [weak self] in self?.congested = on }
+    }
+
+    /// Starts over with a small keyframe, when the pictures sent so far will not
+    /// arrive in time. A session that is kept would spend what it saved while
+    /// pictures were held on the next one, which then takes seconds.
+    func startOver() {
+        captureQueue.async { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            guard self.compressionSession != nil, !self.isStopping else {
+                self.lock.unlock()
+                return
+            }
+            self.lock.unlock()
+            self.startOverNow()
+        }
+    }
+
+    /// Capture queue only.
+    private func startOverNow() {
+        lock.lock()
+        recovery.restart()
+        lock.unlock()
+        budget = PictureBudget()
+        startedOverAt = SendGate.now()
+        replaceSession()
+    }
+
+    private var startedOverLately: Bool { SendGate.now() - startedOverAt < 1 }
+
+    /// Whether a picture would take so long that a new keyframe is there sooner.
+    /// Nothing limits the size of a picture for sure but not to send it. A
+    /// keyframe always goes, so this ends.
+    private func isTooLarge(_ bytes: Int) -> Bool {
+        guard bytes > Self.smallKeyframe, let way = recentWay?(), way < Self.narrowKbps else { return false }
+        return Double(bytes) > Double(way) * 125 * 0.8
+    }
+
+    /// More than a keyframe with a limit takes.
+    private static let smallKeyframe = 200_000
+
+    /// Goes on with a new session after a failure.
     private func restartSession() {
-        let now = SendGate.now()
         lock.lock()
         let silent = recovery.isWaiting
-        let mode = recovery.restart(at: now)
-        let myGen = generation
+        let mode = recovery.restart(at: SendGate.now())
         lock.unlock()
         onLog?((silent ? "Video encoder stopped answering; " : "")
             + (mode == .hardware ? "starting the hardware encoder" : "using the software encoder"))
+        replaceSession()
+    }
 
+    /// Replaces the session and encodes the newest picture, as a keyframe.
+    private func replaceSession() {
+        lock.lock()
+        let myGen = generation
+        lock.unlock()
         let new: VTCompressionSession
         do {
             new = try openSession()
         } catch {
             onLog?("Video encoder: \(error)")
             lock.lock()
-            recovery.failed(at: now)
+            recovery.failed(at: SendGate.now())
             lock.unlock()
             scheduleRecoveryCheck()
             return
@@ -891,6 +964,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             sessionGeneration = myGen
             forceNextKeyframe = true
             refining = false
+            discarding = false
         }
         lock.unlock()
         // Waiting for a stuck session could take the capture queue with it. The
@@ -900,7 +974,10 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
                 withExtendedLifetime(self) { VTCompressionSessionInvalidate(unused) }
             }
         }
-        if current, let lastPicture {
+        guard current else { return }
+        if let held = hold.poll(open: true) {
+            encodeVideoSampleBuffer(held)
+        } else if let lastPicture {
             encode(lastPicture, pts: CMClockGetTime(CMClockGetHostTimeClock()), duration: .invalid)
         }
     }
@@ -1031,6 +1108,10 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         lastPicture = imageBuffer
         setRefining(false)
+        if wasHeldLong?() == true, !startedOverLately, let way = recentWay?(), way < Self.narrowKbps {
+            hold.clear()
+            return startOverNow()
+        }
         encode(
             imageBuffer,
             pts: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
@@ -1040,6 +1121,7 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
 
     /// Capture queue only.
     private func encode(_ imageBuffer: CVImageBuffer, pts: CMTime, duration: CMTime) {
+        let way = recentWay?()
         lock.lock()
         guard let session = compressionSession, !isStopping else {
             lock.unlock()
@@ -1047,17 +1129,19 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         }
         let wantKeyframe = forceNextKeyframe
         forceNextKeyframe = false
-        let kbps = scaledBitrateLocked
-        let limits = (wantKeyframe || sessionFresh) && kbps < Self.narrowKbps
+        let kbps = min(scaledBitrateLocked, way ?? .max)
+        let limits = (wantKeyframe || sessionFresh || congested) && kbps < Self.narrowKbps
+        let fresh = sessionFresh
         let unlimits = keyframeLimited && !limits && (keyframeDone || sessionFresh)
         sessionFresh = false
-        if limits { keyframeDone = false }
+        if limits, wantKeyframe || fresh { keyframeDone = false }
         recovery.submitted(at: SendGate.now())
         let epoch = recovery.epoch
         lock.unlock()
 
-        if limits || unlimits {
+        if unlimits || limits && (fresh || !keyframeLimited || limitedKbps != kbps) {
             keyframeLimited = limits
+            limitedKbps = kbps
             limitRate(of: session, kbps: limits ? kbps : nil)
         }
 
@@ -1100,8 +1184,32 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         let encoder = Unmanaged<ScreenCaptureEncoder>.fromOpaque(refcon).takeUnretainedValue()
         let accepted = encoder.accepts(status: status, epoch: Int(bitPattern: frameRefcon))
         encoder.captureQueue.async { [weak encoder] in encoder?.pollHold() }
-        guard accepted, let sampleBuffer else { return }
+        encoder.lock.lock()
+        encoder.pictureCameOut = accepted && sampleBuffer != nil
+        encoder.lock.unlock()
+        guard accepted, let sampleBuffer else {
+            encoder.onPictureDropped?()
+            encoder.captureQueue.async { [weak encoder] in encoder?.replaceDropped() }
+            return
+        }
         encoder.handleEncodedSampleBuffer(sampleBuffer)
+    }
+
+    /// The encoder dropped a picture. If it was the newest, and the screen has
+    /// stopped, no other would show what is on it now.
+    private func replaceDropped() {
+        guard !dropRetryScheduled else { return }
+        dropRetryScheduled = true
+        captureQueue.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
+            guard let self else { return }
+            self.dropRetryScheduled = false
+            self.lock.lock()
+            let busy = self.recovery.isWaiting || self.pictureCameOut
+            self.lock.unlock()
+            guard !busy, self.hold.held == nil, let picture = self.lastPicture else { return }
+            guard self.canEncode() else { return self.replaceDropped() }
+            self.encode(picture, pts: CMClockGetTime(CMClockGetHostTimeClock()), duration: .invalid)
+        }
     }
 
     /// Records the encoder's answer; whether it is a picture to send.
@@ -1119,8 +1227,13 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
         let stopping = isStopping
         let currentCodec = codec
         let currentChroma = chroma
+        let discards = discarding
         lock.unlock()
         guard !stopping else { return }
+        guard !discards else {
+            onPictureDropped?()
+            return
+        }
 
         guard CMSampleBufferDataIsReady(sampleBuffer),
               let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
@@ -1148,6 +1261,15 @@ public final class ScreenCaptureEncoder: NSObject, SCStreamOutput, SCStreamDeleg
             lock.lock()
             keyframeDone = true
             lock.unlock()
+        }
+
+        if !isKeyframe, isTooLarge(CMBlockBufferGetDataLength(dataBuffer)) {
+            lock.lock()
+            discarding = true
+            lock.unlock()
+            onPictureDropped?()
+            startOver()
+            return
         }
 
         let (parameterSets, nalLengthSize) = extractParameterSets(formatDesc: formatDesc, codec: currentCodec)

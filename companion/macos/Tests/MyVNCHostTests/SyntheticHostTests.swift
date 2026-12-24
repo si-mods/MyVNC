@@ -11,7 +11,9 @@ import XCTest
 /// the share of datagrams to lose in percent, MYVNC_TEST_UDP_KBPS a rate above
 /// which they are lost, and MYVNC_TEST_UDP_DEAD=5-9 the seconds of a session in
 /// which all are. MYVNC_TEST_STILL=1 refines the picture in each pause.
-/// MYVNC_TEST_TEXT=1 scrolls a page of text up and down.
+/// MYVNC_TEST_TEXT=1 scrolls a page of text up and down. MYVNC_TEST_NO_PAUSE=1
+/// moves all the time. MYVNC_TEST_TRACE=1 prints each picture.
+/// MYVNC_TEST_OFFER_PORT is the UDP port of a simulated link on the same Mac.
 final class SyntheticHostTests: XCTestCase {
     func testServeSyntheticHost() throws {
         let env = ProcessInfo.processInfo.environment
@@ -31,7 +33,12 @@ final class SyntheticHostTests: XCTestCase {
             enableAdaptiveFPS: false
         ))
         server.screenLockedProvider = { false }
+        if env["MYVNC_TEST_TRACE"] == "1" {
+            let start = SendGate.now()
+            server.onLog = { print(String(format: "TRACE log %.2f ", SendGate.now() - start) + $0) }
+        }
         server.enableCapturePipeline = false
+        server.offeredMediaPort = env["MYVNC_TEST_OFFER_PORT"].flatMap(UInt16.init)
         let loss = env["MYVNC_TEST_UDP_LOSS"].flatMap(Double.init) ?? 0
         let kbps = env["MYVNC_TEST_UDP_KBPS"].flatMap(Double.init) ?? 0
         let dead = (env["MYVNC_TEST_UDP_DEAD"] ?? "").split(separator: "-").compactMap { Double($0) }
@@ -65,6 +72,7 @@ final class SyntheticHostTests: XCTestCase {
             if active !== encoder {
                 encoder = active
                 if env["MYVNC_TEST_NO_GATE"] == "1" { active.admitsPicture = nil }
+                if env["MYVNC_TEST_TRACE"] == "1" { Self.trace(active) }
                 try active.startWithoutCapture()
             }
             tick += 1
@@ -72,10 +80,29 @@ final class SyntheticHostTests: XCTestCase {
             // Motion for five seconds, then a pause of one: still pictures are not
             // captured. It goes on where it stopped, away from the jump at the end
             // of the pictures.
-            if tick % 370 < 310, let sample = Self.sample(pictures[text ? 59 - abs(59 - moved % 118) : moved % 60]) {
+            if tick % 370 < 310 || env["MYVNC_TEST_NO_PAUSE"] == "1", let sample = Self.sample(pictures[text ? 59 - abs(59 - moved % 118) : moved % 60]) {
                 moved += 1
                 active.feed(sample)
             }
+        }
+    }
+
+    /// Prints each picture the encoder gives, and the time the gate was closed.
+    private static func trace(_ encoder: ScreenCaptureEncoder) {
+        let start = SendGate.now()
+        let send = encoder.onVideoFrame, admits = encoder.admitsPicture
+        var closed: TimeInterval?
+        encoder.admitsPicture = {
+            let open = admits?() ?? true, now = SendGate.now()
+            if open, let since = closed, now - since > 0.2 {
+                print(String(format: "TRACE %.2f gate was closed %.2f s", now - start, now - since))
+            }
+            closed = open ? nil : closed ?? now
+            return open
+        }
+        encoder.onVideoFrame = { frame in
+            print(String(format: "TRACE %.2f %@ %d kB", SendGate.now() - start, frame.isKeyframe ? "KEY" : "pic", frame.bitstream.count / 1000))
+            send?(frame)
         }
     }
 

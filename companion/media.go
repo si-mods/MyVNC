@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -603,6 +604,54 @@ func (t *linkTrain) rate(now time.Time) int {
 		return 0
 	}
 	return int(float64(t.bytes) * 8 / 1000 / max(t.last.Sub(t.first), 100*time.Microsecond).Seconds())
+}
+
+// timedReader notes when the parts of a message arrive.
+type timedReader struct {
+	r     io.Reader
+	on    bool
+	n     int
+	marks []timedMark
+}
+
+type timedMark struct {
+	n  int // bytes until then
+	at time.Time
+}
+
+const timedMin = 32 << 10 // bytes; less says nothing
+
+func (t *timedReader) start() { t.n, t.marks = 0, t.marks[:0] }
+
+func (t *timedReader) Read(b []byte) (int, error) {
+	n, err := t.r.Read(b)
+	if t.on {
+		t.n += n
+		t.marks = append(t.marks, timedMark{t.n, time.Now()})
+	}
+	return n, err
+}
+
+// rate returns the speed of the last message in kbit/s, 0 if unknown. TCP starts
+// slowly and waits a round trip between bursts, so the fastest quarter counts,
+// without the first.
+func (t *timedReader) rate() int {
+	if t.n < timedMin {
+		return 0
+	}
+	best, from, quarter := 0.0, timedMark{}, 1
+	for _, m := range t.marks {
+		if m.n < quarter*t.n/4 {
+			continue
+		}
+		if quarter > 1 {
+			took := max(m.at.Sub(from.at), 100*time.Microsecond)
+			best = max(best, float64(m.n-from.n)*8/1000/took.Seconds())
+		}
+		from = m
+		quarter = m.n*4/t.n + 1
+	}
+	return int(best)
 }
 
 // openMedia answers the host's offer. A failure leaves everything on TCP.

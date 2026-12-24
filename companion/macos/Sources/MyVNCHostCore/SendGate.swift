@@ -23,15 +23,32 @@ final class SendGate: @unchecked Sendable {
     /// Half the life of the round-trip baseline, which follows a changed path.
     static let baselineLife: TimeInterval = 30
     static let audioPingInterval: TimeInterval = 0.1
+    /// A gate closed for longer than this and a round trip had a busy link
+    /// behind it, which tells the link's speed.
+    static let busyLimit: TimeInterval = 0.15
+    static let wayLife: TimeInterval = 2
+    /// Closed for this long by a link that carries less than half of the bitrate,
+    /// the screen has moved far: start with a new keyframe.
+    static let longClosed: TimeInterval = 0.5
     static let initialWindow = 8
+    /// A picture that takes the link longer than this is large. Others may follow
+    /// it at once: if they waited, the screen would move so far meanwhile that the
+    /// next picture is as large again, and so on.
+    static let largeSending: TimeInterval = 0.1
+    static let windowAfterLarge = 32
+    static let intervalAfterLarge: TimeInterval = 0.04
+    static let longestSending: TimeInterval = 2
     static let maxWindow = 128 // pictures: a second at 120 Hz
-    /// The encoder may drop a picture without a word; forget it after this long.
+    /// A picture that neither came out of the encoder nor was dropped by it is
+    /// forgotten after this long.
     static let encodeLimit: TimeInterval = 1
 
     private struct Sent {
         let id: UInt64
         let at: TimeInterval
         let bytes: Int // 0 unless a picture
+        /// Time the link needs for it and those before it, at the bitrate.
+        let sending: TimeInterval
 
         var isPicture: Bool { bytes > 0 }
     }
@@ -49,6 +66,13 @@ final class SendGate: @unchecked Sendable {
     private var previousBaseline: TimeInterval?
     private var baselineAt: TimeInterval = 0
     private var lastSentAt = -TimeInterval.infinity
+    private var linkFree: TimeInterval = 0 // when all that was sent has left
+    private var closedSince: TimeInterval?
+    private var closedKbps = 0 // the bitrate at that time
+    private var bytesSinceClosed = 0 // answered
+    private var arrivedSinceClosed = 0
+    private var way: (kbps: Int, until: TimeInterval)?
+    private var wasClosedLong = false
 
     static func now() -> TimeInterval { ProcessInfo.processInfo.systemUptime }
 
@@ -75,21 +99,68 @@ final class SendGate: @unchecked Sendable {
         guard now >= startsAt else { return false }
         encoding.removeAll { now - $0 > Self.encodeLimit }
         if !isOpenLocked(now) {
-            guard encoding.isEmpty, now - lastSentAt >= Self.timeLimit else { return false }
+            guard encoding.isEmpty, now - lastSentAt >= Self.timeLimit else {
+                if closedSince == nil { (closedSince, closedKbps, bytesSinceClosed, arrivedSinceClosed) = (now, kbps, 0, 0) }
+                return false
+            }
         }
+        if let since = closedSince, now - since > usualLocked + Self.busyLimit {
+            way = (max(500, Int(Double(max(bytesSinceClosed, arrivedSinceClosed)) / 125 / (now - since))), now + Self.wayLife)
+            if now - since > usualLocked + Self.longClosed, let way, way.kbps < closedKbps / 2 { wasClosedLong = true }
+        }
+        closedSince = nil
         encoding.append(now)
         return true
     }
 
+    /// What the link carried, in kbit/s, while the gate was closed a moment ago;
+    /// nil when it was not. The encoder spends what it saved in that time on the
+    /// next pictures, and one of them could take seconds.
+    func recentWay(at now: TimeInterval = SendGate.now()) -> Int? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let way, now < way.until else { return nil }
+        return way.kbps
+    }
+
+    /// Whether a link that became slower closed the gate for long before the last
+    /// picture; true once.
+    func takeClosedLong() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        defer { wasClosedLong = false }
+        return wasClosedLong
+    }
+
     private func isOpenLocked(_ now: TimeInterval) -> Bool {
         if silentLocked(now) { return true }
-        if let oldest = unanswered.first, now - oldest.at > usualLocked + Self.videoSlack {
+        if let oldest = unanswered.first, now - oldest.at > usualLocked + oldest.sending + Self.videoSlack {
             shrinkLocked(oldest.id)
             return false
         }
-        let bytes = unanswered.reduce(0) { $0 + $1.bytes }
-        return inFlightLocked < window
-            && Double(bytes) < Double(kbps) * 125 * (usualLocked + Self.videoSlack)
+        let rate = rateLocked(now)
+        let bytes = Double(unanswered.reduce(0) { $0 + $1.bytes })
+        let most = rate * (usualLocked + Self.videoSlack)
+        if let first = unanswered.first(where: { $0.isPicture }), Double(first.bytes) > rate * Self.largeSending {
+            return inFlightLocked < max(window, Self.windowAfterLarge) && bytes - Double(first.bytes) < 2 * most
+                && now - max(lastSentAt, encoding.last ?? 0) >= Self.intervalAfterLarge
+        }
+        return inFlightLocked < window && bytes < most
+    }
+
+    /// Bytes a second that the link should carry.
+    private func rateLocked(_ now: TimeInterval) -> Double {
+        var kbps = kbps
+        if let way, now < way.until { kbps = min(kbps, way.kbps) }
+        return Double(max(kbps, 1)) * 125
+    }
+
+    /// The encoder dropped a picture. Until the gate knows, it would wait for it
+    /// and, with a small window, admit no other.
+    func pictureDropped() {
+        lock.lock()
+        if !encoding.isEmpty { encoding.removeFirst() }
+        lock.unlock()
     }
 
     /// Records a picture handed to the connection; returns the ping to send after it.
@@ -123,14 +194,33 @@ final class SendGate: @unchecked Sendable {
         return recordLocked(now)
     }
 
+    /// Data has arrived, whole pictures or not. Only UDP tells.
+    func arrived(bytes: Int) {
+        lock.lock()
+        arrivedSinceClosed += bytes
+        lock.unlock()
+    }
+
+    /// Forgets the pictures on their way: they were discarded.
+    func forgetPictures() {
+        lock.lock()
+        unanswered.removeAll { $0.isPicture }
+        linkFree = 0
+        closedSince = nil
+        lock.unlock()
+    }
+
     /// Records the client's answer, which covers every earlier ping too.
     func answered(_ id: UInt64, at now: TimeInterval = SendGate.now()) {
         lock.lock()
         defer { lock.unlock() }
         guard let index = unanswered.firstIndex(where: { $0.id == id }) else { return }
         let roundTrip = max(0, now - unanswered[index].at)
+        let sending = unanswered[index].sending
         let wasInFlight = inFlightLocked
+        bytesSinceClosed += unanswered[...index].reduce(0) { $0 + $1.bytes }
         unanswered.removeFirst(index + 1)
+        if unanswered.isEmpty { linkFree = now }
         hasAnswer = true
         if baseline != nil, now - baselineAt >= Self.baselineLife {
             previousBaseline = baseline
@@ -142,7 +232,7 @@ final class SendGate: @unchecked Sendable {
             baseline = roundTrip
             baselineAt = now
         }
-        let extra = roundTrip - usualLocked
+        let extra = roundTrip - usualLocked - sending
         if extra > Self.videoSlack {
             shrinkLocked(id)
         } else if extra <= Self.videoSlack / 2, wasInFlight * 2 >= window {
@@ -175,10 +265,11 @@ final class SendGate: @unchecked Sendable {
         let id = nextID
         nextID += 1
         if bytes > 0 { lastSentAt = now }
+        linkFree = min(max(linkFree, now) + Double(bytes) / rateLocked(now), now + Self.longestSending)
         // A client that never answers must not grow the list. The first entry
         // stays: it tells how long the client has been silent.
         if !hasAnswer, unanswered.count >= 256 { unanswered.remove(at: 1) }
-        unanswered.append(Sent(id: id, at: now, bytes: bytes))
+        unanswered.append(Sent(id: id, at: now, bytes: bytes, sending: linkFree - now))
         return id
     }
 }
