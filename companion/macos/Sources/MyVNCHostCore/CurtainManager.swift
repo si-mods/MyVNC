@@ -292,6 +292,9 @@ public final class CurtainManager {
     /// A sign-in this soon after a key of the remote user is theirs.
     static let remoteSignIn: TimeInterval = 10
     private var remoteKeyAt = Date.distantPast
+    /// Somebody signed in at the Mac, and the curtain is gone while the session
+    /// goes on. Called on the main queue.
+    var onOpened: (() -> Void)?
 
     /// Records that the remote user pressed a key.
     public func noteRemoteKey(now: Date = Date()) {
@@ -492,6 +495,7 @@ public final class CurtainManager {
         lock.unlock()
         if signedIn, !remote {
             deactivate()
+            onOpened?()
         }
     }
 

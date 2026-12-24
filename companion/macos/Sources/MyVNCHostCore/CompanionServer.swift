@@ -215,6 +215,22 @@ public final class CompanionServer {
         self.pairingManager = pairingManager ?? PairingManager(persistentToken: config.token)
         displayManager.onLog = { [weak self] in self?.log($0) }
         displayManager.modeHelper = config.displayModeHelper
+        curtainManager.onOpened = { [weak self] in
+            self?.queue.async { self?.giveBackDesktop() }
+        }
+    }
+
+    /// Somebody at the Mac took over: their windows, the Menu Bar and the Dock
+    /// must not stay on a display that they cannot see. The session goes on.
+    private func giveBackDesktop() {
+        stateLock.lock()
+        let active = activeSession != nil
+        stateLock.unlock()
+        // The curtain is up again when another session began in the meantime.
+        guard active, displayManager.isVirtual, !curtainManager.isActive else { return }
+        // First, as the places were saved with the virtual display as the main one.
+        if windowGatherer.hasSavedFrames { _ = windowGatherer.restore() }
+        displayManager.yieldMain()
     }
 
     deinit {
@@ -999,6 +1015,7 @@ public final class CompanionServer {
         startMedia(for: session)
 
         let req = session.requestedGeometry
+        displayManager.claimMain()
         let displayResult = displayManager.configure(
             logicalW: req.logicalW,
             logicalH: req.logicalH,
@@ -1334,7 +1351,7 @@ public final class CompanionServer {
                     session.streamRecoveryAttempts = 0
                     stateLock.unlock()
                     log("Capture started: \(width)x\(height)@\(fps)Hz (virtual=\(isVirtual))")
-                    if isVirtual && !windowGatherer.hasSavedFrames {
+                    if isVirtual, !windowGatherer.hasSavedFrames, !displayManager.hasYieldedMain {
                         queue.asyncAfter(deadline: .now() + .milliseconds(300)) { [weak self, weak session] in
                             guard let self, let session, self.isSessionAuthenticated(session) else { return }
                             let gathered = self.windowGatherer.gather(
@@ -1384,6 +1401,7 @@ public final class CompanionServer {
         if req.restore {
             result = windowGatherer.restore()
         } else {
+            displayManager.claimMain() // the viewer wants the desktop back
             result = windowGatherer.gather(
                 targetDisplayID: displayManager.activeDisplayID,
                 isVirtualDisplay: displayManager.isVirtual

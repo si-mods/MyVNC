@@ -429,6 +429,17 @@ final class MyVNCHostTests: XCTestCase {
         XCTAssertEqual(origins[2]?.y, 0)
     }
 
+    func testRestoredLayoutKeepsTheVirtualDisplayBeside() {
+        let origins = VirtualDisplayManager.restoredOrigins(
+            main: 1,
+            others: [(id: 1, origin: .zero, width: 1470), (id: 2, origin: CGPoint(x: -2560, y: -300), width: 2560),
+                     (id: 3, origin: CGPoint(x: 1470, y: 40), width: 1920)],
+            mainWidth: 1470,
+            virtualID: 72
+        )
+        XCTAssertEqual(origins, [1: .zero, 2: CGPoint(x: -2560, y: -300), 3: CGPoint(x: 1470, y: 40), 72: CGPoint(x: 3390, y: 0)])
+    }
+
     /// Creates a real virtual display, so it runs only on request:
     /// MYVNC_TEST_VIRTUAL_DISPLAY=1 swift test
     func testVirtualDisplayBecomesMainAndRestores() throws {
@@ -446,6 +457,15 @@ final class MyVNCHostTests: XCTestCase {
             XCTAssertEqual(CGDisplayBounds(made.displayID).origin, .zero)
             let resized = manager.configure(logicalW: 1600, logicalH: 900, scaleMilli: 1000, refreshHz: 60)
             XCTAssertEqual(CGMainDisplayID(), resized.displayID)
+            // Somebody at the Mac takes over, and the session goes on.
+            manager.yieldMain()
+            XCTAssertEqual(CGMainDisplayID(), before)
+            XCTAssertEqual(CGDisplayBounds(resized.displayID).width, 1600)
+            let later = manager.configure(logicalW: 1280, logicalH: 800, scaleMilli: 1000, refreshHz: 60)
+            XCTAssertTrue(later.isVirtual)
+            XCTAssertEqual(CGMainDisplayID(), before)
+            manager.claimMain()
+            XCTAssertEqual(CGMainDisplayID(), later.displayID)
             manager.teardown()
             Thread.sleep(forTimeInterval: 0.5)
             XCTAssertEqual(CGMainDisplayID(), before)
