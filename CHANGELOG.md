@@ -3,7 +3,7 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
-## Unreleased
+## 0.10.12
 
 - Esc and signing in at the Mac now also brings back the Dock, the menu bar and your windows to the Mac's own display. Before, only the privacy curtain went away, and they stayed on the remote session's display. The session goes on; "Gather windows" on the viewer takes them again. Update MyVNC on the Mac.
 - MDP recovers within a second when a link suddenly gets much slower, for example on a mobile network. Before, the picture could freeze for 6 to 10 seconds. Update MyVNC on both computers.
