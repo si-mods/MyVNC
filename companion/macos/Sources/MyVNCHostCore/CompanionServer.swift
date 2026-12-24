@@ -97,6 +97,11 @@ private final class ClientSession {
     var pendingPipelineOp: PipelineOp?
     var pipelineTask: Task<Void, Never>?
     var bitrateController = BitrateController()
+    /// What the way carries while it is overloaded, or until it is measured.
+    var wayKbps: Int?
+    var awaitsRate = false // wayKbps is only a careful start
+    var firstPicturePing: UInt64?
+    var bitrateKbps: Int { min(bitrateController.currentBitrateKbps, wayKbps ?? .max) }
     let sendGate = SendGate()
     var lastCongestionLog = -TimeInterval.infinity // capture queue only
     var pacer: AdaptiveFramePacer?
@@ -148,6 +153,8 @@ public final class CompanionServer {
     private var mediaSocket: MediaSocket?
     /// Tests: whether to lose a datagram.
     var losesDatagram: (() -> Bool)?
+    /// Tests: the UDP port to offer, of a slow link in front of this host.
+    var offeredMediaPort: UInt16?
     private var activeSession: ClientSession?
     private var pendingSession: ClientSession?
     private var keychainTimer: DispatchSourceTimer?
@@ -767,7 +774,9 @@ public final class CompanionServer {
                 send(Pong(timestampNs: ping.timestampNs), on: session)
 
             case .pong:
-                session.sendGate.answered(try Pong.decodePayload(frame.payload).timestampNs)
+                let ping = try Pong.decodePayload(frame.payload).timestampNs
+                session.sendGate.answered(ping)
+                if let first = session.firstPicturePing, ping >= first { scheduleEndOfCarefulStart(of: session) }
 
             case .configureDisplay:
                 guard state == .authenticated else { return }
@@ -821,13 +830,10 @@ public final class CompanionServer {
             case .feedback:
                 guard state == .authenticated else { return }
                 let fb = try Feedback.decodePayload(frame.payload)
-                let oldBitrate = session.bitrateController.currentBitrateKbps
-                let newBitrate = session.bitrateController.apply(feedback: fb)
-                session.sendGate.setBitrate(kbps: newBitrate)
-                if newBitrate != oldBitrate {
-                    session.media?.setBitrate(kbps: newBitrate)
-                    getEncoder(for: session)?.updateBitrate(kbps: newBitrate)
-                }
+                let oldBitrate = session.bitrateKbps
+                session.media?.setBitrate(kbps: session.bitrateController.apply(feedback: fb))
+                endCarefulStart(of: session)
+                applyBitrate(for: session, from: oldBitrate)
 
             case .welcome, .authResult, .videoFrame, .audioFrame, .sessionTakenOver, .displayChanged, .gatherResult, .cursorShape,
                  .mediaOffer, .mediaSwitch:
@@ -1051,7 +1057,7 @@ public final class CompanionServer {
             width: displayResult.geometry.pixelWidth,
             height: displayResult.geometry.pixelHeight,
             fps: displayResult.geometry.refreshHz,
-            bitrateKbps: session.bitrateController.currentBitrateKbps,
+            bitrateKbps: session.bitrateKbps,
             captureAudio: config.enableAudio,
             showsCursor: !sendsCursor
         )
@@ -1074,13 +1080,18 @@ public final class CompanionServer {
             }
             return open
         }
+        encoder.recentWay = { [weak session] in session?.sendGate.recentWay() }
+        encoder.wasHeldLong = { [weak session] in session?.sendGate.takeClosedLong() ?? false }
+        encoder.onPictureDropped = { [weak session] in session?.sendGate.pictureDropped() }
         encoder.onVideoFrame = { [weak self, weak session] videoFrame in
             guard let self, let session else { return }
             self.queue.async {
                 guard self.isSessionAuthenticated(session) else { return }
                 if self.sendOverUDP(videoFrame, session: session) { return }
                 self.send(videoFrame, on: session)
-                self.send(Ping(timestampNs: session.sendGate.pictureSent(bytes: videoFrame.bitstream.count)), on: session)
+                let ping = session.sendGate.pictureSent(bytes: videoFrame.bitstream.count)
+                if session.firstPicturePing == nil { session.firstPicturePing = ping }
+                self.send(Ping(timestampNs: ping), on: session)
             }
         }
         encoder.onAudioFrame = { [weak self, weak session] audioFrame in
@@ -1174,7 +1185,12 @@ public final class CompanionServer {
         media.loses = losesDatagram
         media.measuresLink = session.wantsLinkProbe
         media.takesParity = session.takesParity
-        if session.wantsLinkProbe { session.sendGate.awaitBitrate(until: SendGate.now() + 0.6) }
+        if session.wantsLinkProbe {
+            // Without UDP the client times the first picture instead, which must be
+            // small for that: the way may carry very little.
+            (session.awaitsRate, session.wayKbps) = (true, Self.carefulKbps)
+            session.sendGate.awaitBitrate(until: SendGate.now() + 0.6)
+        }
         media.setBitrate(kbps: session.bitrateController.currentBitrateKbps)
         media.onPath = { [weak self, weak session] udp in
             self?.queue.async {
@@ -1182,9 +1198,31 @@ public final class CompanionServer {
                 self.changePath(udp: udp, session: session)
             }
         }
+        media.onLimit = { [weak self, weak session] kbps in
+            self?.queue.async {
+                guard let self, let session, self.isSessionAuthenticated(session) else { return }
+                let oldBitrate = session.bitrateKbps
+                session.awaitsRate = false
+                session.wayKbps = kbps.map { $0 * 4 / 5 }
+                self.applyBitrate(for: session, from: oldBitrate)
+                self.getEncoder(for: session)?.setCongested(kbps != nil)
+            }
+        }
+        media.onArrived = { [weak session] in session?.sendGate.arrived(bytes: $0) }
+        media.onShed = { [weak self, weak session] in
+            self?.queue.async {
+                guard let self, let session, self.isSessionAuthenticated(session) else { return }
+                session.videoPings = []
+                session.sendGate.forgetPictures()
+                self.log("Link became slower: starting over at \(session.bitrateKbps) kbit/s")
+                self.getEncoder(for: session)?.startOver()
+            }
+        }
         media.onVideoDone = { [weak self, weak session] number in
             self?.queue.async {
-                guard let session, let last = session.videoPings.lastIndex(where: { $0.number <= number }) else { return }
+                guard let self, let session else { return }
+                self.scheduleEndOfCarefulStart(of: session)
+                guard let last = session.videoPings.lastIndex(where: { $0.number <= number }) else { return }
                 session.sendGate.answered(session.videoPings[last].ping)
                 session.videoPings.removeFirst(last + 1)
             }
@@ -1194,7 +1232,35 @@ public final class CompanionServer {
         if !closing { session.media = media }
         stateLock.unlock()
         guard !closing else { return media.close() }
-        send(media.offer, on: session)
+        var offer = media.offer
+        if let offeredMediaPort { offer.port = offeredMediaPort }
+        send(offer, on: session)
+    }
+
+    /// The bitrate of the first picture while nothing is known of the way.
+    private static let carefulKbps = 1500
+
+    /// The first picture has arrived. A client that can time it says so in a
+    /// moment; without that the usual bitrate follows.
+    private func scheduleEndOfCarefulStart(of session: ClientSession) {
+        guard session.awaitsRate else { return }
+        queue.asyncAfter(deadline: .now() + 0.2) { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.endCarefulStart(of: session)
+        }
+    }
+
+    private func endCarefulStart(of session: ClientSession) {
+        guard session.awaitsRate else { return }
+        let oldBitrate = session.bitrateKbps
+        (session.awaitsRate, session.wayKbps) = (false, nil)
+        applyBitrate(for: session, from: oldBitrate)
+    }
+
+    private func applyBitrate(for session: ClientSession, from old: Int) {
+        let kbps = session.bitrateKbps
+        session.sendGate.setBitrate(kbps: kbps)
+        if kbps != old { getEncoder(for: session)?.updateBitrate(kbps: kbps) }
     }
 
     private func closeMedia(of session: ClientSession) {
@@ -1211,6 +1277,12 @@ public final class CompanionServer {
         session.mediaOnUDP = udp
         session.videoPings = []
         log("Pictures and sound over \(udp ? "UDP" : "TCP")")
+        if !session.awaitsRate, session.wayKbps != nil {
+            let oldBitrate = session.bitrateKbps
+            session.wayKbps = nil // a limit of the way before
+            applyBitrate(for: session, from: oldBitrate)
+            getEncoder(for: session)?.setCongested(false)
+        }
         send(MediaSwitch(udp: udp, nextVideo: session.lastVideoNumber + 1, nextAudio: session.lastAudioNumber + 1), on: session)
         if !udp {
             // Pictures lost on the way leave a gap. The ping's answer clears the
@@ -1224,7 +1296,7 @@ public final class CompanionServer {
         guard session.mediaOnUDP, let media = session.media, let payload = try? frame.encodePayload() else { return false }
         session.lastVideoNumber += 1
         session.videoPings.append((session.lastVideoNumber, session.sendGate.pictureSent(bytes: payload.count)))
-        media.sendVideo(payload, number: session.lastVideoNumber)
+        media.sendVideo(payload, number: session.lastVideoNumber, key: frame.isKeyframe)
         return true
     }
 

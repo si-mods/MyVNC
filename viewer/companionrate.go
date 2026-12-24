@@ -13,17 +13,21 @@ const (
 	compRateMin    = 500   // the host's floor
 	compRateMax    = 40000 // the host's ceiling
 	compRateEvery  = 500 * time.Millisecond
-	compRateIdle   = time.Second           // a longer gap between pictures starts a new window
-	compRateHigh   = 80 * time.Millisecond // standing delay that means congestion
-	compRateLow    = 30 * time.Millisecond // standing delay that allows an increase
-	compRateSteady = 10 * time.Millisecond // smallest change that a growing queue shows
-	compRateQuiet  = 2 * time.Second       // without congestion before an increase
-	compRateFrames = 3                     // pictures that make a window conclusive
-	compRateStuck  = 4                     // cuts without effect before the path itself counts as slower
-	compRateDrain  = 20 * time.Millisecond // a queue this much shorter than a window ago is draining
-	compRateBase   = 30 * time.Second      // half the life of the delay baseline
-	compRateLossy  = 80                    // per mille lost that means congestion; Wi-Fi loses less
-	compRateClean  = 20                    // per mille lost that allows an increase
+	compRateIdle   = time.Second            // a longer gap between pictures starts a new window
+	compRateHigh   = 80 * time.Millisecond  // standing delay that means congestion
+	compRateLow    = 30 * time.Millisecond  // standing delay that allows an increase
+	compRateSteady = 10 * time.Millisecond  // smallest change that a growing queue shows
+	compRateQuiet  = 2 * time.Second        // without congestion before an increase
+	compRateFrames = 3                      // pictures that make a window conclusive
+	compRateStuck  = 4                      // cuts without effect before the path itself counts as slower
+	compRateDrain  = 20 * time.Millisecond  // a queue this much shorter than a window ago is draining
+	compRateBase   = 30 * time.Second       // half the life of the delay baseline
+	compRateLossy  = 80                     // per mille lost that means congestion; Wi-Fi loses less
+	compRateHeavy  = 150                    // per mille lost that is never taken as usual
+	compRateClean  = 20                     // per mille lost that allows an increase
+	compRateBusy   = 200 * time.Millisecond // of work that tells what the link carries
+	compRateProof  = 10 * time.Second       // without congestion before a try past the measured speed
+	compRateTries  = 5                      // failed tries that make that wait longer
 )
 
 // companionRate turns the arrival of pictures into a target bitrate. One
@@ -44,7 +48,12 @@ type companionRate struct {
 	congested, stuckCuts int           // congested windows and cuts in a row
 	lastStanding         time.Duration
 	lastCut, quietFrom   time.Time // last cut, last sign of congestion
+	began                time.Time // first picture
 	loss                 int       // datagrams lost in the window, per mille
+	cutLoss              int       // loss that led to the last cut for loss, 0 if none did
+	usual                int       // loss that sending less does not change
+	peak                 int       // target before the last run of cuts
+	tries                int       // tries past the link's measured speed that ended in a cut
 }
 
 func newCompanionRate(maxKbps int) *companionRate {
@@ -78,6 +87,9 @@ func (r *companionRate) observe(now time.Time, pts time.Duration, n int) bool {
 	queued := delay - r.baseline()
 	// After a gap, a late picture was long on the way; any other comes from a
 	// screen that was still.
+	if r.began.IsZero() {
+		r.began = now
+	}
 	if r.lastAt.IsZero() || gap > compRateIdle && queued < compRateHigh {
 		r.winAt, r.bytes, r.frames, r.busy = now, 0, 0, 0
 		gap = 0
@@ -125,16 +137,39 @@ func (r *companionRate) step(now time.Time, dt time.Duration) {
 	r.lastStanding = standing
 	delivered := int(float64(r.bytes) * 8 / 1000 / dt.Seconds())
 	before := r.target
-	if r.loss >= compRateLossy && standing < compRateHigh {
+	// What arrived while the link was busy is what it carries. Far below that, a
+	// cut does not empty the queue sooner, and the encoder skips pictures.
+	carries := int(float64(r.bytes) * 8 / 1000 / max(r.busy, time.Millisecond).Seconds())
+	floor := compRateMin
+	if r.busy >= compRateBusy {
+		floor = max(floor, min(before, carries*6/10))
+	}
+	if r.loss*2 < r.usual {
+		r.usual = 0
+	}
+	if r.loss >= max(compRateLossy, r.usual*2) && standing < compRateHigh {
 		if now.Sub(r.lastCut) >= 2*compRateEvery { // the last cut shows by then
-			r.target = max(min(r.target, max(delivered, r.target/2))*85/100, compRateMin)
+			if r.cutLoss > 0 && r.loss <= compRateHeavy && r.loss*3 >= r.cutLoss*2 && standing < compRateLow {
+				// Sending less did not help, and no queue grows: the way loses
+				// that much of anything.
+				r.usual, r.cutLoss = r.loss, 0
+				r.target, r.lastCut = max(r.peak*85/100, r.target), now
+				return
+			}
+			r.cutLoss = r.loss
+			r.cutting(now)
+			r.target = max(min(r.target, max(delivered, r.target/2))*85/100, floor)
 			r.lastCut = now
 		}
 		r.quietFrom = now
 		return
 	}
+	// The link carries more than the target: a large picture caused the delay,
+	// which the host sends at a pace not far above the target. The queue empties
+	// without a cut, and lower targets would make such delays longer.
+	roomy := r.busy >= compRateBusy && carries*5 > r.target*6
 	switch {
-	case standing >= compRateHigh:
+	case standing >= compRateHigh && !roomy:
 		r.congested++
 		if r.frames < compRateFrames && r.congested < 2 {
 			return // one late picture proves nothing
@@ -159,29 +194,50 @@ func (r *companionRate) step(now time.Time, dt time.Duration) {
 			r.stuckCuts = 0
 			return
 		}
-		// What arrived while the link was busy is what it carries: go below it, by more for a
-		// longer queue, to drain it in about two seconds.
+		// Go below what it carries, by more for a longer queue, to drain it in about two
+		// seconds.
 		keep := 100 - min(max(int(standing*100/(2*time.Second)), 15), 50)
-		carries := int(float64(r.bytes) * 8 / 1000 / max(r.busy, time.Millisecond).Seconds())
-		r.target = max(min(r.target, carries)*keep/100, r.target/4, compRateMin)
+		r.cutting(now)
+		r.target = max(min(r.target, carries)*keep/100, r.target/4, floor)
 		r.lastCut, r.quietFrom = now, now
-	case standing > compRateLow && (change >= compRateSteady || change <= -compRateSteady):
+	case standing > compRateLow && !roomy && (change >= compRateSteady || change <= -compRateSteady):
 		r.congested = 0
 	default:
 		r.congested, r.stuckCuts = 0, 0
 		// A steady delay under compRateHigh is the encoder's: a queue would grow.
 		// Increase only on demand: a still screen says nothing about the link.
-		if now.Sub(r.quietFrom) >= compRateQuiet && r.loss <= compRateClean && delivered*10 >= r.target*7 {
+		if now.Sub(r.quietFrom) >= compRateQuiet && r.loss <= max(compRateClean, r.usual*3/2) && delivered*10 >= r.target*7 {
+			r.cutLoss = 0
 			if r.lastCut.IsZero() {
 				r.target = min(r.target*108/100+100, r.max)
+			} else if r.target < r.peak/2 { // far from it: the link may have recovered
+				r.target = min(r.target*115/100+25, r.max)
 			} else { // the limit is known to be near: approach it slowly
 				r.target = min(r.target*104/100+25, r.max)
 			}
+			if roomy {
+				r.target = max(min(r.target, carries*5/6), before)
+			}
 			if r.link > 0 {
 				// The queue shows an excess only once a large picture comes, and
-				// then all at once. Go past the measured speed with proof only.
-				r.target = max(min(r.target, max(r.link*9/10, delivered*108/100)), before)
+				// then all at once. Go past the measured speed with proof only, and
+				// seldom: a link that is full loses the pictures that follow.
+				most := r.link * 9 / 10
+				if min(now.Sub(r.quietFrom), now.Sub(r.began)) >= compRateProof<<r.tries {
+					most = max(most, delivered*108/100)
+				}
+				r.target = max(min(r.target, most), before)
 			}
+		}
+	}
+}
+
+// cutting notes the target before a run of cuts.
+func (r *companionRate) cutting(now time.Time) {
+	if now.Sub(r.lastCut) > 5*time.Second {
+		r.peak = r.target
+		if r.link > 0 && r.target > r.link*9/10 {
+			r.tries = min(r.tries+1, compRateTries)
 		}
 	}
 }

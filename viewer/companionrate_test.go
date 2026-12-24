@@ -135,6 +135,74 @@ func TestCompanionRateStaysBelowTheMeasuredLink(t *testing.T) {
 	}
 }
 
+// A way that loses the same share of anything is not made better by sending less.
+func TestCompanionRateKeepsUpWithRandomLoss(t *testing.T) {
+	l := newSimLink(100_000, 20*time.Millisecond, 0)
+	l.r.loss = 100
+	l.run(20*time.Second, 1)
+	if l.r.target < 8000 {
+		t.Errorf("target %d with 10%% random loss", l.r.target)
+	}
+}
+
+// Datagrams that a full link drops end once less is sent.
+func TestCompanionRateGivesWayToAFullLink(t *testing.T) {
+	const kbps = 3000
+	l := newSimLink(100_000, 20*time.Millisecond, 0)
+	for range 60 {
+		l.r.loss = int(max(0, l.host-kbps) / l.host * 1000)
+		l.run(500*time.Millisecond, 1)
+	}
+	if l.host > kbps*1.2 || l.host < kbps*0.5 {
+		t.Errorf("%v kbit/s on a link of %d", l.host, kbps)
+	}
+}
+
+// Past the measured speed only after a while, and less often after each failure.
+func TestCompanionRateSeldomTriesPastTheMeasuredLink(t *testing.T) {
+	l := newSimLink(2000, 20*time.Millisecond, 0)
+	l.r.measured(2000)
+	l.host = float64(l.r.target)
+	l.run(9*time.Second, 1)
+	if l.r.target > 1800 {
+		t.Errorf("target %d after 9 s on a link of 2000", l.r.target)
+	}
+	l.r.tries = 2
+	l.r.quietFrom = l.now
+	l.run(30*time.Second, 1)
+	if l.r.target > 1800 {
+		t.Errorf("target %d 30 s after two failed tries", l.r.target)
+	}
+}
+
+// arrive records pictures of n bytes, one each 50 ms for d, all delayed by queued.
+func arrive(r *companionRate, now time.Time, d, queued time.Duration, n int) time.Time {
+	for end := now.Add(d); now.Before(end); now = now.Add(50 * time.Millisecond) {
+		r.observe(now, time.Duration(now.UnixNano())-queued, n)
+	}
+	return now
+}
+
+func TestCompanionRateKeepsWhatTheLinkCarries(t *testing.T) {
+	start := time.Unix(1_800_000_000, 0)
+
+	// 1500 kbit/s arrive for a target of 1000: the queue is the Mac's own.
+	r := newCompanionRate(1000)
+	now := arrive(r, start, time.Second, 0, 1000)
+	arrive(r, now, 5*time.Second, 120*time.Millisecond, 9375)
+	if r.target != 1000 {
+		t.Errorf("target %d while more than it arrives", r.target)
+	}
+
+	// A long queue on a link of 1000: go below it, not far below.
+	r = newCompanionRate(2000)
+	now = arrive(r, start, time.Second, 0, 1000)
+	arrive(r, now, 1100*time.Millisecond, 1500*time.Millisecond, 6250)
+	if r.target < 600 || r.target >= 1000 {
+		t.Errorf("target %d on a link of 1000", r.target)
+	}
+}
+
 func TestCompanionRateHoldsWithoutDemand(t *testing.T) {
 	l := newSimLink(100_000, 5*time.Millisecond, 0)
 	l.run(20*time.Second, 0.1)

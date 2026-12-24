@@ -137,6 +137,25 @@ func TestSyntheticHost(t *testing.T) {
 		}
 		still, stills = 0, nil
 	}
+	// For a host that never pauses: every gap is one the user sees.
+	var frozen, longest time.Duration
+	all, bytes := []time.Duration{}, 0
+	for i, a := range got {
+		all = append(all, a.delay-base)
+		bytes += a.bytes
+		next := 20 * time.Second
+		if i+1 < len(got) {
+			next = got[i+1].at
+		}
+		if gap := next - a.at; gap > 200*time.Millisecond {
+			frozen += gap
+			longest = max(longest, gap)
+		}
+	}
+	slices.Sort(all)
+	span := (20*time.Second - got[0].at).Seconds()
+	t.Logf("SUMMARY first %d ms, %.0f fps, frozen %d ms (longest %d), delay p50 %d p95 %d ms, %.0f kbit/s, target %d", got[0].at.Milliseconds(),
+		float64(len(got))/span, frozen.Milliseconds(), longest.Milliseconds(), all[len(all)/2].Milliseconds(), all[len(all)*95/100].Milliseconds(), float64(bytes)*8/1000/span, got[len(got)-1].target)
 	for sec := range 20 {
 		var delays []time.Duration
 		bytes, target, udp := 0, 0, 0

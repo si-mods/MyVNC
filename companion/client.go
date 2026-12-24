@@ -88,8 +88,9 @@ type Options struct {
 	DialContext       func(ctx context.Context, network, addr string) (net.Conn, error)
 	VerifyCertificate func(certs []*x509.Certificate, verr error) error
 	OnPhase           func(string)
-	// OnLinkRate gets the speed of the link in kbit/s, once, if CapLinkProbe is
-	// set and the host measures it. Not at the same time as OnVideoFrame.
+	// OnLinkRate gets the speed of the link in kbit/s if CapLinkProbe is set:
+	// from the host's datagrams, or without them from the first picture. Not at
+	// the same time as OnVideoFrame.
 	OnLinkRate func(kbps int)
 }
 
@@ -131,6 +132,7 @@ type Client struct {
 	mediaMu sync.Mutex // also held while a picture or sound is handed over
 	rx      *mediaReceiver
 	onRate  func(kbps int)
+	timed   timedReader               // the first picture on TCP, when no train told the speed
 	media   *mediaLink                // nil without UDP
 	link    atomic.Pointer[mediaLink] // media, for readers without the lock
 	onUDP   atomic.Bool
@@ -381,6 +383,7 @@ func Dial(ctx context.Context, addr string, opt Options, h Handler) (*Client, er
 		onRate:       opt.OnLinkRate,
 	}
 	c.rx = newMediaReceiver(c.videoPayload, c.audioPayload)
+	c.timed = timedReader{r: br, on: opt.OnLinkRate != nil && opt.Caps&CapLinkProbe != 0}
 	return c, nil
 }
 
@@ -417,7 +420,8 @@ func (c *Client) Run() error {
 	}()
 
 	for {
-		frame, err := ReadFrame(c.br)
+		c.timed.start()
+		frame, err := ReadFrame(&c.timed)
 		if err != nil {
 			if c.closed.Load() {
 				return nil
@@ -499,6 +503,13 @@ func (c *Client) dispatch(frame Frame) error {
 		defer c.mediaMu.Unlock()
 		if c.rx.acceptTCP(vf.Keyframe()) && c.h != nil {
 			c.h.OnVideoFrame(vf)
+		}
+		if c.timed.on {
+			c.timed.on = false
+			if kbps := c.timed.rate(); kbps > 0 && (c.media == nil || !c.media.train.told) {
+				c.log.Info("companion: link timed with the first picture", "kbps", kbps)
+				c.onRate(kbps)
+			}
 		}
 	case MsgAudioFrame:
 		af, err := UnmarshalAudioFrame(frame.Payload)

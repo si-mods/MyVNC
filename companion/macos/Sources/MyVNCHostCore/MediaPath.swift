@@ -11,6 +11,7 @@ enum MediaWire {
     static let maxPlain = maxDatagram - headerSize - tagSize
     static let pieceHeader = 10
     static let maxPiece = maxPlain - pieceHeader
+    static let overhead = maxDatagram - maxPiece
 
     static let piece: UInt8 = 1
     static let tip: UInt8 = 2
@@ -171,10 +172,57 @@ struct MediaPath {
 struct MediaPacer {
     static let burst: TimeInterval = 0.004
     static let minBurst = 24_000.0
+    static let window: TimeInterval = 0.1
+    static let overload = 0.25 // share lost that no radio link loses for long
+    static let collapse = 0.4 // share lost that proves it without a queue
+    static let minLimit = 40_000.0
 
     private var bytesPerSecond = 6_000_000.0
     private var tokens = MediaPacer.minBurst
     private var at: TimeInterval = 0
+
+    /// What the way carries, while it loses much of what is sent. Nil without a limit.
+    private(set) var limit: Double?
+    private var lastLimit = 0.0
+    private var limitedAt = -TimeInterval.infinity
+    private var highest: UInt64 = 0, received: UInt64 = 0
+    private var reportedAt: TimeInterval = 0
+    private var waited = false // since then: without it the way could carry more
+
+    /// A link that became slower loses most of what comes at the old pace, the
+    /// repeated datagrams included. Go down to what arrives at once; the client
+    /// can tell the new bitrate only after whole pictures.
+    ///
+    /// `late`: a picture is overdue, so the way was busy even if the pacer was not.
+    mutating func reported(highest: UInt64, received: UInt64, late: Bool = false, at now: TimeInterval) {
+        guard now - reportedAt >= Self.window, highest >= self.highest + 40, received >= self.received else { return }
+        let sent = Double(highest - self.highest), got = min(sent, Double(received - self.received))
+        let time = now - reportedAt
+        let first = self.highest == 0, full = waited || late || sent - got > sent * Self.collapse
+        waited = false
+        (self.highest, self.received, reportedAt) = (highest, received, now)
+        if first || time > 1 { return }
+        if sent - got > sent * Self.overload {
+            guard full else { return }
+            // The way was not full all the time, so this can be far too low. A
+            // way that did get that slow is followed a step at a time.
+            let least = now - limitedAt < 5 ? lastLimit / 2 : 0
+            let new = max(got * Double(MediaWire.maxDatagram) / time * 0.9, least, Self.minLimit)
+            (limit, lastLimit, limitedAt) = (new, new, now)
+        } else if let limit, sent - got < sent * 0.05 {
+            // Without use there is no loss either, which proves little.
+            let used = got * Double(MediaWire.maxDatagram) / time > limit * 0.6
+            let next = limit * (used ? 1.08 : 1.01)
+            self.limit = next > bytesPerSecond ? nil : next
+            (lastLimit, limitedAt) = (limit, now)
+        }
+    }
+
+    mutating func forgetLimit() { limit = nil }
+
+    /// The way carries far less than what was meant for it. On one that is only
+    /// narrow, a new keyframe costs more than the pictures it replaces.
+    var collapsed: Bool { limit.map { $0 < bytesPerSecond / 2 } ?? false }
 
     /// Pictures differ in size, so the pace is well above the video bitrate. On a
     /// narrow link the bitrate is close to what it carries, and a faster pace
@@ -184,9 +232,13 @@ struct MediaPacer {
     }
 
     mutating func take(_ bytes: Int, at now: TimeInterval) -> Bool {
-        tokens = min(tokens + max(0, now - at) * bytesPerSecond, max(Self.minBurst, bytesPerSecond * Self.burst))
+        let rate = min(bytesPerSecond, limit ?? .infinity)
+        tokens = min(tokens + max(0, now - at) * rate, limit == nil ? max(Self.minBurst, rate * Self.burst) : 4800)
         at = now
-        guard tokens > 0 else { return false }
+        guard tokens > 0 else {
+            waited = true
+            return false
+        }
         tokens -= Double(bytes)
         return true
     }
@@ -229,6 +281,9 @@ final class MediaSession {
     /// Items are kept this long after they were last sent, to be sent again.
     static let keep: TimeInterval = 1.5
     static let beat: TimeInterval = 0.05
+    /// On a link that became slower, more than this in line is not worth sending.
+    static let maxWait: TimeInterval = 0.25
+    static let lateAfter: TimeInterval = 0.03
 
     let id: UInt32
     let offer: MediaOffer
@@ -236,6 +291,12 @@ final class MediaSession {
     var onPath: ((Bool) -> Void)?
     /// The client has every picture up to this number, or needs none of them.
     var onVideoDone: ((UInt32) -> Void)?
+    /// The way carries only so many kbit/s now; nil when that limit is gone.
+    var onLimit: ((Int?) -> Void)?
+    /// So many bytes have arrived since the last call. On the socket's queue.
+    var onArrived: ((Int) -> Void)?
+    /// Pictures that waited too long were discarded: only a keyframe helps now.
+    var onShed: (() -> Void)?
     /// Tests: whether to lose a datagram.
     var loses: (() -> Bool)?
     /// The client measures the link. Set before the offer is sent.
@@ -243,13 +304,21 @@ final class MediaSession {
     /// The client understands parity. Set before the offer is sent.
     var takesParity = false
 
-    private struct Item {
+    struct Item {
         let payload: Data
         var at: TimeInterval
+        let since: TimeInterval
         var groups = 0
+        /// The counter each piece was last sent with, 0 while it waits to be sent.
+        var sent: [UInt64] = []
         /// Parity has the longer header.
         var pieceSize: Int { groups > 0 ? MediaWire.maxPlain - MediaWire.parityHeader : MediaWire.maxPiece }
         var count: Int { max(1, (payload.count + pieceSize - 1) / pieceSize) }
+
+        /// Bytes of a piece, or of parity after the last one.
+        func size(_ index: Int) -> Int {
+            index < count ? max(0, min(pieceSize, payload.count - index * pieceSize)) : min(pieceSize, payload.count)
+        }
 
         func piece(_ index: Int) -> Data {
             let start = payload.startIndex + index * pieceSize
@@ -286,6 +355,10 @@ final class MediaSession {
     private var pumpScheduled = false
     private var beatTimer: DispatchSourceTimer?
     private var lastDone: UInt32 = 0
+    private var lastReceived: UInt64 = 0
+    private var toldLimit: Double?
+    private var needsKey = false // since pictures were discarded
+    private var firstKept: UInt32 = 0 // the keyframe after them
 
     fileprivate init(socket: MediaSocket, id: UInt32, keys: (Data, Data)) {
         self.socket = socket
@@ -298,13 +371,16 @@ final class MediaSession {
     // MARK: For the server
 
     func setBitrate(kbps: Int) { socket.queue.async { self.pacer.setBitrate(kbps: kbps) } }
-    func sendVideo(_ payload: Data, number: UInt32) { send(payload, stream: 0, number: number) }
-    func sendAudio(_ payload: Data, number: UInt32) { send(payload, stream: 1, number: number) }
+    func sendVideo(_ payload: Data, number: UInt32, key: Bool) { send(payload, stream: 0, number: number, key: key) }
+    func sendAudio(_ payload: Data, number: UInt32) { send(payload, stream: 1, number: number, key: false) }
 
     func close() {
         socket.queue.async { [self] in
             onPath = nil
             onVideoDone = nil
+            onLimit = nil
+            onArrived = nil
+            onShed = nil
             beatTimer?.cancel()
             beatTimer = nil
             clear()
@@ -314,11 +390,17 @@ final class MediaSession {
 
     // MARK: On the queue
 
-    private func send(_ payload: Data, stream: UInt8, number: UInt32) {
+    private func send(_ payload: Data, stream: UInt8, number: UInt32, key: Bool) {
         socket.queue.async { [self] in
             guard path.onUDP else { return } // the server learns it in a moment
-            var item = Item(payload: payload, at: SendGate.now())
-            if takesParity { item.groups = plan.groups(pieces: item.count, roundTrip: path.roundTrip) }
+            if stream == 0, needsKey {
+                guard key else { return }
+                needsKey = false
+                firstKept = number
+            }
+            var item = Item(payload: payload, at: SendGate.now(), since: SendGate.now())
+            if takesParity, pacer.limit == nil { item.groups = plan.groups(pieces: item.count, roundTrip: path.roundTrip) }
+            item.sent = Array(repeating: 0, count: item.count)
             items[Int(stream)][number] = item
             tips[Int(stream)] = number
             let pieces = (0..<(item.count + item.groups)).map { Piece(stream: stream, number: number, index: $0) }
@@ -336,6 +418,30 @@ final class MediaSession {
         again = []
         fresh = []
         freshHead = 0
+        needsKey = false
+        firstKept = 0
+        pacer.forgetLimit()
+        toldLimit = nil // the server forgets it too when the path changes
+    }
+
+    /// Tells the server what the way carries, and discards the pictures in line
+    /// when they would take too long: a new keyframe gets there sooner. One at a
+    /// time, or no keyframe would ever arrive.
+    private func followLimit() {
+        let limit = pacer.limit
+        if (limit == nil) != (toldLimit == nil) || abs((limit ?? 0) - (toldLimit ?? 0)) > (toldLimit ?? 0) * 0.1 {
+            toldLimit = limit
+            onLimit?(limit.map { Int($0 / 125) })
+        }
+        guard let limit, pacer.collapsed, !needsKey, lastDone >= firstKept else { return }
+        let waiting = fresh.count - freshHead + again.reduce(0) { $0 + ($1.stream == 0 ? 1 : 0) }
+        guard Double(waiting * MediaWire.maxDatagram) > limit * Self.maxWait else { return }
+        items[0] = [:]
+        fresh = []
+        freshHead = 0
+        again.removeAll { $0.stream == 0 }
+        needsKey = true
+        onShed?()
     }
 
     fileprivate func received(_ datagram: Data, from address: Data) {
@@ -365,7 +471,16 @@ final class MediaSession {
             return
         }
         guard path.onUDP else { return }
-        if let received = report.received { plan.reported(highest: report.highest, received: received) }
+        if let received = report.received {
+            plan.reported(highest: report.highest, received: received)
+            if received > lastReceived {
+                onArrived?(Int(received - lastReceived) * MediaWire.maxDatagram)
+                lastReceived = received
+            }
+            let overdue = path.roundTrip * 2 + Self.lateAfter
+            let late = items[0].values.contains { now - $0.since > overdue }
+            pacer.reported(highest: report.highest, received: received, late: late, at: now)
+        }
         if report.videoDone > lastDone {
             lastDone = report.videoDone
             onVideoDone?(lastDone)
@@ -378,8 +493,14 @@ final class MediaSession {
             let first = Int(ask.first)
             let end = ask.count == 0 ? item.count : min(item.count, first + Int(ask.count))
             guard first < end else { continue }
-            again.append(contentsOf: (first..<end).map { Piece(stream: ask.stream, number: ask.number, index: $0) })
+            // The client asks again before the answer to the last request can be
+            // there. A piece is lost only when a later datagram has arrived.
+            for index in first..<end where item.sent[index] != 0 && item.sent[index] <= report.highest {
+                items[Int(ask.stream)][ask.number]?.sent[index] = 0
+                again.append(Piece(stream: ask.stream, number: ask.number, index: index))
+            }
         }
+        followLimit()
         pump()
     }
 
@@ -395,7 +516,10 @@ final class MediaSession {
                 drop(resend)
                 continue
             }
-            guard pacer.take(MediaWire.maxDatagram, at: now) else {
+            // Small pictures fill no datagram; as full ones they would be charged up
+            // to twice their size and wait here for nothing. A limit counts datagrams.
+            let size = pacer.limit == nil ? item.size(piece.index) + MediaWire.overhead : MediaWire.maxDatagram
+            guard pacer.take(size, at: now) else {
                 pumpScheduled = true
                 socket.queue.asyncAfter(deadline: .now() + .milliseconds(1)) { [weak self] in
                     self?.pumpScheduled = false
@@ -422,6 +546,7 @@ final class MediaSession {
                 w.writeData(item.piece(piece.index))
             }
             transmit(w.data, at: now)
+            if !parity { items[Int(piece.stream)][piece.number]?.sent[piece.index] = out.counter }
             sentAny = true
         }
         if sentAny { sendTip(at: now) } // shows a loss at the very end
