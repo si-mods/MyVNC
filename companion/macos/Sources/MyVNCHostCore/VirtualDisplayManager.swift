@@ -100,6 +100,7 @@ public final class VirtualDisplayManager {
     private var handle: MVVirtualDisplayHandle?
     private var previousMainDisplayID: CGDirectDisplayID?
     private var savedDisplayOrigins: [CGDirectDisplayID: CGPoint] = [:]
+    private var yielded = false
     private var _activeDisplayID: CGDirectDisplayID
     private var _isVirtual: Bool = false
     private var _currentGeometry: DisplayGeometry
@@ -140,6 +141,35 @@ public final class VirtualDisplayManager {
 
     public func bounds() -> CGRect {
         CGDisplayBounds(activeDisplayID)
+    }
+
+    /// Whether the Main Display was given back to somebody at the Mac.
+    public var hasYieldedMain: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return yielded
+    }
+
+    /// Gives the Menu Bar and Dock back to the Mac's own display while the
+    /// virtual one stays, beside the others. It holds until `claimMain`.
+    public func yieldMain() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard _isVirtual else { return }
+        yielded = true
+        restoreOriginalDisplayLayoutLocked(beside: _activeDisplayID)
+        onLog?("Main Display is \(CGMainDisplayID()) again, for the person at the Mac")
+    }
+
+    /// Lets the virtual display be the Main Display again, at once if there is one.
+    public func claimMain() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard yielded else { return }
+        yielded = false
+        guard _isVirtual else { return }
+        let width = Double(_currentGeometry.pixelWidth) / _currentGeometry.scaleFactor
+        promoteVirtualDisplayToMainLocked(_activeDisplayID, virtualLogicalWidth: Int32(max(1, width.rounded())))
     }
 
     @discardableResult
@@ -336,6 +366,7 @@ public final class VirtualDisplayManager {
     /// an attempt moves all or none, and is repeated until macOS reports the
     /// new Main Display.
     private func promoteVirtualDisplayToMainLocked(_ virtualID: CGDirectDisplayID, virtualLogicalWidth: Int32) {
+        guard !yielded else { return }
         let deadline = Date().addingTimeInterval(1.5)
         var attempts = 0
         while CGMainDisplayID() != virtualID {
@@ -388,7 +419,25 @@ public final class VirtualDisplayManager {
         CGCompleteDisplayConfiguration(cfg, .forSession)
     }
 
-    private func restoreOriginalDisplayLayoutLocked() {
+    /// Where the displays go when `main` is the Main Display again: the others to
+    /// their old places, and the virtual one, if it stays, to the right of all.
+    public static func restoredOrigins(
+        main: CGDirectDisplayID,
+        others: [(id: CGDirectDisplayID, origin: CGPoint, width: CGFloat)],
+        mainWidth: CGFloat,
+        virtualID: CGDirectDisplayID?
+    ) -> [CGDirectDisplayID: CGPoint] {
+        var origins: [CGDirectDisplayID: CGPoint] = [main: .zero]
+        var right = mainWidth
+        for other in others where other.id != main && other.id != virtualID {
+            origins[other.id] = other.origin
+            right = max(right, other.origin.x + other.width)
+        }
+        if let virtualID { origins[virtualID] = CGPoint(x: right, y: 0) }
+        return origins
+    }
+
+    private func restoreOriginalDisplayLayoutLocked(beside virtualID: CGDirectDisplayID? = nil) {
         guard let prevMain = previousMainDisplayID else { return }
         let saved = savedDisplayOrigins
         previousMainDisplayID = nil
@@ -397,8 +446,13 @@ public final class VirtualDisplayManager {
         guard CGDisplayIsOnline(prevMain) != 0 else { return }
         var cfg: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&cfg) == .success, let cfg else { return }
-        CGConfigureDisplayOrigin(cfg, prevMain, 0, 0)
-        for (id, origin) in saved where id != prevMain && CGDisplayIsOnline(id) != 0 {
+        let origins = Self.restoredOrigins(
+            main: prevMain,
+            others: saved.filter { CGDisplayIsOnline($0.key) != 0 }.map { ($0.key, $0.value, CGDisplayBounds($0.key).width) },
+            mainWidth: CGDisplayBounds(prevMain).width,
+            virtualID: virtualID
+        )
+        for (id, origin) in origins {
             CGConfigureDisplayOrigin(cfg, id, Int32(origin.x.rounded()), Int32(origin.y.rounded()))
         }
         CGCompleteDisplayConfiguration(cfg, .forSession)

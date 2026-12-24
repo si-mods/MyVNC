@@ -449,14 +449,20 @@ final class PowerCurtainConflictTests: XCTestCase {
         backend.escape?()
         curtain.checkLock(now: now)
         XCTAssertTrue(curtain.isActive)
+        var opened = 0
+        curtain.onOpened = { opened += 1 }
         setLocked(false)
         curtain.checkLock(now: now)
         XCTAssertFalse(curtain.isActive)
+        XCTAssertEqual(opened, 1)
+        curtain.checkLock(now: now)
+        XCTAssertEqual(opened, 1)
     }
 
     func testSigningInFromAfarKeepsTheCurtain() {
         let (curtain, backend, setLocked) = curtainFixture()
         let now = Date()
+        curtain.onOpened = { XCTFail("the desktop stays with the viewer") }
         curtain.activate()
         backend.escape?()
         curtain.checkLock(now: now)
