@@ -4,7 +4,7 @@
 
 **A fast, native, multi-protocol remote desktop client in pure Go for Windows and macOS — VNC, Apple Remote Desktop (ARD), Microsoft RDP, and 120 Hz Mac Companion (MDP) in one Electron-free app.**
 
-**English** · [简体中文](README.zh-CN.md) · [Compare](docs/COMPARE.md) · [FAQ](docs/FAQ.md) · [llms.txt](llms.txt)
+**English** · [简体中文](README.zh-CN.md) · [Deep Dive](https://blog.yibo.si/posts/myvnc-native-go-vnc-ard-rdp-120hz-mdp-client/) · [Compare](docs/COMPARE.md) · [FAQ](docs/FAQ.md) · [llms.txt](llms.txt)
 
 [![GitHub Release](https://img.shields.io/github/v/release/si-mods/MyVNC?style=flat-square)](https://github.com/si-mods/MyVNC/releases/latest)
 [![License: GPL v2](https://img.shields.io/badge/License-GPL--2.0-blue.svg?style=flat-square)](LICENSE)
@@ -139,6 +139,7 @@ go tool mygo build   # build binaries and installer into build/
 
 | Doc | Contents |
 |---|---|
+| [Architecture Deep Dive (EN)](https://blog.yibo.si/posts/myvnc-native-go-vnc-ard-rdp-120hz-mdp-client/) / [中文](https://blog.yibo.si/posts/myvnc-windows-to-mac-120hz-444-remote-desktop/) | Design trade-offs, 120 Hz MDP, UDP+FEC, and pure-Go RDP 8+ engineering write-up |
 | [docs/COMPARE.md](docs/COMPARE.md) / [中文](docs/COMPARE.zh-CN.md) | Comparison with TigerVNC, Jump Desktop, OpenScreens, RustDesk, Parsec, and Remmina |
 | [docs/FAQ.md](docs/FAQ.md) / [中文](docs/FAQ.zh-CN.md) | Frequently asked questions (Windows-to-Mac, privacy curtain, clamshell, RDP, VPNs) |
 | [docs/MAC_COMPANION.md](docs/MAC_COMPANION.md) | Mac Companion host (`myvnc-host`) and MDP (`MYC1`) protocol specification |
