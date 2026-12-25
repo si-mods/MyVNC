@@ -49,4 +49,6 @@
 - [MCP Server for AI Agents](https://github.com/si-mods/MyVNC/blob/main/docs/MCP.md): `MyVNC --mcp` tools, environment variables, and security boundaries
 - [Windows Hidden Desktop Server](https://github.com/si-mods/MyVNC/blob/main/docs/hidden-desktop.md): `MyVNC --serve-hidden` architecture and security boundaries
 - [Changelog](https://github.com/si-mods/MyVNC/blob/main/CHANGELOG.md): Full version-by-version release notes
+- [Architecture Deep Dive (EN)](https://blog.yibo.si/posts/myvnc-native-go-vnc-ard-rdp-120hz-mdp-client/): Engineering write-up covering ARD High Performance, 120 Hz MDP, UDP+FEC, and pure-Go RDP 8+
+- [Architecture Deep Dive (中文)](https://blog.yibo.si/posts/myvnc-windows-to-mac-120hz-444-remote-desktop/): Chinese engineering write-up covering protocol trade-offs and measured benchmarks
 - [Awesome MyGo Listing](https://awesomemygo.dev/apps/myvnc): Ecosystem listing

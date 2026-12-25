@@ -4,7 +4,7 @@
 
 **一个纯 Go 编写的跨平台原生远程桌面客户端，在一个无 Electron 的窗口里同时搞定 VNC、Apple 远程桌面（ARD）、微软 RDP 与 120 Hz Mac Companion（MDP）。**
 
-[English](README.md) · **简体中文** · [协议对比](docs/COMPARE.zh-CN.md) · [常见问题](docs/FAQ.zh-CN.md) · [llms.txt](llms.txt)
+[English](README.md) · **简体中文** · [架构长文](https://blog.yibo.si/posts/myvnc-windows-to-mac-120hz-444-remote-desktop/) · [协议对比](docs/COMPARE.zh-CN.md) · [常见问题](docs/FAQ.zh-CN.md) · [llms.txt](llms.txt)
 
 [![GitHub Release](https://img.shields.io/github/v/release/si-mods/MyVNC?style=flat-square)](https://github.com/si-mods/MyVNC/releases/latest)
 [![License: GPL v2](https://img.shields.io/badge/License-GPL--2.0-blue.svg?style=flat-square)](LICENSE)
@@ -139,6 +139,7 @@ go tool mygo build   # 构建当前平台安装包与可执行文件至 build/
 
 | 文档 | 内容 |
 |---|---|
+| [架构与踩坑实录（中文）](https://blog.yibo.si/posts/myvnc-windows-to-mac-120hz-444-remote-desktop/) / [EN](https://blog.yibo.si/posts/myvnc-native-go-vnc-ard-rdp-120hz-mdp-client/) | MyVNC 协议取舍、120 Hz MDP、UDP+FEC 与纯 Go RDP 8+ 实践 |
 | [docs/COMPARE.zh-CN.md](docs/COMPARE.zh-CN.md) / [EN](docs/COMPARE.md) | 与 TigerVNC、Jump Desktop、OpenScreens、RustDesk、Parsec 等对比 |
 | [docs/FAQ.zh-CN.md](docs/FAQ.zh-CN.md) / [EN](docs/FAQ.md) | 常见问题解答（Windows 控 Mac、隐私黑屏、合盖、RDP、弱网等） |
 | [docs/MAC_COMPANION.md](docs/MAC_COMPANION.md) | Mac Companion 宿主（`myvnc-host`）与 MDP (`MYC1`) 协议说明 |
