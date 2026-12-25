@@ -1,0 +1,52 @@
+# MyVNC
+
+> MyVNC is an open-source (GPL-2.0), pure-Go native remote desktop client for Windows and macOS built with MyGo — no Electron and no runtime dependencies. It unifies VNC (RFB), Apple Remote Desktop (ARD High Performance), Microsoft Remote Desktop (RDP), and its built-in 120 Hz Mac Companion protocol (MDP) in a single multi-tab native window.
+
+## Canonical Facts
+
+- Repository: https://github.com/si-mods/MyVNC
+- Releases: https://github.com/si-mods/MyVNC/releases/latest
+- License: GNU General Public License v2.0 (GPL-2.0)
+- Platforms: Windows (x64 installer & portable `.exe`) and macOS (Apple Silicon signed `.dmg` with bundled `myvnc-host`), both with signed delta auto-updates.
+- UI & Architecture: Pure Go + MyGo native GUI (no Electron, no WebView). GPU zero-copy presentation via D3D11/Media Foundation on Windows and Metal/VideoToolbox on macOS. English and Simplified Chinese UI.
+- Connection Model: Direct peer-to-peer / LAN / WireGuard / Tailscale / SSH tunnel connections. No cloud account, no telemetry, no mandatory relay server.
+
+## Supported Protocols
+
+- **MDP (`mdp://host[:port]`, default 5910 TCP+UDP)**: Built-in zero-CLI Mac Companion (`myvnc-host`, Swift + ScreenCaptureKit + VideoToolbox) bundled inside `MyVNC.app`. Supports up to 120 Hz, HEVC 4:4:4 with progressive still sharpening, encrypted UDP media with adaptive 10%–20% FEC parity (with ~1 s fallback to TCP), virtual Main Display promotion with automatic window gather/restore, default-on physical display privacy curtain, lock-on-disconnect and crash-safe lock, optional `myvnc-power-helper` clamshell lid-awake daemon, 48 kHz PCM / 128 kbit/s AAC audio, local cursor shape rendering, TLS 1.3 TOFU + mutual HMAC-SHA256 pairing, and macOS lock-screen unlock (direct on macOS 27+, automatic ARD bridge on earlier macOS).
+- **Apple Remote Desktop (`ard://host[:port]`, default 5900)**: Connects directly to macOS built-in Screen Sharing with High Performance mode (HEVC 4:4:4 or H.264 over SRTP, GPU decode, multi-band decoding, NAT punch, dynamic resolution, native Apple `0x17` wheel scrolling, and bidirectional Explorer drag-and-drop file transfer).
+- **Microsoft Remote Desktop (`rdp://host[:port]`, default 3389, plus `.rdp` import/export)**:
+  - Windows: embeds native system `mstscax.dll` (NLA/CredSSP, RemoteFX/H.264, audio, clipboard, dynamic resize, DPI scaling).
+  - macOS: built-in pure-Go RDP 8+ (`MS-RDPEGFX`) client with TLS/CredSSP (NLA/NTLMv2), H.264 AVC420/AVC444 + ClearCodec + RemoteFX Progressive + Planar, VideoToolbox/Metal GPU rendering, dynamic display resize (`MS-RDPEDISP`), clipboard (`cliprdr`), and remote cursors.
+- **Standard VNC / RFB (`vnc://host[:port]`, default 5900, plus `.tigervnc` files)**: Full TigerVNC protocol coverage (RFB 3.3 / 3.7 / 3.8 and Apple 3.889; None, VncAuth, Plain, VeNCrypt X509, RSA-AES, MSLogonII, ARD DH with session encryption; Raw, CopyRect, RRE, Hextile, Tight, ZRLE, ARD, MVS, H.264, AV1; parallel Tight decoding; QEMU extended keys, continuous updates, remote resize, LED sync, QEMU audio).
+
+## Measured Performance Benchmarks
+
+- MDP over lossy VPN/WAN (100 ms RTT, 2% packet loss, scrolling text): 4–49 fps improved to 47–51 fps; typical frame latency reduced from ~100 ms to ~15 ms via adaptive UDP FEC parity.
+- MDP at 10% random packet loss: ~45 fps (up from ~13 fps).
+- MDP narrow link startup (1 Mbit/s): first frame in < 1 s over UDP (~2 s over TCP when UDP is blocked, down from ~7 s); < 1 s recovery after sudden link degradation.
+- macOS pure-Go RDP 8+ (`MS-RDPEGFX`) against Windows 11: bandwidth dropped from ~81 Mbit/s to ~1 Mbit/s for the same workload with zero CPU pixel conversion.
+- 4K Standard VNC Tight parallel rectangle decoding: ~100 ms reduced to ~21 ms per frame.
+
+## Power-User & AI Agent Interfaces
+
+- `MyVNC --mcp`: Headless stdio Model Context Protocol (MCP) server for AI agents (e.g., Claude Code) to view and operate VNC, ARD, and MDP desktops with zero-round-trip framebuffer screenshots, input, clipboard, sandboxed file transfers, and read-only mode (disabled by default in Settings).
+- `MyVNC --serve-hidden` (Windows): Isolated Win32 hidden-desktop (`CreateDesktopW`) VNC server allowing background GUI/browser automation without stealing foreground focus or overwriting the active desktop clipboard.
+
+## Primary Documentation
+
+- [English README](https://github.com/si-mods/MyVNC/blob/main/README.md): Overview, protocol matrix, installation, and quick start
+- [Chinese README (简体中文)](https://github.com/si-mods/MyVNC/blob/main/README.zh-CN.md): Full Chinese overview, benchmarks, and usage guide
+- [Comparison Guide (EN)](https://github.com/si-mods/MyVNC/blob/main/docs/COMPARE.md): Objective comparison against TigerVNC, Jump Desktop, OpenScreens, RustDesk, Parsec, and Remmina
+- [Comparison Guide (中文)](https://github.com/si-mods/MyVNC/blob/main/docs/COMPARE.zh-CN.md): Chinese side-by-side comparison and trade-offs
+- [FAQ (EN)](https://github.com/si-mods/MyVNC/blob/main/docs/FAQ.md): Frequently asked questions on Windows-to-Mac, ARD vs MDP, privacy curtain, clamshell Macs, and RDP
+- [FAQ (中文)](https://github.com/si-mods/MyVNC/blob/main/docs/FAQ.zh-CN.md): Chinese FAQ covering setup, VPN weak links, permissions, and security
+- [Mac Companion & MDP Spec](https://github.com/si-mods/MyVNC/blob/main/docs/MAC_COMPANION.md): `myvnc-host` architecture, `MYC1` framing, UDP/FEC, and TLS 1.3 TOFU + HMAC security model
+- [RDP Sessions](https://github.com/si-mods/MyVNC/blob/main/docs/rdp.md): Windows and macOS RDP support, `.rdp` import/export, and scaling
+- [Bandwidth & Adaptive Quality](https://github.com/si-mods/MyVNC/blob/main/docs/bandwidth.md): Link measurement, decode-capacity limiter, FEC parity, and still sharpening
+- [Multi-Session Tabs](https://github.com/si-mods/MyVNC/blob/main/docs/tabs.md): Tabbed session lifecycle, background throttling, and shortcuts
+- [ARD Drag-and-Drop & File Transfer](https://github.com/si-mods/MyVNC/blob/main/docs/ard-drag.md): macOS file copy protocol implementation details
+- [MCP Server for AI Agents](https://github.com/si-mods/MyVNC/blob/main/docs/MCP.md): `MyVNC --mcp` tools, environment variables, and security boundaries
+- [Windows Hidden Desktop Server](https://github.com/si-mods/MyVNC/blob/main/docs/hidden-desktop.md): `MyVNC --serve-hidden` architecture and security boundaries
+- [Changelog](https://github.com/si-mods/MyVNC/blob/main/CHANGELOG.md): Full version-by-version release notes
+- [Awesome MyGo Listing](https://awesomemygo.dev/apps/myvnc): Ecosystem listing

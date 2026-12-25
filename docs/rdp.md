@@ -104,9 +104,12 @@ at the next connection.
 
 ## Limits
 
-- Windows only; the control is the OS component, no extra download.
-- The app cannot see connection state: the control shows its own errors and
-  disconnect UI. Ctrl+Alt+Shift+Q closes the tab.
+- The embedded ActiveX host (`mstscax.dll`) is Windows-only (OS component, no
+  extra download). On macOS, MyVNC uses its built-in pure-Go RDP 8+
+  (`MS-RDPEGFX`) client instead, with VideoToolbox/Metal GPU H.264 decoding.
+- On Windows ActiveX sessions, the app cannot see connection state: the
+  control shows its own errors and disconnect UI. Ctrl+Alt+Shift+Q closes
+  the tab.
 - `DesktopWidth`/`DesktopHeight` are properties of the control itself; set
   on `AdvancedSettings2`, as before this release, they were ignored.
 - Verified against a live Windows host (192.0.2.20) with a saved
