@@ -1,127 +1,163 @@
 <div align="center">
 
-<img src="docs/assets/banner.png" alt="MyVNC" width="500">
+<img src="docs/assets/banner.png" alt="MyVNC — Windows 与 macOS 原生 VNC / ARD / RDP / MDP 远程桌面客户端" width="500">
 
-**纯 Go 编写的高速 VNC / 远程桌面查看器,支持 Windows 与 macOS。**
+**一个纯 Go 编写的跨平台原生远程桌面客户端，在一个无 Electron 的窗口里同时搞定 VNC、Apple 远程桌面（ARD）、微软 RDP 与 120 Hz Mac Companion（MDP）。**
 
-[English](README.md) · 简体中文
+[English](README.md) · **简体中文** · [协议对比](docs/COMPARE.zh-CN.md) · [常见问题](docs/FAQ.zh-CN.md) · [llms.txt](llms.txt)
 
+[![GitHub Release](https://img.shields.io/github/v/release/si-mods/MyVNC?style=flat-square)](https://github.com/si-mods/MyVNC/releases/latest)
+[![License: GPL v2](https://img.shields.io/badge/License-GPL--2.0-blue.svg?style=flat-square)](LICENSE)
 [![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/myvnc)
 
 </div>
 
-MyVNC 是面向 Windows 与 macOS 的 VNC (RFB) 与微软远程桌面 (RDP) 原生查看器,由纯 Go
-与 [MyGo](https://github.com/egoist/mygo) 构建 — 无 Electron,无运行时依赖。
-它是 [TigerVNC](https://github.com/TigerVNC/tigervnc) 查看器的移植版,并扩展了
-苹果远程桌面 (ARD) 高性能媒体通路、自适应画质与文件传输。
+**MyVNC** 是一款面向 **Windows 与 macOS** 的开源原生远程桌面客户端（GPL-2.0），基于纯 Go 与 [MyGo](https://github.com/egoist/mygo) 构建——**无 Electron、无浏览器内核、无额外运行时依赖**。它以 [TigerVNC](https://github.com/TigerVNC/tigervnc) 协议核心为起点，扩展出了面向现代跨平台办公的完整能力：
+
+- **全能多协议原生客户端**：在一个多标签窗口中同时管理 **VNC (RFB)**、**Apple 远程桌面 (ARD)**、**微软远程桌面 (RDP)** 与 **Mac Companion (MDP)**，Windows 与 macOS 均开箱即用。
+- **Windows 高帧率控 Mac 的开源方案**：原生支持 macOS 屏幕共享高性能模式（HEVC 4:4:4 / H.264 + GPU 硬件解码）以及内置的 **MDP 协议（最高 120 Hz、4:4:4 静止锐化、虚拟主屏与窗口自动归集、物理屏隐私黑屏帘、合盖不休眠、加密 UDP + FEC 抗丢包、拖放文件互传）**。
 
 ## 截图
 
 <p align="center">
-  <img src="docs/assets/screenshot-home.webp" alt="MyVNC 主页的计算机卡片" width="100%">
+  <img src="docs/assets/screenshot-home.webp" alt="MyVNC 主页计算机卡片与远程桌面管理界面" width="100%">
 </p>
 
-## 特性
+## 协议与平台支持一览
 
-- **一个应用,两种协议。** 标准 VNC 会话之外,通过嵌入系统远程桌面
-  ActiveX 控件支持 RDP — 地址填 `rdp://host[:port]` 即可。NLA、
-  RemoteFX/H.264、音频与剪贴板均由 Windows 自身处理。
-- **标签页。** 一个窗口里同时开多个会话,VNC、ARD 与 RDP 可以混开,
-  每个会话一个标签页。后台标签页保持连接并自动重连;切回前台之前,
-  它静音,高性能视频流降到每秒 2 帧。
-- **苹果远程桌面高性能通路。** HEVC 4:4:4 或 H.264 经 SRTP 传输,以 Mac
-  源帧率解码,经 Media Foundation (D3D11/DXVA) 走 GPU;含 NAT 打洞、
-  乱序重排,安装 MFT 后支持 AV1。已对 macOS 27.2 实测约 50 fps。
-- **自适应画质。** 每次更新都测量吞吐、RTT 与抖动;JPEG 质量档位、
-  H.264 码率与 GOP 随链路调整。提供 LAN / WAN / 移动网络预设,以及
-  PiKVM 风格的视频面板(模式、质量、最高帧率、GOP、显示方向)。
-- **完整的 TigerVNC 协议覆盖。** RFB 3.3 / 3.7 / 3.8 与 Apple 3.889;
-  None、VncAuth、Plain、VeNCrypt X509、RSA-AES、MSLogonII、ARD DH 及会话
-  加密;Raw、CopyRect、RRE、Hextile、Tight、ZRLE、ARD、MVS、H.264、AV1;
-  QEMU 扩展按键、fence、持续更新、远端改尺寸、LED 同步、QEMU 音频。
-- **与 Mac 互传文件。** 从资源管理器把文件拖到会话窗口即上传;会话菜单
-  可下载文件、目录与符号链接。Windows 剪贴板里的文件会进入 Mac 的
-  Downloads 文件夹。
-- **Parsec 风格界面。** 带实时缩略图的计算机卡片、无边框会话窗口与
-  悬浮面板、统计 HUD(帧率、解码耗时、码率、丢帧)、WinUI 11 视觉、
-  浅色/深色/跟随系统主题。中文与英文界面。
-- **默认安全。** 安全等级指示、弱加密类型拒绝、证书与主机密钥首次
-  信任确认、密码弱化警告、日志写入 `myvnc.log`。
+| 协议 / 模式 | URL 前缀 | Windows 客户端 | macOS 客户端 | 核心特性与硬件加速 |
+|---|---|---|---|---|
+| **Mac Companion (MDP)** | `mdp://` | ✅ 完整支持 | ✅ 完整支持（内置 `myvnc-host`） | 最高 120 Hz、HEVC 4:4:4、加密 UDP + FEC 抗丢包、虚拟主屏、物理屏隐私黑屏、合盖防休眠、48 kHz/AAC 音频、单光标本地绘制 |
+| **Apple 远程桌面 (ARD)** | `ard://` | ✅ 完整支持 | ✅ 完整支持 | High Performance 模式（HEVC 4:4:4 / H.264 over SRTP）、D3D11/DXVA 与 VideoToolbox GPU 解码、动态分辨率、拖放双向文件传输、原生滚轮 |
+| **微软远程桌面 (RDP)** | `rdp://` | ✅ 系统 `mstscax` 原生嵌入 | ✅ 纯 Go RDP 8+ (`MS-RDPEGFX`) | Windows 走系统原生 NLA/RemoteFX/音频；macOS 走纯 Go H.264 AVC420/AVC444 + VideoToolbox/Metal GPU 渲染、动态调分辨率、剪贴板、`.rdp` 导入导出 |
+| **标准 VNC (RFB)** | `vnc://` | ✅ 完整支持 | ✅ 完整支持 | RFB 3.3 / 3.7 / 3.8、TigerVNC 完整加密与编码集合、并行矩形解码、自适应画质、`.tigervnc` 配置文件兼容 |
+
+## 核心亮点
+
+### 1. Windows 高帧率控 Mac：像本地显示器一样清晰跟手
+
+传统 VNC 连接 Mac 时常见帧率低、文字发虚、VPN 弱网卡死、以及远端实体屏暴露桌面等问题。MyVNC 提供两级原理解法：
+
+- **零配置直连 macOS 屏幕共享（ARD High Performance）**：直接开启 macOS 系统自带「屏幕共享」即可连接。走 HEVC 4:4:4 / H.264 over SRTP 硬件解码，支持多频段（multi-band）并行解码与 5K/6K 镜像、NAT 打洞、动态分辨率与原生滚轮；从 Windows 资源管理器直接拖放文件到会话窗口即可上传到 Mac，或在菜单下载文件、文件夹与符号链接。
+- **内置零命令行 Mac Companion（MDP，`mdp://`）**：在被控 Mac 上打开 `MyVNC.app` 的 **设置 → 共享此 Mac** 即可一键开启，由内置签名 Swift 宿主 `myvnc-host`（`ScreenCaptureKit` + `VideoToolbox`）提供最高 **120 Hz** 与 **HEVC 4:4:4** 清晰文字编码，支持：
+  - **虚拟主屏与窗口自动归集**：连接时创建匹配窗口分辨率的虚拟显示器并提升为主屏（Menu Bar 与 Dock 立即跟过去），自动归集应用窗口，断开或本地解锁时完整还原物理屏布局。
+  - **默认开启物理屏隐私黑屏帘**：远程会话期间自动用无边框黑屏覆盖 Mac 实体显示器，防止旁人窥屏；宿主异常退出或断开锁屏时立即锁定 Mac，不泄漏桌面。
+  - **合盖防休眠与菜单栏常驻**：支持登录自启、关闭窗口后台常驻菜单栏、以及可选 `myvnc-power-helper` 守护进程防止 Mac 合盖休眠。
+  - **加密 UDP + FEC 前向纠错与自适应弱网**：局域网低延迟直传；跨 VPN / 移动网络丢包时自动启用 10%–20% 冗余纠错与静止帧逐级锐化，音频在 5 Mbit/s 以下自动切至 128 kbit/s AAC，UDP 被阻断时 1 秒内无缝回退 TCP。
+
+### 2. 全能原生多标签客户端：一个轻量应用替代多套工具
+
+- **纯 Go + 原生 GPU 渲染**：无 Electron 内存开销，Windows 走 D3D11 零拷贝视频管线与脏矩形局部纹理上传，macOS 走 Metal + VideoToolbox 零拷贝渲染；支持浅色/深色/跟随系统主题与中英文界面。
+- **macOS 原生 RDP 8+ 客户端**：内置纯 Go `MS-RDPEGFX` 图形管线（AVC420 / AVC444 / ClearCodec / RemoteFX Progressive / Planar），实测连接 Windows 11 相比传统位图模式带宽从约 **81 Mbit/s 降至约 1 Mbit/s**；支持直接导入/导出 `.rdp` 文件与每台电脑独立分辨率/缩放配置。
+- **多会话标签页与后台降载**：同一窗口内混开多个 VNC、ARD、MDP、RDP 会话；后台标签页保持连接并自动重连，同时自动静音并将高性能流降至 2 fps 节省资源。
+- **默认安全与透明机制**：安全等级色标、拒绝弱加密、首次连接主机密钥/证书 TOFU 确认、MDP 采用 TLS 1.3 + 双向 HMAC-SHA256 挑战认证（配对码不明文传输）、CI 构建 SHA256 校验与签名的增量自动更新（delta updates）。
+
+### 3. 进阶自动化能力（开发者与 AI Agent）
+
+- **AI Agent 远程桌面 MCP Server（`--mcp`）**：同一可执行文件通过 `MyVNC --mcp` 提供 stdio [MCP](https://modelcontextprotocol.io) 服务，供 Claude Code 等 Agent 操作 VNC / ARD / MDP 桌面（零网络往返帧缓冲截图、键鼠、剪贴板、受限目录文件传输与只读模式，默认关闭）。详见 [docs/MCP.md](docs/MCP.md)。
+- **Windows 隐藏桌面 VNC Server（`--serve-hidden`）**：基于 Win32 `CreateDesktopW` 创建独立后台桌面，在不抢占前台键鼠焦点、不污染剪贴板的前提下运行浏览器或 GUI 任务。详见 [docs/hidden-desktop.md](docs/hidden-desktop.md)。
+
+## 实测性能数据
+
+以下数据均来自仓库真实版本测试记录（详见 [CHANGELOG.md](CHANGELOG.md) 与 [docs/bandwidth.md](docs/bandwidth.md)）：
+
+- **弱网抗丢包（MDP over UDP + FEC）**：100 ms 延迟 + 2% 丢包滚动文本场景下，帧率从 4–49 fps 稳定至 **47–51 fps**，典型画面延迟从约 **100 ms 降至 15 ms**；随机 10% 丢包链路上可维持约 **45 fps**（未启用前约 13 fps）。
+- **窄带宽首帧启动（MDP）**：1 Mbit/s 链路通过启动带宽探测，首帧显示时间从数秒缩短至 **1 秒以内**（UDP 被阻断走 TCP 时约 2 秒，此前约 7 秒）；链路骤降时 **1 秒内**恢复流畅。
+- **macOS 纯 Go RDP 8+（MS-RDPEGFX）**：连接 Windows 11 同等负载下，带宽从约 **81 Mbit/s 降至约 1 Mbit/s**，VideoToolbox + Metal GPU 全程零 CPU 像素转换。
+- **4K 标准 VNC（Tight 并行解码）**：每帧解码耗时从约 **100 ms 降至约 21 ms**。
 
 ## 安装
 
-从 [Releases](https://github.com/si-mods/MyVNC/releases) 下载
-`MyVNC-Setup-<版本>-amd64.exe`(安装版)或免安装的
-`MyVNC-<版本>-amd64.exe`。两者均由 CI 构建并附 SHA256 校验,无需安装
-任何运行时。
+从 [GitHub Releases](https://github.com/si-mods/MyVNC/releases/latest) 直接下载预构建产物（全部由 CI 自动构建并附带 `SHA256SUMS.txt` 校验，内置增量自动更新，无需额外运行时）：
 
-macOS 请从源码构建:`go tool mygo build` 生成
-`build/darwin-arm64/MyVNC.app`。VNC 与 ARD 会话在两个平台都可用;
-RDP 仅限 Windows。
+- **Windows（x64）**：
+  - 安装版：`MyVNC-Setup-<版本>-amd64.exe`
+  - 绿色便携版：`MyVNC-<版本>-amd64.exe`
+- **macOS（Apple Silicon）**：
+  - 签名安装包：`MyVNC-<版本>-arm64.dmg`（内置客户端与零命令行 `myvnc-host` Mac Companion 宿主）
 
-## 使用
+## 快速上手
 
-- 启动 `MyVNC.exe`,添加计算机 —— 先选 VNC、Apple 远程桌面或远程桌面,
-  再填地址 —— 然后点击卡片连接。端口由协议决定,除非地址里写明
-  (`rdp://host:3399`)。
-- 命令行:`MyVNC.exe [host[:port]]`、`MyVNC.exe ard://host[:port]` 或
-  `MyVNC.exe rdp://host[:port]`。地址可带协议前缀:`vnc://` 与 `ard://`
-  都是 VNC/RFB(Mac 的 ARD 方言无论带不带上缀都会自动识别),`rdp://`
-  走远程桌面;其它前缀在连接前就被拒绝。兼容 TigerVNC 命令行选项与
-  `.tigervnc` 配置文件(完整列表见 `MyVNC.exe -h`)。
-- AI 代理:`MyVNC.exe --mcp` 以 stdio 运行 MCP 服务,不显示窗口
-  ([docs/MCP.md](docs/MCP.md)),需先在设置中开启。
-- 会话内:悬浮面板查看统计与视频设置;Ctrl+Alt+Del 发送三键;在主页
-  卡片上右键可移除。
-- 标签页:每台计算机在标题栏里占一个标签页;`+` 显示计算机卡片,可再
-  打开一台。打开已有标签页的计算机时,直接切到那个标签页。全屏时,会话
-  面板顶部列出所有标签页。快捷键(快捷修饰键,默认 Ctrl+Alt):
+1. **连接电脑**：打开 MyVNC → 点击添加计算机 → 选择协议（MDP / Apple 远程桌面 / 远程桌面 / VNC）并填入地址 → 点击卡片连接。
+2. **用 Windows 高帧率控 Mac（推荐 MDP）**：
+   - 在 Mac 上安装并打开 `MyVNC.app` → **设置 → 共享此 Mac** → 开启共享并授予「屏幕录制」与「辅助功能」权限，复制地址与配对码；
+   - 在 Windows 上打开 MyVNC，输入 `mdp://<Mac地址>`（或先用 `ard://<Mac地址>` 连接，会话内会提示一键升级到 MDP）。
+3. **命令行与配置文件**：
+   ```sh
+   MyVNC [vnc://][host][:displayNum]
+   MyVNC ard://host[:port]
+   MyVNC rdp://host[:port]
+   MyVNC mdp://host[:port]
+   MyVNC session.tigervnc
+   MyVNC office.rdp
+   ```
+4. **标签页快捷键**（默认修饰键为 `Ctrl+Alt`）：
 
-  | 按键 | 作用 |
-  |---|---|
-  | Ctrl+Alt+Page Down / Page Up | 下一个 / 上一个标签页 |
-  | Ctrl+Alt+1 … 8 | 第 1 … 8 个标签页 |
-  | Ctrl+Alt+9 | 最后一个标签页 |
-  | Ctrl+Alt+T | 计算机列表(`+` 标签页) |
-  | Ctrl+Tab / Ctrl+Shift+Tab | 下一个 / 上一个标签页(没有会话接管按键时) |
-  | Ctrl+Alt+Shift+Q | 关闭远程桌面标签页 |
+   | 快捷键 | 作用 |
+   |---|---|
+   | `Ctrl+Alt+Page Down` / `Page Up` | 下一个 / 上一个标签页 |
+   | `Ctrl+Alt+1` … `8` / `9` | 第 1 … 8 个标签页 / 最后一个标签页 |
+   | `Ctrl+Alt+T` | 切到计算机列表（`+` 主页标签） |
+   | `Ctrl+Tab` / `Ctrl+Shift+Tab` | 切换标签页（无会话接管按键时） |
+   | `Ctrl+Alt+Shift+Q` | 关闭当前远程桌面（RDP）标签页 |
 
-  没有关闭 VNC 标签页的快捷键;请用标签页的关闭按钮或"断开连接"。
+## 与同类工具的区别
 
-## 构建
+MyVNC 专注于**直连（局域网 / WireGuard / Tailscale / SSH 隧道）原生多协议远程桌面**，不依赖账号体系与第三方中继服务器。
 
-需要 Go 1.27+。RDP(内嵌 ActiveX 控件)仅 Windows;查看器本身也可在
-macOS 上构建。
+- 相比 **TigerVNC / RealVNC**：提供现代多标签原生界面、macOS ARD 高性能 HEVC 4:4:4、MDP 120 Hz、隐私黑屏、虚拟主屏以及内置 RDP 支持。
+- 相比 **OpenScreens**：OpenScreens 仅面向 Apple 生态（macOS/iOS），而 MyVNC 重点打通了 **Windows 与 macOS 双向高帧率互控**，并开源内置 120 Hz Mac 宿主。
+- 相比 **RustDesk / TeamViewer / AnyDesk**：RustDesk 擅长带中继服务器与账号体系的公网远程协助；MyVNC 更适合已有局域网或 WireGuard/Tailscale 组网、追求 4:4:4 锐利文字、隐私黑屏与多协议（VNC/ARD/RDP/MDP）统一管理的开发者与进阶用户。
+- 相比 **Parsec / Jump Desktop**：MyVNC 完全开源（GPL-2.0）、免订阅，且针对编码与办公场景原生支持 HEVC 4:4:4 与静止帧锐化。
 
+完整横向对比见 [docs/COMPARE.zh-CN.md](docs/COMPARE.zh-CN.md)。
+
+## 常见问题（FAQ）
+
+**Windows 连接 Mac 时，应该选 ARD（屏幕共享）还是 MDP（Mac Companion）？**  
+如果不想在 Mac 上安装任何软件，直接用 `ard://` 连接系统自带「屏幕共享」即可获得 GPU 硬件解码的 High Performance 体验与拖放传文件。如果希望获得 **最高 120 Hz、物理屏隐私黑屏、合盖防休眠、虚拟主屏窗口归集、48 kHz/AAC 音频以及跨 VPN 丢包纠错**，推荐在 Mac 上打开 MyVNC 的「共享此 Mac」使用 `mdp://`。
+
+**macOS 版 MyVNC 可以连接 Windows 远程桌面（RDP）吗？**  
+可以。macOS 版内置纯 Go 实现的 RDP 8+（`MS-RDPEGFX`）客户端，支持 NLA/CredSSP、H.264 AVC420/AVC444 GPU 硬件解码（VideoToolbox + Metal）、动态调分辨率、剪贴板以及 `.rdp` 文件导入导出，无需安装微软远程桌面客户端。
+
+**MyVNC 需要中继服务器或注册账号吗？**  
+不需要。MyVNC 是纯直连客户端，无云账号、无遥测、无强制中继，适合局域网以及 WireGuard、Tailscale、ZeroTier 等私有组网环境。
+
+更多问答（合盖使用、VPN 弱网调优、多标签、权限说明等）见 [docs/FAQ.zh-CN.md](docs/FAQ.zh-CN.md)。
+
+## 从源码构建
+
+需要 Go 1.27+（构建 macOS `myvnc-host` 需要 macOS 14.0+ 与 Swift 5.9+）。
+
+```sh
+go tool mygo dev     # 开发模式（热重载）
+go test ./...        # 运行测试
+go tool mygo build   # 构建当前平台安装包与可执行文件至 build/
 ```
-go tool mygo dev     # 以实时重载运行
-go test ./...        # 测试
-go tool mygo build   # 构建 exe 与安装包到 build/(macOS 为 MyVNC.app)
-```
 
-## 文档
+## 文档索引
 
 | 文档 | 内容 |
 |---|---|
-| [docs/MCP.md](docs/MCP.md) | `MyVNC.exe --mcp`:面向 AI 代理的 MCP 服务 |
-| [docs/rdp.md](docs/rdp.md) | RDP 会话:用法、凭据、限制 |
-| [docs/tabs.md](docs/tabs.md) | 标签页:一个窗口里的多个会话 |
-| [docs/bandwidth.md](docs/bandwidth.md) | 链路测量、画质策略、服务端配合项 |
-| [docs/ard-drag.md](docs/ard-drag.md) | ARD 拖放与文件传输的实现细节 |
-| [docs/RELEASING.md](docs/RELEASING.md) | 发布流程 |
-| [ROADMAP.md](ROADMAP.md) | 版本历史、已知限制、待办 |
+| [docs/COMPARE.zh-CN.md](docs/COMPARE.zh-CN.md) / [EN](docs/COMPARE.md) | 与 TigerVNC、Jump Desktop、OpenScreens、RustDesk、Parsec 等对比 |
+| [docs/FAQ.zh-CN.md](docs/FAQ.zh-CN.md) / [EN](docs/FAQ.md) | 常见问题解答（Windows 控 Mac、隐私黑屏、合盖、RDP、弱网等） |
+| [docs/MAC_COMPANION.md](docs/MAC_COMPANION.md) | Mac Companion 宿主（`myvnc-host`）与 MDP (`MYC1`) 协议说明 |
+| [docs/rdp.md](docs/rdp.md) | RDP 会话：Windows 与 macOS 用法、`.rdp` 文件与缩放配置 |
+| [docs/tabs.md](docs/tabs.md) | 多标签页架构、后台降载与快捷键 |
+| [docs/bandwidth.md](docs/bandwidth.md) | 带宽探测、自适应画质、FEC 抗丢包与静止锐化机制 |
+| [docs/ard-drag.md](docs/ard-drag.md) | ARD 拖放与文件传输实现细节 |
+| [docs/MCP.md](docs/MCP.md) | `MyVNC --mcp`：面向 AI 代理的远程桌面 MCP 服务 |
+| [docs/hidden-desktop.md](docs/hidden-desktop.md) | `MyVNC --serve-hidden`：Windows 隔离隐藏桌面 VNC 服务 |
+| [docs/RELEASING.md](docs/RELEASING.md) | 发布与签名构建流程 |
+| [CHANGELOG.md](CHANGELOG.md) / [ROADMAP.md](ROADMAP.md) | 版本更新日志与路线图 |
+| [llms.txt](llms.txt) | 面向 AI 助手与文档索引器的项目事实摘要 |
 
 ## 许可证
 
 GNU General Public License, version 2 — 见 [LICENSE](LICENSE)。
 
-部分代码派生自 TigerVNC,Copyright (C) 1999-2025 TigerVNC Team
-及众多贡献者(详见各文件),并包含 TightVNC/RealVNC 的代码。第三方项目
-与许可证:[README.third-party.md](README.third-party.md)。
+部分代码派生自 TigerVNC（Copyright (C) 1999-2025 TigerVNC Team 及众多贡献者，详见各文件），并包含 TightVNC/RealVNC 代码。第三方项目与许可证列表见 [README.third-party.md](README.third-party.md)。
 
 ## 致谢
 
-TigerVNC(查看器核心)、remotex(ARD 媒体通路)、MyGo(界面)、GoRex(外观)、
-purego、go-text/typesetting、golang.org/x/image 与 x/text、Lucide(图标)、
-FFmpeg、PyCryptodome、Parsec(交互灵感)。完整署名见
-[README.third-party.md](README.third-party.md)。
+TigerVNC（查看器核心）、remotex（ARD 媒体通路）、MyGo（原生 UI）、GoRex（视觉风格）、purego、go-text/typesetting、golang.org/x/image 与 x/text、Lucide（图标）、FFmpeg、PyCryptodome、Parsec（交互灵感）。完整署名见 [README.third-party.md](README.third-party.md)。
