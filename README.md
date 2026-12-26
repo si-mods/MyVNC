@@ -68,13 +68,22 @@ All figures below are measured on real builds and documented in [CHANGELOG.md](C
 
 ## Install
 
-Download prebuilt, CI-checksummed binaries from [GitHub Releases](https://github.com/si-mods/MyVNC/releases/latest) — no runtime installation required, with built-in delta auto-updates:
+Download prebuilt, CI-checksummed binaries from [GitHub Releases](https://github.com/si-mods/MyVNC/releases/latest) — no runtime installation required, with built-in delta auto-updates — or install via a package manager:
 
+- **macOS (Apple Silicon)**:
+  - Homebrew:
+    ```sh
+    brew install --cask si-mods/tap/myvnc
+    ```
+  - Signed disk image: `MyVNC-<version>-arm64.dmg` (includes both the viewer and the bundled `myvnc-host` Mac Companion)
 - **Windows (x64)**:
+  - Scoop:
+    ```powershell
+    scoop bucket add si-mods https://github.com/si-mods/scoop-bucket
+    scoop install si-mods/myvnc
+    ```
   - Installer: `MyVNC-Setup-<version>-amd64.exe`
   - Portable executable: `MyVNC-<version>-amd64.exe`
-- **macOS (Apple Silicon)**:
-  - Signed disk image: `MyVNC-<version>-arm64.dmg` (includes both the viewer and the bundled `myvnc-host` Mac Companion)
 
 ## Quick Start
 

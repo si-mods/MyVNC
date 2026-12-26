@@ -6,6 +6,9 @@
 
 - Repository: https://github.com/si-mods/MyVNC
 - Releases: https://github.com/si-mods/MyVNC/releases/latest
+- Package Managers:
+  - macOS (Homebrew): `brew install --cask si-mods/tap/myvnc` (https://github.com/si-mods/homebrew-tap)
+  - Windows (Scoop): `scoop bucket add si-mods https://github.com/si-mods/scoop-bucket && scoop install si-mods/myvnc` (https://github.com/si-mods/scoop-bucket)
 - License: GNU General Public License v2.0 (GPL-2.0)
 - Platforms: Windows (x64 installer & portable `.exe`) and macOS (Apple Silicon signed `.dmg` with bundled `myvnc-host`), both with signed delta auto-updates.
 - UI & Architecture: Pure Go + MyGo native GUI (no Electron, no WebView). GPU zero-copy presentation via D3D11/Media Foundation on Windows and Metal/VideoToolbox on macOS. English and Simplified Chinese UI.
