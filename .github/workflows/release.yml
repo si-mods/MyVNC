@@ -56,3 +56,18 @@ jobs:
           fi
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber release/*
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+      - name: Notify package manager repos (Homebrew tap & Scoop bucket)
+        env:
+          PKG_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
+        run: |
+          if [ -z "$PKG_TOKEN" ]; then
+            echo "PACKAGE_REPOS_TOKEN not set; homebrew-tap and scoop-bucket will self-sync on their 6-hour schedule."
+            exit 0
+          fi
+          for repo in si-mods/homebrew-tap si-mods/scoop-bucket; do
+            echo "Dispatching myvnc-release to $repo..."
+            GH_TOKEN="$PKG_TOKEN" gh api -X POST "repos/$repo/dispatches" \
+              -f event_type="myvnc-release" \
+              -f "client_payload[tag]=$GITHUB_REF_NAME" || echo "Warning: dispatch to $repo failed"
+          done

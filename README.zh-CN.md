@@ -68,13 +68,22 @@
 
 ## 安装
 
-从 [GitHub Releases](https://github.com/si-mods/MyVNC/releases/latest) 直接下载预构建产物（全部由 CI 自动构建并附带 `SHA256SUMS.txt` 校验，内置增量自动更新，无需额外运行时）：
+从 [GitHub Releases](https://github.com/si-mods/MyVNC/releases/latest) 直接下载预构建产物（全部由 CI 自动构建并附带 `SHA256SUMS.txt` 校验，内置增量自动更新，无需额外运行时），或通过包管理器安装：
 
+- **macOS（Apple Silicon）**：
+  - Homebrew：
+    ```sh
+    brew install --cask si-mods/tap/myvnc
+    ```
+  - 签名安装包：`MyVNC-<版本>-arm64.dmg`（内置客户端与零命令行 `myvnc-host` Mac Companion 宿主）
 - **Windows（x64）**：
+  - Scoop：
+    ```powershell
+    scoop bucket add si-mods https://github.com/si-mods/scoop-bucket
+    scoop install si-mods/myvnc
+    ```
   - 安装版：`MyVNC-Setup-<版本>-amd64.exe`
   - 绿色便携版：`MyVNC-<版本>-amd64.exe`
-- **macOS（Apple Silicon）**：
-  - 签名安装包：`MyVNC-<版本>-arm64.dmg`（内置客户端与零命令行 `myvnc-host` Mac Companion 宿主）
 
 ## 快速上手
 

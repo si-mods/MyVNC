@@ -12,6 +12,7 @@ build as an artifact for 7 days. A `v*` tag also publishes a release with
 2. `git tag vX.Y.Z && git push origin vX.Y.Z`. The build fails if the tag differs from `mygo.json`,
    or if the update manifest was not produced.
 3. CI creates the release as a draft, uploads all files, then publishes it as the latest.
+4. Package managers (`si-mods/homebrew-tap` and `si-mods/scoop-bucket`) automatically sync from the latest release and `SHA256SUMS.txt` on a 6-hour schedule. To trigger them immediately on tag publish, set a repository secret `PACKAGE_REPOS_TOKEN` (fine-grained PAT with `contents: write` on both package repos) in `si-mods/MyVNC`.
 
 ## Self-hosted runner
 
