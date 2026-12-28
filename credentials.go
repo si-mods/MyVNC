@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/si-mods/MyVNC/viewer"
 )
 
@@ -26,7 +27,7 @@ type credential struct {
 // it with a map.
 type secretStore interface {
 	Get(key string) ([]byte, error)
-	Set(key string, value []byte) error
+	Set(key string, value []byte, opts ...mygo.SecretOptions) error
 	Delete(key string) error
 }
 

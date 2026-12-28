@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/si-mods/MyVNC/viewer"
 )
 
@@ -20,7 +21,7 @@ func (m memSecrets) Get(key string) ([]byte, error) {
 	return b, nil
 }
 
-func (m memSecrets) Set(key string, value []byte) error {
+func (m memSecrets) Set(key string, value []byte, _ ...mygo.SecretOptions) error {
 	m[key] = append([]byte(nil), value...)
 	return nil
 }
