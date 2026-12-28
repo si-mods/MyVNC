@@ -422,7 +422,15 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 		a.connectCompanion(t, target, server, target.Addr(), nil, false, again)
 		return
 	}
-	if !t.localHidden {
+	if again && target.ExplicitScheme && t.mdpUpgradedAddr != "" && a.cfg.EffectiveCompanionMode() != "off" {
+		a.connectCompanion(t, target, server, t.mdpUpgradedAddr, nil, true, true)
+		return
+	}
+	// An explicit ard:// or vnc:// scheme pins that protocol rather than
+	// silently upgrading to Mac Companion (MDP) before connecting; an active
+	// RFB/ARD session still offers a calm in-session switch to MDP when
+	// CompanionMode is enabled.
+	if !t.localHidden && !target.ExplicitScheme {
 		if mode := a.cfg.EffectiveCompanionMode(); mode != "off" {
 			a.probeAndConnect(t, target, server, mode, again)
 			return
@@ -835,8 +843,10 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	t.cancelReconnect()
 	if s.IsCompanion() {
 		t.sess, t.addr, t.compToken, t.secType = s, addr, pass, s.SecurityType()
+		t.mdpUpgradedAddr = addr
 	} else {
 		t.sess, t.addr, t.user, t.pass, t.secType = s, addr, user, pass, s.SecurityType()
+		t.mdpUpgradedAddr = ""
 	}
 	s.SetRotation(a.cfg.Orientation)
 	t.stage, t.step = stageFirstFrame, locales.StepFirstFrame

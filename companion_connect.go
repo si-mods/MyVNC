@@ -211,6 +211,9 @@ func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr st
 				if t.mdpSwitching { // back to the connection the user came from
 					t.mdpSwitching, t.mdpOfferDismiss = false, true
 				}
+				if outcome == companionOutcomeFallbackARD {
+					t.mdpUpgradedAddr = ""
+				}
 			})
 		}
 		switch outcome {
@@ -451,6 +454,7 @@ func (a *app) upgradeTabToMDP(t *tab) {
 // session panel but does not pop up again.
 func (a *app) switchBack(t *tab, server string, err error) {
 	t.mdpSwitching, t.mdpOfferDismiss = false, true
+	t.mdpUpgradedAddr = ""
 	if err != nil {
 		if errors.Is(err, companion.ErrAuthFailed) {
 			t.compToken = "" // the next switch asks again

@@ -353,7 +353,7 @@ func TestCompanionCredentialIsolationAndUsernamePreserved(t *testing.T) {
 	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
 		t.Fatal(err)
 	}
-	server := "ard://" + vncSrv
+	server := vncSrv
 	a.cfg.AddServer(server)
 	comp := a.cfg.Computers[server]
 	comp.Username = "alice"
@@ -788,7 +788,8 @@ func TestBridgeLockedToARDDisablesHighPerformanceVirtualDisplayAndGuardsBounce(t
 	}
 }
 
-func TestCompanionTakenOverShowsUseHereWithoutAutoReconnect(t *testing.T) {
+func startTestCompanionTakeoverServer(t *testing.T, token string) *testCompanionServer {
+	t.Helper()
 	cert, _, err := companion.GenerateSelfSignedCert("127.0.0.1")
 	if err != nil {
 		t.Fatal(err)
@@ -796,7 +797,7 @@ func TestCompanionTakenOverShowsUseHereWithoutAutoReconnect(t *testing.T) {
 	h := &testCompanionServer{certDER: cert.Certificate[0]}
 	srv, err := companion.NewServer(companion.ServerConfig{
 		TLSConfig:     companion.ServerTLSConfig(cert),
-		Token:         "takeover-tok",
+		Token:         token,
 		SingleSession: true,
 		Welcome: companion.Welcome{
 			Caps:      companion.CapH264 | companion.CapHEVC | companion.CapSessionTakeover,
@@ -814,14 +815,29 @@ func TestCompanionTakenOverShowsUseHereWithoutAutoReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
+	h.srv = srv
+	h.addr = ln.Addr().String()
+	_, p, err := net.SplitHostPort(h.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.port, err = strconv.Atoi(p)
+	if err != nil {
+		t.Fatal(err)
+	}
 	go srv.Serve(ln)
 	t.Cleanup(func() { _ = srv.Close() })
+	return h
+}
+
+func TestCompanionTakenOverShowsUseHereWithoutAutoReconnect(t *testing.T) {
+	cs := startTestCompanionTakeoverServer(t, "takeover-tok")
+	addr := cs.addr
 
 	a := newTestApp(t)
 	a.cfg.Remember = true
 	a.cfg.Reconnect = true
-	if err := a.known.AddCert(addr, cert.Certificate[0]); err != nil {
+	if err := a.known.AddCert(addr, cs.certDER); err != nil {
 		t.Fatal(err)
 	}
 	a.saveCredential(addr, credCompanion, credential{Pass: "takeover-tok"})
@@ -1019,4 +1035,177 @@ func TestCompanionPairingCooldownAndLockoutError(t *testing.T) {
 	if a.active.errText != locales.CompanionPairingLocked() {
 		t.Errorf("lockout errText = %q, want %q", a.active.errText, locales.CompanionPairingLocked())
 	}
+}
+
+func TestExplicitARDDoesNotPromptCompanionPairing(t *testing.T) {
+	for _, mode := range []string{"auto", "only"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			update := make(chan struct{})
+			ardAddr := fakeARD(t, update)
+			cs := startTestCompanionServer(t, "pair-ok")
+
+			a := newTestApp(t)
+			a.cfg.CompanionMode = mode
+			a.cfg.CompanionPort = cs.port
+			a.cfg.Remember = false
+			a.companionOfferInterval = 40 * time.Millisecond
+			if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
+				t.Fatal(err)
+			}
+
+			var probed atomic.Int32
+			a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+				probed.Add(1)
+				return companion.Probe(ctx, addr, opt)
+			}
+
+			server := "ard://" + ardAddr
+			a.open(server)
+			a.until("ARD auth prompt", func() bool { return a.active != nil && a.active.authOpen })
+			tb := a.active
+			if tb.authPairing {
+				t.Fatal("explicit ard:// opened Mac Companion pairing prompt instead of ARD auth")
+			}
+			if !tb.authUserNeeded {
+				t.Fatal("ARD DH auth prompt should ask for username and password")
+			}
+			if got := probed.Load(); got != 0 {
+				t.Fatalf("explicit ard:// probed Mac Companion %d time(s) before ARD connected", got)
+			}
+
+			a.tt.Frame()
+			a.typeInto("Username", "alice")
+			a.typeInto("Password", "secret")
+			if err := a.tt.Click("OK"); err != nil {
+				t.Fatal(err)
+			}
+			a.until("ARD session connected", func() bool { return tb.sess != nil && tb.name == "Mac" })
+			close(update)
+
+			if tb.sess.IsCompanion() {
+				t.Fatal("explicit ard:// must stay on ARD instead of auto-hijacking to MDP")
+			}
+
+			// In-session upgrade offer still works calmly once ARD is live.
+			a.until("in-session MDP upgrade offer shown", func() bool { return tb.mdpOfferAddr == cs.addr })
+			a.disconnect()
+		})
+	}
+}
+
+func TestExplicitARDUpgradedToMDPReclaimsMDPOnUseHere(t *testing.T) {
+	update := make(chan struct{})
+	ardAddr := fakeARD(t, update)
+	cs := startTestCompanionTakeoverServer(t, "switch-tok")
+	compAddr := cs.addr
+
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = cs.port
+	a.cfg.Remember = true
+	a.companionOfferInterval = 40 * time.Millisecond
+	if err := a.known.AddCert(compAddr, cs.certDER); err != nil {
+		t.Fatal(err)
+	}
+	a.saveCredential(compAddr, credCompanion, credential{Pass: "switch-tok"})
+
+	a.openWithUser("ard://"+ardAddr, "alice", "secret")
+	tb := a.active
+	a.until("ARD session connected", func() bool { return tb.sess != nil && tb.name == "Mac" })
+	close(update)
+	if tb.sess.IsCompanion() {
+		t.Fatal("expected initial ARD session")
+	}
+
+	a.until("MDP upgrade offer shown", func() bool { return tb.mdpOfferAddr == compAddr })
+	a.upgradeTabToMDP(tb)
+	a.until("upgraded to MDP", func() bool { return tb.sess != nil && tb.sess.IsCompanion() })
+	if tb.user != "alice" || tb.pass != "secret" {
+		t.Fatalf("ARD credentials lost on upgrade: user=%q pass=%q", tb.user, tb.pass)
+	}
+
+	// Another device takes over the upgraded MDP session; "Use Here" must reclaim MDP.
+	other, err := companion.Dial(context.Background(), compAddr, companion.Options{
+		ClientName: "MacBook-Pro",
+		Token:      "switch-tok",
+		VerifyCertificate: func([]*x509.Certificate, error) error {
+			return nil
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("second device dial: %v", err)
+	}
+	defer other.Close()
+
+	a.until("taken over shown", func() bool { return tb.sess == nil && tb.takenOverBy == "MacBook-Pro" })
+	a.tt.Frame()
+	if err := a.tt.Click("Use Here"); err != nil {
+		t.Fatalf("click Use Here: %v", err)
+	}
+	a.until("reclaimed MDP via Use Here", func() bool {
+		return tb.sess != nil && tb.sess.IsCompanion() && tb.takenOverBy == ""
+	})
+
+	// If CompanionMode is later switched off, reconnecting this explicit ard:// tab returns to ARD.
+	update2 := make(chan struct{})
+	ardAddr2 := fakeARD(t, update2)
+	tb.target = "ard://" + ardAddr2
+	a.cfg.CompanionMode = "off"
+	old := tb.sess
+	a.endSession(tb)
+	old.Close()
+	a.connectTo(tb, tb.target, true)
+	a.until("reconnected over ARD with CompanionMode=off", func() bool { return tb.sess != nil && tb.name == "Mac" })
+	close(update2)
+	if tb.sess.IsCompanion() || tb.mdpUpgradedAddr != "" {
+		t.Fatalf("expected ARD reconnect with CompanionMode=off: companion=%v upgradedAddr=%q", tb.sess.IsCompanion(), tb.mdpUpgradedAddr)
+	}
+	a.disconnect()
+}
+
+func TestExplicitVNCDoesNotHijackToCompanion(t *testing.T) {
+	vncSrv, _ := fakeServer(t, 2, 64, 32)
+	cs := startTestCompanionServer(t, "pair-ok")
+
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = cs.port
+	a.companionOfferInterval = 40 * time.Millisecond
+
+	var probed atomic.Int32
+	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+		probed.Add(1)
+		return companion.Probe(ctx, addr, opt)
+	}
+
+	a.open("vnc://" + vncSrv)
+	a.until("VNC unencrypted warning", func() bool { return a.active != nil && a.active.warnOpen })
+	tb := a.active
+	if got := probed.Load(); got != 0 {
+		t.Fatalf("explicit vnc:// probed Companion %d time(s) before VNC connected", got)
+	}
+	a.tt.Frame()
+	if err := a.tt.Click("Continue"); err != nil {
+		t.Fatal(err)
+	}
+	a.until("VNC auth prompt", func() bool { return tb.authOpen })
+	if tb.authPairing {
+		t.Fatal("explicit vnc:// opened Companion pairing prompt instead of VNC password prompt")
+	}
+	if got := probed.Load(); got != 0 {
+		t.Fatalf("explicit vnc:// probed Companion %d time(s) before VNC connected", got)
+	}
+
+	a.tt.Frame()
+	a.tt.Type("secret")
+	if err := a.tt.Click("OK"); err != nil {
+		t.Fatal(err)
+	}
+	a.until("explicit vnc:// first frame", func() bool {
+		return tb.sess != nil && tb.sess.Screen != nil
+	})
+	if tb.sess.IsCompanion() {
+		t.Fatal("explicit vnc:// must not auto-hijack to Companion")
+	}
+	a.disconnect()
 }
