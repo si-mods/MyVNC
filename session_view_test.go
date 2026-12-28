@@ -770,10 +770,13 @@ func TestKeyboardCaptureSyncsAcrossModalsFocusAndDirectText(t *testing.T) {
 		t.Fatalf("grab did not restore after closing settings: log=%v", grabLog)
 	}
 
-	// Blur releases grab; focus restores it.
+	// Blur releases grab and suppresses direct text; focus restores both.
 	a.blur()
 	if a.grabbed {
 		t.Fatalf("grab stayed active on blur: log=%v", grabLog)
+	}
+	if a.hookText('中') {
+		t.Fatal("hookText intercepted character while window was unfocused")
 	}
 	a.focus()
 	if !a.grabbed {

@@ -466,3 +466,72 @@ func TestDecodeKeyMessageNeverMutatesOriginalMessage(t *testing.T) {
 		})
 	}
 }
+
+func TestShouldInterceptLLKey(t *testing.T) {
+	const target = uintptr(0x1234)
+	var preHeld byte
+
+	// Normal foreground key is intercepted.
+	if !shouldInterceptLLKey(target, target, wmKeyDown, 'A', &preHeld) {
+		t.Error("foreground letter should be intercepted")
+	}
+	// Background window is never intercepted.
+	if shouldInterceptLLKey(0x9999, target, wmKeyDown, 'A', &preHeld) {
+		t.Error("background window key should not be intercepted")
+	}
+	// Lock keys and VK_PACKET must pass through Windows intact.
+	for _, vk := range []uint32{keymap.VK_CAPITAL, keymap.VK_NUMLOCK, keymap.VK_SCROLL, keymap.VK_PACKET} {
+		if shouldInterceptLLKey(target, target, wmKeyDown, vk, &preHeld) {
+			t.Errorf("vk %#x must pass through lowLevelProc", vk)
+		}
+	}
+	// Pre-held key release passes through once and clears its preHeld bit.
+	preHeld = 0x80
+	if shouldInterceptLLKey(target, target, wmKeyUp, 'A', &preHeld) {
+		t.Error("pre-held key release should pass through")
+	}
+	if preHeld != 0 {
+		t.Fatalf("preHeld = %#x, want 0 after release", preHeld)
+	}
+}
+
+func TestSurrogatePairSurvivesKeyUpAndNeverLeaksLowHalf(t *testing.T) {
+	var got []rune
+	reject := false
+	h := &KeyboardHook{
+		cb: KeyboardCallbacks{
+			OnKey:     func(keymap.WinKey) bool { return true },
+			WantsText: func() bool { return true },
+			OnText: func(r rune) bool {
+				got = append(got, r)
+				return !reject
+			},
+		},
+	}
+	r1, r2 := utf16.EncodeRune('😀')
+	if !h.handleMessage(&msg{Message: wmChar, WParam: uintptr(r1)}) {
+		t.Fatal("high surrogate should be consumed")
+	}
+	// Interleaved WM_KEYUP must not clobber the pending high surrogate.
+	h.handleMessage(&msg{Message: wmKeyUp, WParam: 'A', LParam: 0x1e << 16})
+	if !h.handleMessage(&msg{Message: wmChar, WParam: uintptr(r2)}) {
+		t.Fatal("low surrogate should be consumed")
+	}
+	if !slices.Equal(got, []rune{'😀'}) {
+		t.Fatalf("got = %q, want ['😀']", got)
+	}
+
+	// Even when OnText returns false, low half must still be consumed so no
+	// unpaired low surrogate leaks to the window.
+	reject = true
+	got = nil
+	if !h.handleMessage(&msg{Message: wmChar, WParam: uintptr(r1)}) {
+		t.Fatal("high surrogate should be consumed")
+	}
+	if !h.handleMessage(&msg{Message: wmChar, WParam: uintptr(r2)}) {
+		t.Fatal("low surrogate must still be consumed when OnText returns false")
+	}
+	if !slices.Equal(got, []rune{'😀'}) {
+		t.Fatalf("got = %q, want ['😀']", got)
+	}
+}

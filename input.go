@@ -20,9 +20,6 @@ func (a *app) openMenu() {
 	if t == nil || t.sess == nil {
 		return
 	}
-	if a.sc != nil {
-		a.sendKeys(a.sc.Reset())
-	}
 	t.menuOpen = true
 	a.syncKeyboardCapture()
 }
@@ -486,9 +483,9 @@ func (a *app) hookKey(k keymap.WinKey) bool {
 }
 
 // hookText forwards a direct Unicode character (posted WM_CHAR) to the active
-// remote session as a keysym press+release pair.
+// remote session as a keysym press+release pair while the window is focused.
 func (a *app) hookText(r rune) bool {
-	if !a.wantRemoteKeys() {
+	if !a.wantRemoteKeys() || !a.focused {
 		return false
 	}
 	ks := keymap.UCSToKeysym(uint32(r))
@@ -517,7 +514,7 @@ func wireKeyboard(a *app, win *mygo.Window) {
 			}
 			return took
 		},
-		WantsText: a.wantRemoteKeys,
+		WantsText: func() bool { return a.wantRemoteKeys() && a.focused },
 		OnText: func(r rune) bool {
 			took := a.hookText(r)
 			if took {
@@ -531,15 +528,14 @@ func wireKeyboard(a *app, win *mygo.Window) {
 		return
 	}
 	a.winHooked = true
+	a.closeKeyboard = hook.Close
 	// Only while connected, so that Alt+Tab works in the connect view.
-	failed := false
 	a.setGrab = func(on bool) {
-		if on && failed {
-			return
-		}
 		if err := hook.SetGrab(on); err != nil {
-			failed = true // no retrying each frame
 			a.grabbed = false
+			if on {
+				a.setGrab = nil // no retrying each frame after grab fails
+			}
 			a.log.Warn("keyboard grab", "err", err)
 		}
 	}
