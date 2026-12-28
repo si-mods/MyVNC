@@ -1391,6 +1391,38 @@ func (msgs Messages) FetchClipboard() string {
 	return Catalog.Format(msgs.locale, "fetchClipboard", nil)
 }
 
+// ClipboardCopied says "Clipboard copied"
+// in the language the app shows.
+//
+// Toast after the user asked for the server's clipboard text and it came.
+func ClipboardCopied() string {
+	return Catalog.Say("clipboardCopied", nil)
+}
+
+// ClipboardCopied says "Clipboard copied"
+// in the language of msgs.
+//
+// Toast after the user asked for the server's clipboard text and it came.
+func (msgs Messages) ClipboardCopied() string {
+	return Catalog.Format(msgs.locale, "clipboardCopied", nil)
+}
+
+// ClipboardNothingNew says "Nothing new on the server's clipboard"
+// in the language the app shows.
+//
+// Toast after the user asked for the server's clipboard text and none came.
+func ClipboardNothingNew() string {
+	return Catalog.Say("clipboardNothingNew", nil)
+}
+
+// ClipboardNothingNew says "Nothing new on the server's clipboard"
+// in the language of msgs.
+//
+// Toast after the user asked for the server's clipboard text and none came.
+func (msgs Messages) ClipboardNothingNew() string {
+	return Catalog.Format(msgs.locale, "clipboardNothingNew", nil)
+}
+
 // DownloadFile says "Download a file…"
 // in the language the app shows.
 //
@@ -1439,6 +1471,22 @@ func (msgs Messages) RemotePath() string {
 	return Catalog.Format(msgs.locale, "remotePath", nil)
 }
 
+// DownloadPathHint says "Type the file or folder name"
+// in the language the app shows.
+//
+// Hint under the remote path while it names no file or folder yet.
+func DownloadPathHint() string {
+	return Catalog.Say("downloadPathHint", nil)
+}
+
+// DownloadPathHint says "Type the file or folder name"
+// in the language of msgs.
+//
+// Hint under the remote path while it names no file or folder yet.
+func (msgs Messages) DownloadPathHint() string {
+	return Catalog.Format(msgs.locale, "downloadPathHint", nil)
+}
+
 // Download says "Download"
 // in the language the app shows.
 func Download() string {
@@ -1465,6 +1513,24 @@ func DownloadDone(path string) string {
 // Transfer row state after a download finished.
 func (msgs Messages) DownloadDone(path string) string {
 	return Catalog.Format(msgs.locale, "downloadDone", map[string]any{"path": path})
+}
+
+// ShowInFolder says "Show in folder"
+// in the language the app shows.
+//
+// Button of a finished download: shows the file in the system's file
+// manager.
+func ShowInFolder() string {
+	return Catalog.Say("showInFolder", nil)
+}
+
+// ShowInFolder says "Show in folder"
+// in the language of msgs.
+//
+// Button of a finished download: shows the file in the system's file
+// manager.
+func (msgs Messages) ShowInFolder() string {
+	return Catalog.Format(msgs.locale, "showInFolder", nil)
 }
 
 // Transfers says "Transfers"
@@ -2423,6 +2489,22 @@ func SendCtrlAltDel() string {
 // in the language of msgs.
 func (msgs Messages) SendCtrlAltDel() string {
 	return Catalog.Format(msgs.locale, "sendCtrlAltDel", nil)
+}
+
+// TurnOffViewOnly says "Turn off View only first"
+// in the language the app shows.
+//
+// Tooltip of a session menu item that View only turns off.
+func TurnOffViewOnly() string {
+	return Catalog.Say("turnOffViewOnly", nil)
+}
+
+// TurnOffViewOnly says "Turn off View only first"
+// in the language of msgs.
+//
+// Tooltip of a session menu item that View only turns off.
+func (msgs Messages) TurnOffViewOnly() string {
+	return Catalog.Format(msgs.locale, "turnOffViewOnly", nil)
 }
 
 // LevelSecure says "Encrypted and authenticated"
@@ -3645,6 +3727,56 @@ func (msgs Messages) CloseTab(name string) string {
 	return Catalog.Format(msgs.locale, "closeTab", map[string]any{"name": name})
 }
 
+// TabNeedsAnswer says "Needs your answer"
+// in the language the app shows.
+//
+// State of a tab whose connection waits for a password or another answer,
+// in its tooltip.
+func TabNeedsAnswer() string {
+	return Catalog.Say("tabNeedsAnswer", nil)
+}
+
+// TabNeedsAnswer says "Needs your answer"
+// in the language of msgs.
+//
+// State of a tab whose connection waits for a password or another answer,
+// in its tooltip.
+func (msgs Messages) TabNeedsAnswer() string {
+	return Catalog.Format(msgs.locale, "tabNeedsAnswer", nil)
+}
+
+// TabFailed says "Connection failed"
+// in the language the app shows.
+//
+// State of a tab whose connection failed or ended, in its tooltip.
+func TabFailed() string {
+	return Catalog.Say("tabFailed", nil)
+}
+
+// TabFailed says "Connection failed"
+// in the language of msgs.
+//
+// State of a tab whose connection failed or ended, in its tooltip.
+func (msgs Messages) TabFailed() string {
+	return Catalog.Format(msgs.locale, "tabFailed", nil)
+}
+
+// TabReconnecting says "Reconnecting…"
+// in the language the app shows.
+//
+// State of a tab that is getting a dropped connection back, in its tooltip.
+func TabReconnecting() string {
+	return Catalog.Say("tabReconnecting", nil)
+}
+
+// TabReconnecting says "Reconnecting…"
+// in the language of msgs.
+//
+// State of a tab that is getting a dropped connection back, in its tooltip.
+func (msgs Messages) TabReconnecting() string {
+	return Catalog.Format(msgs.locale, "tabReconnecting", nil)
+}
+
 // Close says "Close"
 // in the language the app shows.
 //
@@ -3727,6 +3859,74 @@ func CloseSessions() string {
 // The button that closes the window and its sessions.
 func (msgs Messages) CloseSessions() string {
 	return Catalog.Format(msgs.locale, "closeSessions", nil)
+}
+
+// CloseSessionsTransfers says "{count, plural, one {It also stops # file transfer.} other {It also stops # file transfers.}}"
+// in the language the app shows.
+//
+// Second sentence of the question when the window closes with several
+// sessions open, while files transfer.
+func CloseSessionsTransfers(count int) string {
+	return Catalog.Say("closeSessionsTransfers", map[string]any{"count": count})
+}
+
+// CloseSessionsTransfers says "{count, plural, one {It also stops # file transfer.} other {It also stops # file transfers.}}"
+// in the language of msgs.
+//
+// Second sentence of the question when the window closes with several
+// sessions open, while files transfer.
+func (msgs Messages) CloseSessionsTransfers(count int) string {
+	return Catalog.Format(msgs.locale, "closeSessionsTransfers", map[string]any{"count": count})
+}
+
+// StopTransfersTitle says "{count, plural, one {Stop # file transfer and disconnect?} other {Stop # file transfers and disconnect?}}"
+// in the language the app shows.
+//
+// Title of the question when a session with file transfers under way is
+// about to be closed.
+func StopTransfersTitle(count int) string {
+	return Catalog.Say("stopTransfersTitle", map[string]any{"count": count})
+}
+
+// StopTransfersTitle says "{count, plural, one {Stop # file transfer and disconnect?} other {Stop # file transfers and disconnect?}}"
+// in the language of msgs.
+//
+// Title of the question when a session with file transfers under way is
+// about to be closed.
+func (msgs Messages) StopTransfersTitle(count int) string {
+	return Catalog.Format(msgs.locale, "stopTransfersTitle", map[string]any{"count": count})
+}
+
+// KeepConnected says "Keep connected"
+// in the language the app shows.
+//
+// The button that keeps the session and its file transfers.
+func KeepConnected() string {
+	return Catalog.Say("keepConnected", nil)
+}
+
+// KeepConnected says "Keep connected"
+// in the language of msgs.
+//
+// The button that keeps the session and its file transfers.
+func (msgs Messages) KeepConnected() string {
+	return Catalog.Format(msgs.locale, "keepConnected", nil)
+}
+
+// StopAndDisconnect says "Stop and disconnect"
+// in the language the app shows.
+//
+// The button that stops the file transfers and closes the session.
+func StopAndDisconnect() string {
+	return Catalog.Say("stopAndDisconnect", nil)
+}
+
+// StopAndDisconnect says "Stop and disconnect"
+// in the language of msgs.
+//
+// The button that stops the file transfers and closes the session.
+func (msgs Messages) StopAndDisconnect() string {
+	return Catalog.Format(msgs.locale, "stopAndDisconnect", nil)
 }
 
 // SearchComputers says "Search computers…"
@@ -4173,6 +4373,22 @@ func (msgs Messages) WaitingFirstFrameNote() string {
 	return Catalog.Format(msgs.locale, "waitingFirstFrameNote", nil)
 }
 
+// ConnectingSlow says "This is taking longer than usual. Check that the computer is awake."
+// in the language the app shows.
+//
+// Helper note after ten seconds without an answer from the computer.
+func ConnectingSlow() string {
+	return Catalog.Say("connectingSlow", nil)
+}
+
+// ConnectingSlow says "This is taking longer than usual. Check that the computer is awake."
+// in the language of msgs.
+//
+// Helper note after ten seconds without an answer from the computer.
+func (msgs Messages) ConnectingSlow() string {
+	return Catalog.Format(msgs.locale, "connectingSlow", nil)
+}
+
 // EscToCancel says "Press Esc to cancel"
 // in the language the app shows.
 //
@@ -4505,20 +4721,36 @@ func (msgs Messages) ReconnectingCalmTitle(server string) string {
 	return Catalog.Format(msgs.locale, "reconnectingCalmTitle", map[string]any{"server": server})
 }
 
-// ReconnectingCalmDetail says "Attempt {attempt} of {total}. Waiting for the network to come back—your saved settings are kept."
+// ReconnectingCalmDetail says "Attempt {attempt} of {total}. Next try in {seconds} s."
 // in the language the app shows.
 //
-// Calm supporting line while automatically reconnecting.
-func ReconnectingCalmDetail(attempt int, total int) string {
-	return Catalog.Say("reconnectingCalmDetail", map[string]any{"attempt": attempt, "total": total})
+// Calm supporting line while waiting to reconnect, counting down.
+func ReconnectingCalmDetail(attempt int, total int, seconds int) string {
+	return Catalog.Say("reconnectingCalmDetail", map[string]any{"attempt": attempt, "total": total, "seconds": seconds})
 }
 
-// ReconnectingCalmDetail says "Attempt {attempt} of {total}. Waiting for the network to come back—your saved settings are kept."
+// ReconnectingCalmDetail says "Attempt {attempt} of {total}. Next try in {seconds} s."
 // in the language of msgs.
 //
-// Calm supporting line while automatically reconnecting.
-func (msgs Messages) ReconnectingCalmDetail(attempt int, total int) string {
-	return Catalog.Format(msgs.locale, "reconnectingCalmDetail", map[string]any{"attempt": attempt, "total": total})
+// Calm supporting line while waiting to reconnect, counting down.
+func (msgs Messages) ReconnectingCalmDetail(attempt int, total int, seconds int) string {
+	return Catalog.Format(msgs.locale, "reconnectingCalmDetail", map[string]any{"attempt": attempt, "total": total, "seconds": seconds})
+}
+
+// ReconnectingNow says "Attempt {attempt} of {total}: connecting…"
+// in the language the app shows.
+//
+// The same line while the try is under way.
+func ReconnectingNow(attempt int, total int) string {
+	return Catalog.Say("reconnectingNow", map[string]any{"attempt": attempt, "total": total})
+}
+
+// ReconnectingNow says "Attempt {attempt} of {total}: connecting…"
+// in the language of msgs.
+//
+// The same line while the try is under way.
+func (msgs Messages) ReconnectingNow(attempt int, total int) string {
+	return Catalog.Format(msgs.locale, "reconnectingNow", map[string]any{"attempt": attempt, "total": total})
 }
 
 // SummaryVideoTitle says "Video quality"
@@ -5091,6 +5323,56 @@ func TransferDownloading() string {
 // Compact session transfer chip label during a download.
 func (msgs Messages) TransferDownloading() string {
 	return Catalog.Format(msgs.locale, "transferDownloading", nil)
+}
+
+// TransferSavedName says "Saved {name}"
+// in the language the app shows.
+//
+// Transfer chip or toast after a download is done.
+func TransferSavedName(name string) string {
+	return Catalog.Say("transferSavedName", map[string]any{"name": name})
+}
+
+// TransferSavedName says "Saved {name}"
+// in the language of msgs.
+//
+// Transfer chip or toast after a download is done.
+func (msgs Messages) TransferSavedName(name string) string {
+	return Catalog.Format(msgs.locale, "transferSavedName", map[string]any{"name": name})
+}
+
+// TransferSentName says "Sent {name}"
+// in the language the app shows.
+//
+// Transfer chip or toast after an upload is done.
+func TransferSentName(name string) string {
+	return Catalog.Say("transferSentName", map[string]any{"name": name})
+}
+
+// TransferSentName says "Sent {name}"
+// in the language of msgs.
+//
+// Transfer chip or toast after an upload is done.
+func (msgs Messages) TransferSentName(name string) string {
+	return Catalog.Format(msgs.locale, "transferSentName", map[string]any{"name": name})
+}
+
+// View says "View"
+// in the language the app shows.
+//
+// Button of a toast about a file transfer of another tab: shows that tab
+// and its transfers.
+func View() string {
+	return Catalog.Say("view", nil)
+}
+
+// View says "View"
+// in the language of msgs.
+//
+// Button of a toast about a file transfer of another tab: shows that tab
+// and its transfers.
+func (msgs Messages) View() string {
+	return Catalog.Format(msgs.locale, "view", nil)
 }
 
 // SignInToServer says "Sign in to {server}"

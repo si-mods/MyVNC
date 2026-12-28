@@ -129,7 +129,9 @@ func TestCompanionSessionUIActions(t *testing.T) {
 	tb.sess.Screen = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 16, 16)))
 	a.tt.Frame()
 
-	// Open session panel: check CoreHID Touch badge and Gather windows button.
+	// Open session panel: check CoreHID Touch badge and Gather windows button,
+	// in a window tall enough to show both without scrolling.
+	a.tt.Resize(800, 800)
 	a.openMenu()
 	a.tt.Frame()
 	if !a.tt.HasText("CoreHID Touch") || !a.tt.HasText("Gather windows") {

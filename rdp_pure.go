@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"runtime"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/locales"
@@ -36,7 +37,7 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	t.connecting, t.cancel = true, cancel
+	t.connecting, t.since, t.cancel = true, time.Now(), cancel
 	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
 	if !again {
 		t.errText = ""

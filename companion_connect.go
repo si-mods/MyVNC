@@ -226,7 +226,7 @@ func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr st
 		a.saveConfig()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.connecting, t.cancel = true, cancel
+	t.connecting, t.since, t.cancel = true, time.Now(), cancel
 	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
 	if !again {
 		t.errText = ""

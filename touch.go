@@ -3,6 +3,7 @@
 package main
 
 import (
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -57,7 +58,8 @@ func (a *app) touchable(x, y float32) bool {
 	in := func(r ui.Rect) bool {
 		return r.W > 0 && r.H > 0 && x >= r.X && y >= r.Y && x < r.X+r.W && y < r.Y+r.H
 	}
-	return in(a.screenRect) && !in(a.pillRect) && !in(a.hpBannerRect) && !in(a.chipRect)
+	onToast := slices.ContainsFunc(a.toastRects, func(r *ui.Rect) bool { return in(*r) })
+	return in(a.screenRect) && !in(a.pillRect) && !in(a.hpBannerRect) && !in(a.chipRect) && !onToast
 }
 
 // touchEvent is the touch hook's callback, on the main thread.

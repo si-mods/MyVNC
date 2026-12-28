@@ -39,8 +39,9 @@ type reconnect struct {
 	active  bool
 	attempt int // of the next try, from 0
 	server  string
-	gen     int  // invalidates the timers of canceled tries
-	limit30 bool // the lost session's decoder asked for 30 fps; the next keeps it
+	gen     int       // invalidates the timers of canceled tries
+	due     time.Time // of the next try
+	limit30 bool      // the lost session's decoder asked for 30 fps; the next keeps it
 	timer   *time.Timer
 }
 
@@ -539,7 +540,7 @@ func (a *app) connectRFB(t *tab, target viewer.Target, server string, again bool
 	}
 	t.mdp.onRFBConnectStart()
 	ctx, cancel := context.WithCancel(context.Background())
-	t.connecting, t.cancel = true, cancel
+	t.connecting, t.since, t.cancel = true, time.Now(), cancel
 	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
 	if !again {
 		t.errText = ""
@@ -862,13 +863,13 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		if t.rc.active && !final {
 			a.scheduleReconnect(t)
 		} else {
-			t.cancelReconnect() // the tab shows the error; its transfers wait for Retry
+			a.endReconnect(t) // the tab shows the error; its transfers wait for Retry
 		}
 		return
 	}
 	if s == nil {
 		t.mdp.onConnectFailed()
-		t.cancelReconnect()
+		a.endReconnect(t)
 		return // canceled
 	}
 	t.cancelReconnect()
@@ -905,7 +906,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	if t.localHidden {
 		name = locales.HiddenDesktop()
 	}
-	t.name, t.buttons, t.ptrMove, t.errText, t.errKind = name, 0, false, "", errKindNone
+	t.name, t.buttons, t.swallowed, t.ptrMove, t.errText, t.errKind = name, 0, 0, false, "", errKindNone
 	t.wheelPend = nil
 	t.scrollAcc = [2]float32{}
 	t.ungrabbed, t.menuOpen, t.srvLED = false, false, keymap.LEDUnknown
@@ -936,6 +937,10 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		// A tab in the background does not replace what the user copied.
 		if t == a.active && t.sess == s && !a.cfg.ViewOnly && a.cfg.AcceptClipboard {
 			a.svc.WriteClipboard(text)
+			if t.clipAsked {
+				t.clipAsked = false
+				a.notify(locales.ClipboardCopied())
+			}
 		}
 	}
 	s.OnBell = a.beep
@@ -1084,6 +1089,7 @@ func (a *app) rdpLoginComplete(t *tab, r *win32.RDP, server, addr, account, pass
 	if !a.has(t) || t.rdp != r {
 		return
 	}
+	t.rdpUp = true
 	if slices.Contains(a.cfg.Servers, server) {
 		c := a.cfg.Computers[server]
 		c.Last = time.Now()
@@ -1106,14 +1112,33 @@ func (a *app) rdpDisconnected(t *tab, r *win32.RDP, reason int32) {
 	if !a.has(t) || t.rdp != r {
 		return
 	}
+	up, ext := t.rdpUp, r.ExtendedReason()
 	msg := r.ErrorDescription(reason)
 	if msg == "" {
 		msg = locales.Disconnected(fmt.Sprintf("code %d", reason))
 	}
-	a.log.Info("RDP disconnected", "reason", reason, "text", msg)
+	a.log.Info("RDP disconnected", "reason", reason, "extended", ext, "loggedIn", up, "text", msg)
 	a.disconnectRDP(t)
+	if up && rdpEndedCleanly(reason, ext) {
+		a.closeTab(t)
+		return
+	}
 	t.errText = msg
-	t.errKind = classifyError(errors.New(msg), true)
+	t.errKind = classifyError(errors.New(msg), up)
+}
+
+// rdpEndedCleanly reports whether a Remote Desktop session ended because
+// somebody signed out or disconnected it on the remote side: no error to
+// show. reason is OnDisconnected's and ext the control's
+// ExtendedDisconnectReason, 0 when it has none.
+func rdpEndedCleanly(reason, ext int32) bool {
+	switch ext {
+	case 0:
+		return reason == 2 // disconnectReasonRemoteByUser
+	case 1, 2, 11, 12: // disconnect and logoff, by a program or the user
+		return true
+	}
+	return false
 }
 
 // scheduleRDPResize changes the remote desktop once the window size has
@@ -1191,7 +1216,7 @@ func (a *app) disconnectRDP(t *tab) {
 		t.rdp.Close()
 		t.rdp = nil
 	}
-	t.rdpAddr = ""
+	t.rdpAddr, t.rdpUp = "", false
 	a.setTitle(t, false)
 	a.syncKeyboardCapture()
 }
@@ -1229,9 +1254,12 @@ func (a *app) disconnected(t *tab, s *viewer.Session, err error) {
 		a.closeTab(t) // the server ended it
 		return
 	}
-	if t == a.active {
-		a.fullScreen(false)
-	}
+	defer func() {
+		// While it reconnects the window stays as it is.
+		if t == a.active && !t.rc.active {
+			a.fullScreen(false)
+		}
+	}()
 	if errors.Is(err, companion.ErrTakenOver) {
 		var to *companion.TakenOverError
 		by := ""
@@ -1274,10 +1302,10 @@ func (a *app) scheduleReconnect(t *tab) {
 	d, ok := viewer.ReconnectDelay(t.rc.attempt)
 	if !ok {
 		a.log.Info("giving up reconnecting", "server", t.rc.server)
-		t.cancelReconnect() // the tab shows the error; its transfers wait for Retry
+		a.endReconnect(t) // the tab shows the error; its transfers wait for Retry
 		return
 	}
-	t.rc.active = true
+	t.rc.active, t.rc.due = true, time.Now().Add(d)
 	t.rc.gen++
 	gen := t.rc.gen
 	a.log.Info("reconnecting", "server", t.rc.server, "attempt", t.rc.attempt+1, "in", d)
@@ -1289,6 +1317,16 @@ func (a *app) scheduleReconnect(t *tab) {
 			}
 		})
 	})
+}
+
+// endReconnect gives up getting t's session back: without one, full screen
+// has nothing to show.
+func (a *app) endReconnect(t *tab) {
+	was := t.rc.active
+	t.cancelReconnect()
+	if was && t == a.active {
+		a.fullScreen(false)
+	}
 }
 
 func (t *tab) cancelReconnect() {

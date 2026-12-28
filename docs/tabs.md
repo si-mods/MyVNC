@@ -156,13 +156,17 @@ open ──► connecting ──► session ──► disconnected ──► rec
   the home page has no single error to show.
 - **Disconnected / reconnecting.** Each tab has its own `reconnect`. A
   background tab that drops reconnects on its own timer. Its tab shows a
-  spinner.
+  spinner. The active tab shows one card for all of it, which counts down to
+  the next try, and full screen stays until the reconnect gives up or is
+  canceled.
 - **Close.** The tab's close button, or Disconnect in its session panel,
   closes the session, cancels its reconnect, gives up its transfers, saves
   its thumbnail and removes the tab. The tab to its right becomes active,
-  else the one to its left, else the home tab.
+  else the one to its left, else the home tab. While files transfer, the
+  user is asked first.
 - **Window close.** When more than one session is live, the window asks
-  "Close N sessions?" first. Then every tab closes as above.
+  "Close N sessions?" first. With one, it asks only while files transfer.
+  Then every tab closes as above.
 
 ### Layout
 
@@ -179,12 +183,15 @@ icon and the window controls:
 
 - A tab shows the computer's name (`sessionName`), a state mark and a close
   button. The mark is the protection color while connected (the colors of
-  `levelOf`), a spinner while connecting or reconnecting, and a warning
-  dot when the tab waits for a prompt or failed.
+  `levelOf`), a spinner while connecting or reconnecting, and an
+  alert sign when the tab waits for a prompt (amber) or failed (red). The
+  tooltip says the state in words. Tab and the arrow keys reach the tabs.
 - The `+` tab is the home page: the computer cards, Add computer and
-  Settings. It is always last.
+  Settings. It is always last, and always in view.
 - Tabs share the width and shrink to a minimum width with an ellipsis.
-  Past that, the strip scrolls horizontally. The session panel button
+  Past that, they scroll sideways beside the `+` tab, also with the wheel,
+  and the active tab scrolls into view. In a narrow window the app icon goes
+  and the status badges keep only their icon. The session panel button
   (`⋯`) stays at the right and acts on the active tab.
 - With no session open, the window looks as it does today: no strip, the
   home page with the app's name in the title bar.
@@ -269,8 +276,8 @@ The connection goroutine of a tab blocks on that tab's reply channel
 (`ask` in `main.go`), as now. The prompt state moves into `tab`.
 
 - A prompt for the active tab shows as a modal, as now.
-- A prompt for a background tab does not show. The tab gets the warning
-  dot. When the user activates it, the modal shows.
+- A prompt for a background tab does not show. The tab gets the alert
+  sign. When the user activates it, the modal shows.
 - `modal()` looks at the active tab's prompts and the window's dialogs.
 
 Today `connected` closes all prompts (`a.authOpen, a.keyOpen, … = false`);
@@ -282,7 +289,9 @@ Each tab owns a `viewer.Transfers` made with `NewTransfers` when the tab
 opens. `Attach`, `Detach` and `GiveUp` happen on that tab's session events,
 so an interrupted upload resumes after that tab's reconnect. The transfer
 chip and the transfer list in the session panel show the active tab's
-jobs. The name-clash dialog is a prompt of its tab (see Prompts). The
+jobs. The chip then tells how a job ended: for a few seconds when it is
+done, until the panel opens when it failed. A job of a background tab tells
+it in a toast. The name-clash dialog is a prompt of its tab (see Prompts). The
 window's `OnClosed` closes every tab's `Transfers`.
 
 ### RDP tabs

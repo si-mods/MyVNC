@@ -56,6 +56,9 @@ The mouse can always switch tabs in the title bar. Full screen does not
 apply to RDP tabs: showing one leaves full screen, and a VNC tab shown
 after it goes back to it.
 
+Signing out or disconnecting on the remote side closes the tab. Any other
+end leaves the tab with the error and Retry.
+
 By default the remote desktop follows the window size and the scale of this
 PC. To set them by hand, right-click the computer's card and choose
 **Edit...**. **Resolution** is Follow window, a common size or a custom

@@ -113,6 +113,10 @@ func (a *app) rdpTop(full bool) int32 {
 	return int32(math.Round(float64(titleH * s)))
 }
 
+// slowConnect is how long a computer may take to answer before the wait
+// says that it is long.
+const slowConnect = 10 * time.Second
+
 // connectingView is a tab getting its session: connecting, waiting for
 // the first frame, or reconnecting after a drop.
 func (a *app) connectingView(t *tab) {
@@ -125,7 +129,7 @@ func (a *app) connectingView(t *tab) {
 			t.cancel() // switchBack restores the previous connection
 		case t.rc.active:
 			// The tab stays, with the error and Retry.
-			t.cancelReconnect()
+			a.endReconnect(t)
 			if t.cancel != nil {
 				t.cancel()
 			}
@@ -139,22 +143,31 @@ func (a *app) connectingView(t *tab) {
 		}
 	}))
 	width := func(w float32) func() float32 { return func() float32 { return min(w, size.Get().Width-32) } }
+	slow := ui.NewSignal(false)
+	ui.OnCleanup(c.After(max(slowConnect-time.Since(t.since), 0), func() { slow.Set(true) }))
 	a.page(k, func() { a.tabsBar(k, false) }, func() {
 		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(0, 16, titleH, 16)).Children(func() {
 			type shown struct{ reconnect, modal bool }
-			keyed(a, func() shown { return shown{t.rc.active && !t.connecting, a.modal()} }, func(sh shown) {
+			keyed(a, func() shown { return shown{t.rc.active, a.modal()} }, func(sh shown) {
 				if sh.reconnect {
+					a.ticker(func() {}) // counts down to the next try
 					var actions []noticeAction
 					if !sh.modal {
 						actions = []noticeAction{
-							{Label: locales.ReconnectNow(), Primary: true, OnClick: a.on(func() { a.reconnectNow(t) })},
+							{Label: locales.ReconnectNow(), Primary: true, OnClick: a.on(func() { a.reconnectNow(t) }), Disabled: a.is(func() bool { return t.connecting })},
 							{Label: locales.Cancel(), OnClick: a.on(cancelConnect)},
 						}
 					}
 					calmNoticeCard(toneWarn, "rotate-ccw",
 						a.str(func() string { return locales.ReconnectingCalmTitle(t.rc.server) }),
 						a.str(func() string {
-							detail := locales.ReconnectingCalmDetail(t.rc.attempt+1, viewer.ReconnectAttempts)
+							// One line either way, so that the buttons stay where
+							// they are.
+							detail := locales.ReconnectingNow(t.rc.attempt, viewer.ReconnectAttempts)
+							if !t.connecting {
+								left := math.Ceil(time.Until(t.rc.due).Seconds())
+								detail = locales.ReconnectingCalmDetail(t.rc.attempt+1, viewer.ReconnectAttempts, int(max(left, 1)))
+							}
 							if t.errText != "" {
 								detail += "\n" + t.errText
 							}
@@ -193,8 +206,8 @@ func (a *app) connectingView(t *tab) {
 					a.show(func() bool { return t.stage == stageFirstFrame && !t.mdp.isSwitching() }, func() {
 						ui.Text(locales.WaitingFirstFrameNote()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.TextAlign(s.Center))
 					})
-					a.show(func() bool { return t.rc.active && t.errText != "" }, func() {
-						ui.Text(a.str(func() string { return t.errText })).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.TextAlign(s.Center))
+					a.show(func() bool { return slow.Get() && t.stage == stageConnect && !t.mdp.isSwitching() }, func() {
+						ui.Text(locales.ConnectingSlow()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.TextAlign(s.Center))
 					})
 					if !sh.modal {
 						ui.Button(locales.Cancel()).Style(s.Margin(6, 0, 0, 0)).OnClick(a.on(cancelConnect))
@@ -369,7 +382,7 @@ func (a *app) sessionView(t *tab) {
 						if t.menuOpen {
 							return nil
 						}
-						return t.activeTransfer()
+						return t.chipTransfer()
 					}, func(j *viewer.Transfer) {
 						if j != nil {
 							a.transferChip(t, j)
@@ -415,15 +428,13 @@ func (t *tab) sessionName() string {
 func (a *app) sessionTitle(k *colors, t *tab) {
 	a.tabsBar(k, false)
 	a.show(func() bool { return a.cfg.ViewOnly }, func() {
-		pillBadge("eye", locales.BadgeViewOnly(), toneWarn)
+		barBadge("eye", locales.BadgeViewOnly(), toneWarn, "")
 	})
 	a.show(func() bool { return t.ungrabbed && !a.cfg.ViewOnly }, func() {
-		b := pillBadge("key-round", locales.BadgeKeyboardUngrabbed(), toneNeutral)
-		if sc := a.shortcutHint("G"); sc != "" {
-			b.Tooltip(sc)
-		}
+		barBadge("key-round", locales.BadgeKeyboardUngrabbed(), toneNeutral, a.shortcutHint("G"))
 	})
-	ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+	// Pressing a tool leaves the focus with the remote screen, for typing.
+	ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).KeepFocus().Children(func() {
 		sessionToolButton("activity", locales.TipConnectionStats(), "", a.is(func() bool { return a.cfg.Stats }), a.on(func() {
 			a.cfg.Stats = !a.cfg.Stats
 			a.saveConfig()
@@ -437,9 +448,16 @@ func (a *app) sessionTitle(k *colors, t *tab) {
 			a.is(func() bool { return t.menuOpen }), a.on(func() { a.toggleMenu(t) }))
 		a.panelPopover(k, menuBtn, t)
 		ui.Box().Style(s.Width(1), s.Height(16), s.Margin(0, 3), s.Background(k.tabSep))
-		sessionToolButton("power", locales.TipDisconnect(), "", func() bool { return false }, a.on(a.disconnect))
+		sessionToolButton("power", locales.TipDisconnect(), "", func() bool { return false }, a.on(func() { a.askCloseTab(t) }))
 	})
 }
+
+// pillInk is the color of the state icons on the handle and of a transfer
+// that needs a look on its chip, which are dark in a light window too.
+var pillInk = darkInk(s.Hex("#fcd34d"))
+
+// darkInk is the color of a duotone icon in ink on a dark surface.
+func darkInk(ink s.Color) iconColor { return iconColor{ink: ink, body: iconBody(ink, true)} }
 
 // fullscreenPill draws a compact Yosei-style translucent edge handle along
 // the top edge in fullscreen mode: live status dot, subtle grip bar, horizontal
@@ -490,7 +508,10 @@ func (a *app) fullscreenPill(k *colors, t *tab) {
 		ui.Box().Style(s.Width(28), s.Height(3), s.Radius(1.5), s.NoShrink(true), fade,
 			s.Background(s.RGBA(255, 255, 255, 0.46)), s.When(active, s.Background(s.RGBA(255, 255, 255, 0.88))))
 		a.show(func() bool { return a.cfg.ViewOnly }, func() {
-			ui.Icon(icon("eye")).Style(s.Width(11), s.Height(11), s.TextColor(k.warn), s.NoShrink(true))
+			drawIcon("eye", 12, pillInk, nil)
+		})
+		a.show(func() bool { return t.ungrabbed && !a.cfg.ViewOnly }, func() {
+			drawIcon("key-round", 12, pillInk, nil)
 		})
 	})
 	pill.OnPointer(func(pe ui.PointerEvent) {
@@ -516,18 +537,35 @@ func (a *app) fullscreenPill(k *colors, t *tab) {
 
 // panelPopover shows the scrollable session panel below anchor while open.
 func (a *app) panelPopover(k *colors, anchor ui.Element, t *tab) {
-	size, width := ui.Current().Size(), scaled(332)
-	ui.PopoverBase(anchor, bind(a, &t.menuOpen), func(panel ui.Element) {
+	c := ui.Current()
+	size, width := c.Size(), scaled(332)
+	open := bind(a, &t.menuOpen)
+	ui.Watch(open.Get, func(on, was bool) {
+		if on {
+			t.ended = nil // the panel lists it
+		}
+		if was && !on {
+			// A press outside closes the panel and then reaches what is
+			// under it: it is not for the remote computer (pointer).
+			t.menuShut = true
+			c.Post(func() { t.menuShut = false })
+		}
+	})
+	ui.PopoverBase(anchor, open, func(panel ui.Element) {
 		maxH := func() float32 {
 			margin := float32(titleH + 32)
 			if a.cfg.FullScreen {
 				margin = pillH + 32
 			}
-			return min(max(size.Get().Height-margin, 180), 520)
+			return max(size.Get().Height-margin, 180)
 		}
 		panelLook(panel, k).Style(s.Width(func() float32 { return min(width(), size.Get().Width-16) }), s.Padding(6), s.Overflow(s.Clip))
-		ui.ScrollView().Style(s.MaxHeight(maxH), s.Width(s.Percent(100))).Children(func() {
-			a.panel(k, t)
+		ui.Column().Style(s.MaxHeight(maxH), s.Width(s.Percent(100))).Children(func() {
+			scroll := ui.NewScrollState()
+			fadeMore(ui.ScrollView().TrackScroll(scroll).Style(s.MinHeight(0)).Children(func() {
+				a.panel(k, t)
+			}), scroll, true)
+			a.panelFooter(k, t)
 		})
 	}, ui.Placement{Offset: 8})
 }
@@ -614,6 +652,7 @@ func (a *app) sessionSummaryDetail(t *tab, level string) string {
 // panel is the session's menu, TigerVNC's F8 menu: opened from the title
 // bar, the handle in full screen, or with the active shortcut keys.
 func (a *app) panel(k *colors, t *tab) {
+	c := ui.Current()
 	a.show(func() bool { return !a.cfg.Stats && t.sess != nil }, func() { a.statsTicker(t) })
 	live := func(fn func() bool) func() bool { return func() bool { return t.sess != nil && fn() } }
 	ui.Column().Style(s.Padding(4), s.Gap(2)).Children(func() {
@@ -621,17 +660,23 @@ func (a *app) panel(k *colors, t *tab) {
 			a.panelTabs(k)
 			panelDivider(k)
 		}
-		glyph := "lock-open"
-		if t.sess != nil {
-			_, glyph, _ = t.levelOf(k)
+		level := func() (color s.Color, glyph string) {
+			a.rev.Get()
+			if t.sess == nil {
+				return k.textMuted, "lock-open" // it goes: the session ended
+			}
+			color, glyph, _ = t.levelOf(k)
+			return color, glyph
 		}
-		settingsSummaryCard(glyph, a.str(t.sessionName), a.str(func() string {
+		summaryCard(func() {
+			keyed(a, func() string { _, glyph := level(); return glyph }, func(glyph string) { contentIcon(glyph, 18, nil) })
+		}, a.str(t.sessionName), a.str(func() string {
 			if t.sess == nil {
 				return ""
 			}
 			_, _, level := t.levelOf(k)
 			return a.sessionSummaryDetail(t, level)
-		}), true)
+		}), func() s.Color { color, _ := level(); return color })
 		a.show(live(func() bool { return t.sess.HighPerformance() || t.sess.IsCompanion() }), func() {
 			ui.Text(a.str(func() string {
 				if t.sess == nil {
@@ -690,7 +735,10 @@ func (a *app) panel(k *colors, t *tab) {
 			a.switchRow(k, locales.AcceptClipboard(), &a.cfg.AcceptClipboard, a.saveConfig)
 			a.switchRow(k, locales.SendClipboard(), &a.cfg.SendClipboard, a.saveConfig)
 		})
-		fetch := func() bool { return a.cfg.AcceptClipboard && !a.cfg.ViewOnly }
+		// The others send their clipboard by themselves.
+		fetch := live(func() bool {
+			return a.cfg.AcceptClipboard && !a.cfg.ViewOnly && !t.sess.IsCompanion() && !t.sess.IsRDP()
+		})
 		files := live(func() bool { return t.sess.FileCopyAvailable() })
 		gather := live(func() bool {
 			return t.sess.IsCompanion() && t.sess.CompanionCaps()&companion.CapWindowGather != 0
@@ -719,29 +767,48 @@ func (a *app) panel(k *colors, t *tab) {
 		})
 		a.show(fetch, func() {
 			menuItem(k, "clipboard-paste", locales.FetchClipboard(), s.Color{}).OnClick(a.on(func() {
-				a.requestClipboard()
+				a.fetchClipboard(c, t)
 				t.menuOpen = false
 			}))
 		})
 		a.show(files, func() {
-			menuItem(k, "download", locales.DownloadFile(), s.Color{}).OnClick(a.on(func() {
+			a.controlItem(k, "download", locales.DownloadFile()).OnClick(a.on(func() {
 				if t.dlPath == "" {
-					t.dlPath = "/Users/" + a.tabUser(t) + "/"
+					t.dlPath = a.remoteHome(t)
 				}
 				t.dlOpen = true
 				t.menuOpen = false
 			}))
 		})
 		a.show(func() bool { return len(t.xfers.List) > 0 }, func() { a.transfersView(k, t) })
+	})
+}
+
+// controlItem is a menuItem that acts on the remote computer: View only
+// turns it off, and its tooltip says so.
+func (a *app) controlItem(k *colors, glyph, label string) ui.Element {
+	viewOnly := a.is(func() bool { return a.cfg.ViewOnly })
+	return menuItem(k, glyph, label, s.Color{}).Disabled(viewOnly).Tooltip(func() string {
+		if viewOnly() {
+			return locales.TurnOffViewOnly()
+		}
+		return ""
+	})
+}
+
+// panelFooter is the end of the session panel, which stays in view while
+// the rest scrolls.
+func (a *app) panelFooter(k *colors, t *tab) {
+	ui.Column().Style(s.Padding(0, 4, 4, 4), s.Gap(2), s.NoShrink(true)).Children(func() {
 		panelDivider(k)
 		menuItem(k, "sliders", locales.TipSettings(), s.Color{}).OnClick(a.on(a.openSettingsFromSession))
-		menuItem(k, "keyboard", locales.SendCtrlAltDel(), s.Color{}).OnClick(a.on(func() {
+		a.controlItem(k, "keyboard", locales.SendCtrlAltDel()).OnClick(a.on(func() {
 			a.ctrlAltDel()
 			t.menuOpen = false
 		}))
 		menuItem(k, "power", locales.Disconnect(), k.danger).OnClick(a.on(func() {
 			t.menuOpen = false
-			a.disconnect()
+			a.askCloseTab(t)
 		}))
 		type hints struct{ menu, fs string }
 		keyed(a, func() hints { return hints{a.shortcutHint("M"), a.shortcutHint("Enter")} }, func(h hints) {
@@ -760,7 +827,7 @@ func (a *app) panel(k *colors, t *tab) {
 // screen, where the title bar with the tab strip is hidden: a click shows
 // a tab, and its button closes it. The home tab leaves full screen.
 func (a *app) panelTabs(k *colors) {
-	ui.Column().Style(s.Gap(2)).Role(ui.RoleTabList).Children(func() {
+	ui.Column().Style(s.Gap(2)).Role(ui.RoleTabList).FocusGroup(ui.Vertical).Children(func() {
 		ui.For(func() []*tab {
 			a.rev.Get()
 			return slices.Clone(a.tabs)
@@ -768,13 +835,14 @@ func (a *app) panelTabs(k *colors) {
 			active := func() bool { return t == a.active }
 			name := a.str(t.sessionName)
 			row := ui.Row().Style(s.Padding(3, 4, 3, 10), s.Gap(9), s.Align(s.Center), s.Radius(9), s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(k.hover)), a.when(active, s.Background(k.tabActive), s.Hover(s.Background(k.tabActive)))).
-				Role(ui.RoleTab).AccessSelected(a.is(active)).Label(name)
+				s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)),
+				a.when(active, s.Background(k.tabActive), s.Hover(s.Background(k.tabActive)), s.FocusVisible(s.Background(k.tabActive)))).
+				Role(ui.RoleTab).AccessSelected(a.is(active)).Checked(a.is(active)).Focusable().Label(name).Description(a.str(t.stateText))
 			row.Children(func() {
 				tabMark(a, k, t)
 				ui.Text(name).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 				iconButton(k, "x", locales.CloseTab(name()), 24, 13).Label(a.str(func() string { return locales.CloseTab(t.sessionName()) })).
-					OnClick(a.on(func() { a.closeTab(t) }))
+					OnClick(a.on(func() { a.askCloseTab(t) }))
 			})
 			row.OnClick(a.on(func() { a.activate(t) }))
 		})
@@ -786,7 +854,11 @@ func (a *app) panelTabs(k *colors) {
 // first (#43).
 func (a *app) transfersView(k *colors, t *tab) {
 	panelDivider(k)
-	ui.Text(locales.Transfers()).Style(s.FontSize(scaled(12)), s.FontWeight(700), s.TextColor(k.textMuted), s.Padding(2, 8))
+	title := ui.Text(locales.Transfers()).Style(s.FontSize(scaled(12)), s.FontWeight(700), s.TextColor(k.textMuted), s.Padding(2, 8))
+	if t.toXfers {
+		t.toXfers = false
+		title.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start, NearestContainer: true})
+	}
 	ui.For(func() []*viewer.Transfer {
 		a.rev.Get()
 		list := slices.Clone(t.xfers.List)
@@ -818,6 +890,9 @@ func (a *app) transferRow(k *colors, t *tab, j *viewer.Transfer) {
 				resume bool
 			}
 			keyed(a, func() buttons { return buttons{j.State, t.xfers.CanResume(j)} }, func(b buttons) {
+				if b.state == viewer.TransferDone && j.Dir == viewer.Download && len(j.Paths) > 0 {
+					textButton(k, locales.ShowInFolder()).OnClick(a.on(func() { a.showFile(j.Paths[0]) }))
+				}
 				if b.resume {
 					label := locales.TransferResume()
 					if b.state == viewer.TransferFailed {
@@ -896,9 +971,74 @@ func transferNotes(j *viewer.Transfer) []string {
 	return notes
 }
 
-// transferChip shows the transfer under way while the panel is closed;
-// a click opens the panel.
+// endedTime is how long the chip says that a transfer is done.
+const endedTime = 5 * time.Second
+
+// chipTransfer is the transfer the chip shows: the one under way, else the
+// one that ended last.
+func (t *tab) chipTransfer() *viewer.Transfer {
+	if j := t.activeTransfer(); j != nil {
+		return j
+	}
+	return t.ended
+}
+
+// transferEnded tells of a transfer of t that is done, failed or was
+// interrupted: on its chip, or in a toast while t does not show.
+func (a *app) transferEnded(t *tab, j *viewer.Transfer) {
+	if !a.has(t) {
+		return
+	}
+	if t == a.active && !a.settingsOpen {
+		if t.menuOpen {
+			return // the panel lists it
+		}
+		if e := t.ended; e != nil && e != j && e.State != viewer.TransferDone && j.State == viewer.TransferDone {
+			return // a failure stays until it is seen
+		}
+		t.ended = j
+		return
+	}
+	toast := pendingToast{msg: transferEnd(j), action: locales.View(), onAct: a.on(func() {
+		if a.has(t) {
+			a.settingsOpen = false
+			a.activate(t)
+			a.openTransfers(t)
+		}
+	})}
+	if j.State != viewer.TransferDone {
+		toast.msg, toast.failed = transferName(j)+" · "+transferState(j), j.State == viewer.TransferFailed
+	}
+	a.pendingToasts = append(a.pendingToasts, toast)
+	a.refresh()
+}
+
+// transferEnd says in short how j, which is done, ended.
+func transferEnd(j *viewer.Transfer) string {
+	switch {
+	case j.Dir == viewer.Upload:
+		return locales.TransferSentName(transferName(j))
+	case len(j.Paths) == 0:
+		return transferState(j)
+	}
+	return locales.TransferSavedName(transferName(j))
+}
+
+// transferChip shows the transfer under way while the panel is closed, and
+// then how it ended: for a while when it is done, else until the panel
+// opens. A click opens the panel.
 func (a *app) transferChip(t *tab, j *viewer.Transfer) {
+	c := ui.Current()
+	ended := a.is(func() bool { return j == t.ended && t.activeTransfer() != j })
+	keyed(a, func() bool { return ended() && j.State == viewer.TransferDone }, func(done bool) {
+		if done {
+			ui.OnCleanup(c.After(endedTime, a.on(func() {
+				if t.ended == j {
+					t.ended = nil
+				}
+			})))
+		}
+	})
 	var chip ui.Element
 	chip = ui.ButtonBase().Label(locales.Transfers()).Style(s.Position(s.Absolute), s.Bottom(16), s.Right(16),
 		s.MinWidth(210), s.MaxWidth(300), s.Padding(8, 12), s.Radius(12), s.Cursor(s.CursorPointer),
@@ -909,43 +1049,78 @@ func (a *app) transferChip(t *tab, j *viewer.Transfer) {
 		s.Pressed(s.Background(s.RGBA(34, 34, 40, 0.94)), s.BorderColor(s.RGBA(255, 255, 255, 0.22)), s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.24)})),
 		colorsTo(140, true)).
 		Ref(&chip)
-	chip.Draw(trackRect(&chip, &a.chipRect, nil))
+	moved := func() { c.Post(a.bump) } // the toasts stay above it
+	ui.OnCleanup(moved)
+	chip.Draw(trackRect(&chip, &a.chipRect, moved))
+	white := func(alpha float32) s.Attr { return s.TextColor(s.RGBA(255, 255, 255, alpha)) }
 	chip.Children(func() {
-		ui.Column().Style(s.Width(s.Percent(100)), s.Gap(6)).Children(func() {
-			ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
-				keyed(a, func() string { return transferGlyph(j) }, func(glyph string) {
-					// The chip is dark in a light window too.
-					ink := s.Hex("#93c8ff")
-					drawIcon(glyph, 13, iconColor{ink: ink, body: iconBody(ink, true)}, nil)
-				})
-				ui.Text(a.str(func() string { return transferDirectionLabel(j) })).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.RGBA(255, 255, 255, 0.72)), s.SingleLine(true), s.NoShrink(true))
-				ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(12)), s.FontWeight(500), s.TextColor(s.RGBA(255, 255, 255, 0.96)),
-					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-				ui.Text(a.str(func() string {
-					if p := j.Progress(); p >= 0 && j.State == viewer.TransferRunning {
-						return strconv.Itoa(int(p*100)) + "%"
-					}
-					return ""
-				})).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.Hex("#93c8ff")), s.SingleLine(true), s.NoShrink(true))
-			})
-			keyed(a, func() badgeTone {
-				switch j.State {
-				case viewer.TransferAsking:
-					return toneWarn
-				case viewer.TransferQueued:
-					return toneNeutral
-				}
-				return toneAccent
-			}, func(tone badgeTone) {
-				compactProgressBar(a.num(func() float32 { return float32(j.Progress()) }), tone)
+		a.show(ended, func() { a.endedTransfer(j, white) }, func() { a.runningTransfer(j, white) })
+	})
+	chip.OnClick(a.on(func() { a.openTransfers(t) }))
+}
+
+// openTransfers opens the session panel of t, the active tab, at its
+// transfers.
+func (a *app) openTransfers(t *tab) {
+	t.toXfers = true
+	a.openMenu()
+}
+
+// endedTransfer is what the chip of j shows once it ended, white being the
+// chip's text colors.
+func (a *app) endedTransfer(j *viewer.Transfer, white func(alpha float32) s.Attr) {
+	keyed(a, func() viewer.TransferState { return j.State }, func(st viewer.TransferState) {
+		ui.Row().Style(s.Width(s.Percent(100)), s.Gap(8), s.Align(s.Start)).Children(func() {
+			if st == viewer.TransferDone {
+				ui.Icon(icon("check")).Style(s.Width(14), s.Height(14), s.Margin(1, 0, 0, 0), s.NoShrink(true), s.TextColor(s.Hex("#69db7c")))
+				ui.Text(transferEnd(j)).Style(s.FontSize(scaled(12)), s.FontWeight(500), white(0.96), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				return
+			}
+			ink := pillInk
+			if st == viewer.TransferFailed {
+				ink = darkInk(s.Hex("#ff8787"))
+			}
+			drawIcon("circle-alert", 14, ink, nil).Style(s.Margin(1, 0, 0, 0), s.NoShrink(true))
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(transferName(j)).Style(s.FontSize(scaled(12)), s.FontWeight(500), white(0.96), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Text(transferState(j)).Style(s.FontSize(scaled(11.5)), white(0.72), s.MaxLines(2), s.Ellipsis("…"))
 			})
 		})
 	})
-	chip.OnClick(a.on(a.openMenu))
 }
 
-// activeTransfer is the transfer the chip shows: the one under way, else
-// the next waiting.
+// runningTransfer is what the chip of j shows while it is under way.
+func (a *app) runningTransfer(j *viewer.Transfer, white func(alpha float32) s.Attr) {
+	ui.Column().Style(s.Width(s.Percent(100)), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
+			keyed(a, func() string { return transferGlyph(j) }, func(glyph string) {
+				drawIcon(glyph, 13, darkInk(s.Hex("#93c8ff")), nil)
+			})
+			ui.Text(a.str(func() string { return transferDirectionLabel(j) })).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), white(0.72), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(12)), s.FontWeight(500), white(0.96),
+				s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			ui.Text(a.str(func() string {
+				if p := j.Progress(); p >= 0 && j.State == viewer.TransferRunning {
+					return strconv.Itoa(int(p*100)) + "%"
+				}
+				return ""
+			})).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.Hex("#93c8ff")), s.SingleLine(true), s.NoShrink(true))
+		})
+		keyed(a, func() badgeTone {
+			switch j.State {
+			case viewer.TransferAsking:
+				return toneWarn
+			case viewer.TransferQueued:
+				return toneNeutral
+			}
+			return toneAccent
+		}, func(tone badgeTone) {
+			compactProgressBar(a.num(func() float32 { return float32(j.Progress()) }), tone)
+		})
+	})
+}
+
+// activeTransfer is the transfer under way, else the next waiting.
 func (t *tab) activeTransfer() *viewer.Transfer {
 	var queued *viewer.Transfer
 	for _, j := range t.xfers.List {
@@ -1052,10 +1227,10 @@ func (a *app) sampleStats(t *tab, now time.Time) {
 	}
 }
 
-// statsTopOffset keeps the stats HUD clear of the High Performance fallback
-// banner and the fullscreen edge handle pill.
+// statsTopOffset keeps the stats HUD clear of the banner that shows and
+// the fullscreen edge handle pill.
 func (a *app) statsTopOffset(t *tab) float32 {
-	if t != nil && (t.hpNote != "" || t.mdp.showOfferBanner()) {
+	if t != nil && (t.hpNote != "" || t.ardConflictNote != "" || t.mdp.showOfferBanner()) {
 		if a.hpBannerRect.H > 0 {
 			bannerTop := float32(8)
 			if a.cfg.FullScreen {
@@ -1079,16 +1254,25 @@ func (a *app) statsTopOffset(t *tab) float32 {
 // shows them.
 func (a *app) statsTicker(t *tab) {
 	c := ui.Current()
-	var cancel func()
-	var tick func()
-	tick = func() {
+	a.sampleStats(t, c.Now())
+	a.ticker(func() {
 		if t.sess != nil {
 			a.sampleStats(t, c.Now())
 		}
+	})
+}
+
+// ticker runs fn once a second while the elements being made last, and
+// shows what changed.
+func (a *app) ticker(fn func()) {
+	c := ui.Current()
+	var cancel func()
+	var tick func()
+	tick = func() {
+		fn()
 		a.bump()
 		cancel = c.After(time.Second, tick)
 	}
-	a.sampleStats(t, c.Now())
 	cancel = c.After(time.Second, tick)
 	ui.OnCleanup(func() { cancel() })
 }
@@ -1384,6 +1568,16 @@ func (a *app) screenView(t *tab) {
 		// macOS (where InputText drives keyInput) and Windows (where mygo
 		// cleanly detaches IMM32 on focus without drifting from its IME cache).
 		box.TextInputClient(screenText{})
+		// Typing reaches the remote computer as soon as the screen shows and
+		// as a menu or dialog over it closes, without a click on it first.
+		ui.Watch(func() bool {
+			a.rev.Get()
+			return !a.modal()
+		}, func(free, _ bool) {
+			if free {
+				box.AutoFocus(ui.FocusOptions{PreventScroll: true, NoRing: true})
+			}
+		})
 		box.OnPointer(func(pe ui.PointerEvent) {
 			ev := ptrEvent{X: pe.X, Y: pe.Y, Button: pe.Button}
 			switch pe.Kind {

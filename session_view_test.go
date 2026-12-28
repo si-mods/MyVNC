@@ -542,11 +542,12 @@ func TestReconnectNowCancelsBackoffAndRetriesImmediately(t *testing.T) {
 	tb.errKind = errKindDropped
 	tb.errText = locales.Disconnected("connection reset")
 	a.scheduleReconnect(tb)
+	tb.rc.due = time.Now().Add(11500 * time.Millisecond)
 	a.tt.Frame()
 
 	for _, want := range []string{
 		locales.ReconnectingCalmTitle(server),
-		locales.ReconnectingCalmDetail(2, viewer.ReconnectAttempts),
+		locales.ReconnectingCalmDetail(2, viewer.ReconnectAttempts, 12),
 		locales.Disconnected("connection reset"),
 		locales.ReconnectNow(),
 		locales.Cancel(),

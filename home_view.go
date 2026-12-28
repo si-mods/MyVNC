@@ -100,7 +100,11 @@ func (a *app) homeView() {
 			ui.Spacer()
 		})
 		iconButton(k, "plus", locales.AddComputer(), 30, 17).Tooltip(locales.AddComputer()).OnClick(a.on(a.openAddDialog))
-		iconButton(k, "settings", locales.Settings(), 30, 17).Tooltip(locales.TipSettings()).OnClick(a.on(a.openSettings))
+		settings := iconButton(k, "settings", locales.Settings(), 30, 17).Tooltip(locales.TipSettings()).OnClick(a.on(a.openSettings))
+		if a.fromSettings {
+			a.fromSettings = false
+			settings.AutoFocus()
+		}
 	}, func() {
 		size := c.Size()
 		// Above what scrolls, so that it is seen wherever the page is.
@@ -109,7 +113,7 @@ func (a *app) homeView() {
 				banner(k, k.danger, a.str(func() string { return a.errText }), locales.Dismiss(), a.on(func() { a.errText = "" }))
 			})
 		})
-		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.ScrollView().TrackScroll(a.homeScroll).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.MaxWidth(1120), s.Width(s.Percent(100)), s.AlignSelf(s.Center), s.Padding(8, 24, 24, 24), s.Gap(16)).Children(func() {
 				a.hiddenDesktopHomeCard(k)
 				keyed(a, func() bool { return len(a.cfg.Servers) == 0 }, func(none bool) {
