@@ -87,6 +87,7 @@ type tab struct {
 	rdpLocal                   bool // this PC scales the picture; see localDesktop
 	rdpZoomed                  bool // the control zooms the picture for rdpLocal
 	rdpAside                   bool // hidden while a window dialog shows
+	rdpUp                      bool // the login completed: the session ran
 
 	// Prompts of the connection goroutine.
 	authPairing        bool // the prompt asks for a pairing code, not a password

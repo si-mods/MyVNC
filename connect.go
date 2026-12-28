@@ -1047,6 +1047,7 @@ func (a *app) rdpLoginComplete(t *tab, r *win32.RDP, server, addr, account, pass
 	if !a.has(t) || t.rdp != r {
 		return
 	}
+	t.rdpUp = true
 	if slices.Contains(a.cfg.Servers, server) {
 		c := a.cfg.Computers[server]
 		c.Last = time.Now()
@@ -1069,14 +1070,33 @@ func (a *app) rdpDisconnected(t *tab, r *win32.RDP, reason int32) {
 	if !a.has(t) || t.rdp != r {
 		return
 	}
+	up, ext := t.rdpUp, r.ExtendedReason()
 	msg := r.ErrorDescription(reason)
 	if msg == "" {
 		msg = locales.Disconnected(fmt.Sprintf("code %d", reason))
 	}
-	a.log.Info("RDP disconnected", "reason", reason, "text", msg)
+	a.log.Info("RDP disconnected", "reason", reason, "extended", ext, "loggedIn", up, "text", msg)
 	a.disconnectRDP(t)
+	if up && rdpEndedCleanly(reason, ext) {
+		a.closeTab(t)
+		return
+	}
 	t.errText = msg
-	t.errKind = classifyError(errors.New(msg), true)
+	t.errKind = classifyError(errors.New(msg), up)
+}
+
+// rdpEndedCleanly reports whether a Remote Desktop session ended because
+// somebody signed out or disconnected it on the remote side: no error to
+// show. reason is OnDisconnected's and ext the control's
+// ExtendedDisconnectReason, 0 when it has none.
+func rdpEndedCleanly(reason, ext int32) bool {
+	switch ext {
+	case 0:
+		return reason == 2 // disconnectReasonRemoteByUser
+	case 1, 2, 11, 12: // disconnect and logoff, by a program or the user
+		return true
+	}
+	return false
 }
 
 // scheduleRDPResize changes the remote desktop once the window size has
@@ -1154,7 +1174,7 @@ func (a *app) disconnectRDP(t *tab) {
 		t.rdp.Close()
 		t.rdp = nil
 	}
-	t.rdpAddr = ""
+	t.rdpAddr, t.rdpUp = "", false
 	a.setTitle(t, false)
 	a.syncKeyboardCapture()
 }

@@ -284,16 +284,25 @@ func (r *RDP) EventIDs() map[string]int32 {
 	return m
 }
 
+// ExtendedReason is the control's ExtendedDisconnectReason, 0 when it has
+// none.
+func (r *RDP) ExtendedReason() int32 {
+	if r.disp == 0 {
+		return 0
+	}
+	ext, _ := rdpGet(r.disp, "ExtendedDisconnectReason")
+	return int32(ext)
+}
+
 // ErrorDescription is the control's text for a disconnect reason, with
 // its extended reason; empty when the control has none.
 func (r *RDP) ErrorDescription(reason int32) string {
 	if r.disp == 0 {
 		return ""
 	}
-	ext, _ := rdpGet(r.disp, "ExtendedDisconnectReason")
 	v, err := rdpInvoke(r.disp, "GetErrorDescription", rdpDispMethod,
 		rdpVariant{vt: rdpVTUI4, val: uintptr(uint32(reason))},
-		rdpVariant{vt: rdpVTUI4, val: uintptr(uint32(ext))})
+		rdpVariant{vt: rdpVTUI4, val: uintptr(uint32(r.ExtendedReason()))})
 	if err != nil || v == 0 {
 		return ""
 	}

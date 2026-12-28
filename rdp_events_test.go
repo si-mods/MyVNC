@@ -249,3 +249,30 @@ func TestPureRDPAuthPromptShowsUsername(t *testing.T) {
 	}
 	a.until("pure RDP attempt finishes", func() bool { return !tb.connecting })
 }
+
+// A Remote Desktop session ended on the remote side closes its tab; one
+// that never logged in did not drop.
+func TestRDPEndings(t *testing.T) {
+	a, _ := fakeRDPApp(t)
+	a.open("rdp://192.0.2.8")
+	tb := a.active
+	tb.rdp.OnDisconnected(3)
+	a.until("the error", tb.failed)
+	if tb.errKind == errKindDropped {
+		t.Error("a connection that never logged in is called dropped")
+	}
+	a.retry(tb)
+	tb.rdp.OnLoginComplete()
+	a.flush()
+	r := tb.rdp
+	r.OnDisconnected(2) // by the user there
+	a.until("the tab to close", func() bool { return !a.has(tb) })
+	for _, tc := range []struct {
+		reason, ext int32
+		want        bool
+	}{{2, 0, true}, {3, 12, true}, {3, 11, true}, {3, 5, false}, {3, 3, false}, {264, 0, false}} {
+		if got := rdpEndedCleanly(tc.reason, tc.ext); got != tc.want {
+			t.Errorf("rdpEndedCleanly(%d, %d) = %v", tc.reason, tc.ext, got)
+		}
+	}
+}
