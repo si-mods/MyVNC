@@ -881,14 +881,14 @@ func (a *app) toggleMacHostLaunchAtLogin() {
 		if a.mh.installAgent != nil {
 			if err := a.mh.installAgent(""); err != nil && !errors.Is(err, errMacHostLaunchAgentUnsupported) {
 				a.log.Warn("install mac host launch agent failed", "err", err)
-				a.notify(err.Error())
+				a.notifyError(err.Error())
 			}
 		}
 	} else {
 		if a.mh.uninstallAgent != nil {
 			if err := a.mh.uninstallAgent(); err != nil && !errors.Is(err, errMacHostLaunchAgentUnsupported) {
 				a.log.Warn("uninstall mac host launch agent failed", "err", err)
-				a.notify(err.Error())
+				a.notifyError(err.Error())
 			}
 		}
 	}

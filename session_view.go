@@ -701,7 +701,7 @@ func (a *app) panel(k *colors, t *tab) {
 					t.menuOpen, t.gatherAsked = false, true
 					go func() {
 						if err := sess.GatherWindows(restore); err != nil {
-							a.post(func() { a.notify(locales.GatherFailed(err.Error())) })
+							a.post(func() { a.notifyError(locales.GatherFailed(err.Error())) })
 						}
 					}()
 				}))

@@ -1134,6 +1134,58 @@ func TestAuthPromptShowsServerContext(t *testing.T) {
 	a.until("auth canceled", func() bool { return !a.tab().connecting && !a.tab().authOpen })
 }
 
+// A toast takes the pointer over all of it: a click on its text does not
+// reach the card under it, and the pointer resting there keeps it.
+func TestToastTakesThePointer(t *testing.T) {
+	a := newTestApp(t)
+	// Enough computers for a card to be under the toast.
+	for i := range 9 {
+		a.cfg.AddServer(fmt.Sprintf("192.0.2.%d", i+1))
+	}
+	a.tt.Frame()
+	a.removeServerWithUndo("192.0.2.1")
+	a.tt.Advance(time.Second)
+	r, ok := a.tt.Find("Removed 192.0.2.1")
+	if !ok {
+		t.Fatalf("no toast: %q", a.tt.Texts())
+	}
+	a.tt.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + 6}) // over a card
+	if len(a.tabs) != 0 {
+		t.Fatalf("a click on the toast's text opened %q", a.active.target)
+	}
+	a.tt.Advance(10 * time.Second)
+	if !a.tt.HasText("Undo") {
+		t.Error("the toast went with the pointer on its text")
+	}
+	a.tt.MoveTo(ui.Point{X: 2, Y: 300})
+	a.tt.Advance(10 * time.Second)
+	if a.tt.HasText("Undo") {
+		t.Error("the toast stayed after the pointer left it")
+	}
+}
+
+// What failed stays longer than what went well, and is read out at once.
+func TestErrorToast(t *testing.T) {
+	a := newTestApp(t)
+	a.notify("Copied")
+	a.notifyError("It failed")
+	a.tt.Frame()
+	if _, ok := a.tt.AccessByRole(ui.RoleStatus, "Copied"); !ok {
+		t.Error("the message is not a status")
+	}
+	if _, ok := a.tt.AccessByRole(ui.RoleAlert, "It failed"); !ok {
+		t.Error("the error is not an alert")
+	}
+	a.tt.Advance(8 * time.Second)
+	if a.tt.HasText("Copied") || !a.tt.HasText("It failed") {
+		t.Errorf("after 8 s: %q", a.tt.Texts())
+	}
+	a.tt.Advance(4 * time.Second)
+	if a.tt.HasText("It failed") {
+		t.Error("the error stays")
+	}
+}
+
 // The app's own texts grow with the desktop's text size, as the stock
 // widgets' do, and the dialogs keep their buttons within the window.
 func TestTextScale(t *testing.T) {
@@ -1186,8 +1238,8 @@ func TestTransferBlockedToasts(t *testing.T) {
 	// Non-ARD server: dropping files shows non-blocking toast instead of failing silently.
 	a.dropFiles([]string{"/tmp/report.pdf"})
 	a.tt.Frame()
-	if !a.tt.HasText("This computer does not support file transfers.") {
-		t.Fatalf("missing transfer unavailable toast: %q", a.tt.Texts())
+	if _, ok := a.tt.AccessByRole(ui.RoleAlert, "This computer does not support file transfers."); !ok {
+		t.Fatalf("missing transfer unavailable error toast: %q", a.tt.Texts())
 	}
 
 	// Download on non-ARD server also notifies instead of failing silently.

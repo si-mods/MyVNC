@@ -508,7 +508,7 @@ func (a *app) switchBack(t *tab, server string, err error) {
 		if errors.Is(err, companion.ErrAuthFailed) {
 			t.compToken = "" // the next switch asks again
 		}
-		a.notify(locales.MdpSwitchFailed(errorText(err)))
+		a.notifyError(locales.MdpSwitchFailed(errorText(err)))
 	}
 	a.connectRFB(t, target, server, true)
 }
@@ -677,8 +677,8 @@ func (a *app) handleGatherResult(t *tab, r companion.GatherResult) {
 			a.notify(locales.GatherNoWindows())
 		}
 	case companion.GatherNoPermission:
-		a.notify(locales.GatherNoPermission())
+		a.notifyError(locales.GatherNoPermission())
 	case companion.GatherNoVirtualDisplay:
-		a.notify(locales.GatherNoVirtualDisplay())
+		a.notifyError(locales.GatherNoVirtualDisplay())
 	}
 }

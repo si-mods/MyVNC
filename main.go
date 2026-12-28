@@ -41,6 +41,7 @@ type pendingToast struct {
 	msg    string
 	action string
 	onAct  func()
+	failed bool
 }
 
 // settingsSnapshot captures every scalar persisted field of viewer.Config so
@@ -415,6 +416,16 @@ func (a *app) notify(msg string) {
 	a.refresh()
 }
 
+// notifyError queues a toast that says what failed: it stays longer than
+// notify's, looks like an error and is read out at once.
+func (a *app) notifyError(msg string) {
+	if msg == "" {
+		return
+	}
+	a.pendingToasts = append(a.pendingToasts, pendingToast{msg: msg, failed: true})
+	a.refresh()
+}
+
 // notifyAction queues a non-blocking toast with an action button.
 func (a *app) notifyAction(msg, action string, onAct func()) {
 	if msg == "" {
@@ -479,11 +490,11 @@ func (a *app) dropFiles(paths []string) {
 		return
 	}
 	if !t.sess.FileCopyAvailable() {
-		a.notify(locales.TransferUnavailable())
+		a.notifyError(locales.TransferUnavailable())
 		return
 	}
 	if a.cfg.ViewOnly {
-		a.notify(locales.TransferBlockedViewOnly())
+		a.notifyError(locales.TransferBlockedViewOnly())
 		return
 	}
 	a.sendFiles(t, paths)
@@ -503,11 +514,11 @@ func (a *app) startDownload(t *tab) {
 		return
 	}
 	if !t.sess.FileCopyAvailable() {
-		a.notify(locales.TransferUnavailable())
+		a.notifyError(locales.TransferUnavailable())
 		return
 	}
 	if a.cfg.ViewOnly {
-		a.notify(locales.TransferBlockedViewOnly())
+		a.notifyError(locales.TransferBlockedViewOnly())
 		return
 	}
 	home, err := os.UserHomeDir()

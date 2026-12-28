@@ -272,6 +272,14 @@ func (sv services) AddToast(t ui.Toast) {
 	}
 }
 
+// errorToast is the Type of a toast that says what failed, which MyGo has
+// screen readers read out at once, and errorToastTime how long it shows:
+// long enough to read a reason the system gave.
+const (
+	errorToast     = "error"
+	errorToastTime = 10 * time.Second
+)
+
 // flushPendingToasts shows the toasts queued by what is not a view.
 func (a *app) flushPendingToasts(c *ui.Context) {
 	if len(a.pendingToasts) == 0 {
@@ -280,9 +288,12 @@ func (a *app) flushPendingToasts(c *ui.Context) {
 	queued := a.pendingToasts
 	a.pendingToasts = nil
 	for _, t := range queued {
-		if t.action != "" && t.onAct != nil {
+		switch {
+		case t.failed:
+			c.AddToast(ui.Toast{ID: t.msg, Title: t.msg, Type: errorToast, Timeout: errorToastTime})
+		case t.action != "" && t.onAct != nil:
 			c.ToastAction(t.msg, t.action, a.on(t.onAct))
-		} else {
+		default:
 			c.Toast(t.msg)
 		}
 	}
@@ -296,10 +307,17 @@ func (a *app) toastViewport(k *colors) {
 		viewport.Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
 			s.Padding(16), s.Align(s.Center), s.Gap(8)).PassThrough(true)
 	}, func(toast ui.ToastParts) {
+		// The whole toast takes the pointer, not its buttons alone: a click on
+		// its text stays off what is under it, and resting there holds it.
+		toast.Root.OnPointer(func(ui.PointerEvent) {})
 		panelLook(toast.Root, k).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(10, 14), s.Radius(12), s.MaxWidth(scaled(480)),
 			ui.Animate(&ui.Transition{Colors: true, Opacity: true, Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}}),
 			s.Enter(s.Y(12), s.Opacity(0)),
 			s.Exit(s.Y(8), s.Opacity(0)))
+		if toast.Type == errorToast {
+			toast.Root.Style(s.Background(noticeSurfaces[toneDanger]), s.BorderColor(toneOf(toneDanger).border))
+			toneIcon("circle-alert", 16, toneDanger)
+		}
 		ui.Text(toast.Title).Style(s.FontSize(scaled(13)), s.FontWeight(500), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 		if toast.Action != "" {
 			toast.ActionButton().Label(toast.Action).Style(s.Padding(4, 10), s.Radius(8), s.NoShrink(true), s.Cursor(s.CursorPointer),
