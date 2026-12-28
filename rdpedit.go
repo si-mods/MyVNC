@@ -40,8 +40,21 @@ var rdpResolutions = func() []string {
 
 func sizeText(w, h int) string { return fmt.Sprintf("%d×%d", w, h) }
 
-// errBadSize is what a size outside 200-8192, or of an odd width, gets.
-var errBadSize = errors.New("bad size")
+// What a size outside 200-8192, or of an odd width, gets.
+var (
+	errBadWidth  = errors.New("bad width")
+	errBadHeight = errors.New("bad height")
+)
+
+// editField is a field of the Edit dialog that can hold what it refuses.
+type editField int
+
+const (
+	editServer editField = iota
+	editWidth
+	editHeight
+	editFields
+)
 
 // rdpForm is the Edit dialog's state: the friendly name, protocol, server,
 // credentials, and (for Remote Desktop) the resolution choice (resFollow,
@@ -111,15 +124,17 @@ func (f rdpForm) parse() (w, h, scale int, err error) {
 	case resFollow:
 		return 0, 0, scale, nil
 	case resCustom:
-		w, err = strconv.Atoi(strings.TrimSpace(f.w))
-		if err == nil {
-			h, err = strconv.Atoi(strings.TrimSpace(f.h))
-		}
+		// What is not a number is 0, out of range too.
+		w, _ = strconv.Atoi(strings.TrimSpace(f.w))
+		h, _ = strconv.Atoi(strings.TrimSpace(f.h))
 	default:
-		_, err = fmt.Sscanf(f.res, "%d×%d", &w, &h)
+		fmt.Sscanf(f.res, "%d×%d", &w, &h)
 	}
-	if err != nil || w < 200 || w > 8192 || h < 200 || h > 8192 || w%2 != 0 {
-		return 0, 0, 0, errBadSize
+	if w < 200 || w > 8192 || w%2 != 0 {
+		return 0, 0, 0, errBadWidth
+	}
+	if h < 200 || h > 8192 {
+		return 0, 0, 0, errBadHeight
 	}
 	return w, h, scale, nil
 }
@@ -163,7 +178,7 @@ func (a *app) editComputer(server string) {
 	}
 	a.editFor = server
 	a.editIsRDP = f.targetScheme() == viewer.SchemeRDP
-	a.editForm = f
+	a.editForm, a.editForm0 = f, f
 	a.editErr = ""
 	a.editOpen = true
 }
@@ -206,7 +221,7 @@ func (a *app) editView(k *colors) {
 		return a.editFor
 	}
 	// The password typed goes as the dialog closes.
-	open := a.dialogOpen(&a.editOpen, func() { a.editForm.pass = "" })
+	open := keepOnPress(a.dialogOpen(&a.editOpen, func() { a.editForm.pass = "" }), func() bool { return a.editForm != a.editForm0 })
 	isRDP := func() bool { return a.editForm.targetScheme() == viewer.SchemeRDP }
 	isComp := func() bool { return a.editForm.targetScheme() == viewer.SchemeCompanion }
 	submit := a.on(a.saveEdit)
@@ -222,33 +237,20 @@ func (a *app) editView(k *colors) {
 		ui.Field(locales.Protocol(), func() {
 			selectOf(a, &a.editForm.proto, addProtocols, protocolName, nil)
 		})
-		ui.Field(locales.Server(), func() {
-			ui.TextInput(bind(a, &a.editForm.server)).Placeholder(locales.ServerPlaceholder()).OnSubmit(submit)
-		})
+		a.serverField(k, &a.editForm.server, func() string { return a.editErrOf(editServer) },
+			func() { a.editErr = "" }, submit).Ref(&a.editEls[editServer])
 		a.show(func() bool { return !isComp() && (isRDP() || authKind(a.editForm.auth) != credVNC) }, func() {
 			ui.Field(locales.Username(), func() {
-				ui.TextInput(bind(a, &a.editForm.user)).Placeholder(locales.UsernamePlaceholder())
+				ui.TextInput(bind(a, &a.editForm.user)).Placeholder(locales.UsernamePlaceholder()).OnSubmit(submit)
 			})
 		})
 		ui.Field(locales.Password(), func() {
-			ui.TextInput(bind(a, &a.editForm.pass)).Password(true).OnSubmit(submit).
-				Placeholder(a.str(func() string {
-					if a.editForm.hasPass {
-						return locales.KeepPassword()
-					}
-					return ""
-				}))
+			a.savedPassword(&a.editForm.pass, func() bool { return a.editForm.hasPass }).OnSubmit(submit)
 		})
 		a.show(func() bool { return !isRDP() && !isComp() }, func() {
 			ui.Field(locales.Authentication(), func() {
 				selectOf(a, &a.editForm.auth, authChoices, authName, nil)
 			})
-		})
-		a.switchRow(k, locales.RememberPassword(), &a.cfg.Remember, func() {
-			a.applyRemember()
-			if !a.cfg.Remember {
-				a.editForm.hasPass = false
-			}
 		})
 		a.show(isRDP, func() {
 			ui.Field(locales.Resolution(), func() {
@@ -263,9 +265,20 @@ func (a *app) editView(k *colors) {
 				}, nil)
 			})
 			a.show(func() bool { return a.editForm.res == resCustom }, func() {
-				ui.Row().Style(s.Gap(8)).Children(func() {
-					ui.Field(locales.SizeWidth(), func() { ui.TextInput(bind(a, &a.editForm.w)) })
-					ui.Field(locales.SizeHeight(), func() { ui.TextInput(bind(a, &a.editForm.h)) })
+				ui.Column().Style(s.Gap(6)).Children(func() {
+					var w, h *ui.FieldElement
+					input := func(value *string, at editField) {
+						v := bind(a, value)
+						ui.TextInput(v).OnSubmit(submit).OnChange(changed(a, v, value, func() { a.editErr = "" })).Ref(&a.editEls[at])
+					}
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						w = ui.Field(locales.SizeWidth(), func() { input(&a.editForm.w, editWidth) })
+						h = ui.Field(locales.SizeHeight(), func() { input(&a.editForm.h, editHeight) })
+					})
+					reason := func() string { return a.editErrOf(editWidth) + a.editErrOf(editHeight) }
+					a.editSizeNote = a.fieldNote(k, locales.SizeHint(), reason)
+					a.noteOf(w, a.editSizeNote, locales.SizeHint(), func() bool { return a.editErrOf(editWidth) != "" })
+					a.noteOf(h, a.editSizeNote, locales.SizeHint(), func() bool { return a.editErrOf(editHeight) != "" })
 				})
 			})
 			ui.Field(locales.DesktopScale(), func() {
@@ -279,9 +292,6 @@ func (a *app) editView(k *colors) {
 			a.settingSwitch(k, locales.LocalScale(), locales.LocalScaleHint(), &a.editForm.local, nil)
 		})
 	}, func() {
-		a.show(func() bool { return a.editErr != "" }, func() {
-			ui.Text(a.str(func() string { return a.editErr })).Style(s.FontSize(scaled(12.5)), s.TextColor(k.danger))
-		})
 		ui.Text(locales.AppliesNextConnection()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint))
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() {
@@ -293,28 +303,50 @@ func (a *app) editView(k *colors) {
 	})
 }
 
+// editErrOf is why the Edit dialog did not take field at, or "".
+func (a *app) editErrOf(at editField) string {
+	if a.editErrAt != at {
+		return ""
+	}
+	return a.editErr
+}
+
+// refuseEdit shows why the Edit dialog did not take field at, and goes there.
+func (a *app) refuseEdit(at editField, reason string) {
+	a.editErr, a.editErrAt = reason, at
+	a.editEls[at].Focus()
+	if at != editServer {
+		a.editSizeNote.ScrollIntoView(ui.ScrollIntoViewOptions{}) // the reason is below the field
+	}
+	a.svc.Announce(reason)
+}
+
 // saveEdit keeps the dialog's choices for the computer, or shows why not.
 func (a *app) saveEdit() {
 	oldServer := a.editFor
 	if strings.TrimSpace(a.editForm.server) == "" {
-		a.editErr = "no host"
+		a.refuseEdit(editServer, locales.ErrEmptyServer())
 		return
 	}
 	newServer := addAddress(a.editForm.proto, a.editForm.server)
 	newTarget, err := viewer.ParseURL(newServer)
 	if err != nil {
-		a.editErr = err.Error()
+		a.refuseEdit(editServer, errorText(err))
 		return
 	}
 	if newServer != oldServer && slices.Contains(a.cfg.Servers, newServer) {
-		a.editErr = locales.ComputerAlreadyExists()
+		a.refuseEdit(editServer, locales.ComputerAlreadyExists())
 		return
 	}
 	var w, h, scale int
 	if newTarget.Scheme == viewer.SchemeRDP {
 		w, h, scale, err = a.editForm.parse()
 		if err != nil {
-			a.editErr = locales.BadSize()
+			at := editWidth
+			if err == errBadHeight {
+				at = editHeight
+			}
+			a.refuseEdit(at, locales.BadSize())
 			return
 		}
 	}
@@ -364,14 +396,6 @@ func (a *app) saveEdit() {
 		oldAddr = oldTarget.Addr()
 	}
 	newAddr := newTarget.Addr()
-	addrInUse := func(addr string) bool {
-		for _, s := range a.cfg.Servers {
-			if t, err := viewer.ParseURL(s); err == nil && t.Addr() == addr {
-				return true
-			}
-		}
-		return false
-	}
 	kind := authKind(a.editForm.auth)
 	if newTarget.Scheme == viewer.SchemeCompanion {
 		kind = credCompanion
@@ -392,7 +416,7 @@ func (a *app) saveEdit() {
 		// A renamed computer takes both records with it; the other
 		// authentication's password would otherwise be left behind.
 		moved, haveMoved := credential{}, false
-		if oldAddr != "" && oldAddr != newAddr && !addrInUse(oldAddr) {
+		if oldAddr != "" && oldAddr != newAddr && !a.addrInUse(oldAddr) {
 			moved, haveMoved = a.loadCredential(oldAddr, other)
 			a.forgetAllCredentials(oldAddr)
 		}
@@ -404,7 +428,7 @@ func (a *app) saveEdit() {
 		}
 	} else {
 		a.forgetAllCredentials(newAddr)
-		if oldAddr != "" && oldAddr != newAddr && !addrInUse(oldAddr) {
+		if oldAddr != "" && oldAddr != newAddr && !a.addrInUse(oldAddr) {
 			a.forgetAllCredentials(oldAddr)
 		}
 	}
@@ -421,6 +445,7 @@ func (a *app) saveEdit() {
 			t.user = c.Username
 			t.pass = ""
 			t.compToken = ""
+			t.authRejected = false
 		}
 		if t.rdp != nil || (t.sess == nil && newTarget.Scheme == viewer.SchemeRDP) {
 			t.name = rdpTabName(newServer, c)

@@ -262,6 +262,8 @@ const (
 	errKindRefused
 	errKindAuth
 	errKindSecurity
+	errKindIdentity // another host key or certificate than the one trusted
+	errKindCanceled // the user answered no to a question
 	errKindDropped
 	errKindGeneric
 )
@@ -274,19 +276,25 @@ func classifyError(err error, dropped bool) connErrorKind {
 	if err == nil {
 		return errKindNone
 	}
+	for _, no := range []error{errAuthCanceled, errUnencryptedCanceled, errHostKeyRejected, errCertRejected, rfb.ErrSessionSelectionCanceled} {
+		if errors.Is(err, no) {
+			return errKindCanceled
+		}
+	}
+	var hkm *viewer.HostKeyMismatchError
+	var cm *viewer.CertMismatchError
+	if errors.As(err, &hkm) || errors.As(err, &cm) {
+		return errKindIdentity
+	}
 	var ne net.Error
 	if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
 		return errKindTimeout
 	}
 	var ae *rfb.AuthError
-	if errors.As(err, &ae) || errors.Is(err, errAuthCanceled) || rdp.IsCredentialProblem(err) || errors.Is(err, companion.ErrAuthFailed) {
+	if errors.As(err, &ae) || rdp.IsCredentialProblem(err) || errors.Is(err, companion.ErrAuthFailed) {
 		return errKindAuth
 	}
-	var hkm *viewer.HostKeyMismatchError
-	var cm *viewer.CertMismatchError
-	if errors.Is(err, errUnencryptedCanceled) || errors.Is(err, errHostKeyRejected) ||
-		errors.Is(err, errCertRejected) || errors.Is(err, companion.ErrCertificateRejected) ||
-		errors.As(err, &hkm) || errors.As(err, &cm) {
+	if errors.Is(err, companion.ErrCertificateRejected) {
 		return errKindSecurity
 	}
 	low := strings.ToLower(err.Error())
@@ -304,7 +312,8 @@ func classifyError(err error, dropped bool) connErrorKind {
 	}
 }
 
-// errorCopy returns the icon, calm headline, and recovery hint for kind.
+// errorCopy returns the icon, calm headline, and recovery hint for kind; the
+// hint is empty where there is nothing to recover from.
 func errorCopy(kind connErrorKind) (glyph, title, hint string) {
 	switch kind {
 	case errKindTimeout:
@@ -315,6 +324,10 @@ func errorCopy(kind connErrorKind) (glyph, title, hint string) {
 		return "key-round", locales.ErrTitleAuth(), locales.ErrHintAuth()
 	case errKindSecurity:
 		return "shield", locales.ErrTitleSecurity(), locales.ErrHintSecurity()
+	case errKindIdentity:
+		return "shield", locales.ErrTitleIdentity(), locales.ErrHintIdentity()
+	case errKindCanceled:
+		return "circle-alert", locales.ErrTitleCanceled(), ""
 	case errKindDropped:
 		return "wifi-off", locales.ErrTitleDropped(), locales.ErrHintDropped()
 	default:
@@ -336,10 +349,23 @@ func errorText(err error) string {
 			return locales.CompanionPairingCooldown()
 		}
 	}
+	var hkm *viewer.HostKeyMismatchError
+	if errors.As(err, &hkm) {
+		return locales.ErrIdentityDetail(hkm.Addr, hkm.Fingerprint)
+	}
+	var cm *viewer.CertMismatchError
+	if errors.As(err, &cm) {
+		return locales.ErrIdentityDetail(cm.Addr, cm.Fingerprint)
+	}
 	for _, e := range []struct {
 		err error
 		say func() string
 	}{
+		{viewer.ErrNoHost, locales.ErrEmptyServer},
+		{viewer.ErrBadHost, locales.ErrBadHost},
+		{viewer.ErrBadPort, locales.ErrBadPort},
+		{viewer.ErrBadBracket, locales.ErrBadBracket},
+		{viewer.ErrBadScheme, locales.ErrBadScheme},
 		{errAuthCanceled, locales.ErrAuthCanceled},
 		{errUnencryptedCanceled, locales.ErrUnencryptedCanceled},
 		{errHostKeyRejected, locales.ErrHostKeyRejected},
@@ -373,7 +399,7 @@ func (a *app) openWith(server, pass string) {
 func (a *app) openWithUser(server, user, pass string) {
 	target, err := viewer.ParseURL(server)
 	if err != nil {
-		a.errText = err.Error()
+		a.errText = errorText(err)
 		return
 	}
 	a.errText = ""
@@ -404,7 +430,7 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 	}
 	target, err := viewer.ParseURL(server)
 	if err != nil {
-		t.errText = err.Error()
+		t.errText = errorText(err)
 		t.errKind = classifyError(err, false)
 		return
 	}
@@ -448,6 +474,7 @@ type rfbConnectParams struct {
 	localHidden  bool
 	lockedBridge bool
 	compParams   companionConnectParams
+	rejected     bool // the last sign-in was not accepted: the prompt says so
 }
 
 func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool) rfbConnectParams {
@@ -500,6 +527,7 @@ func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool
 		prevH:       prevH,
 		localHidden: t.localHidden,
 		compParams:  compParams,
+		rejected:    t.authRejected,
 	}
 }
 
@@ -533,7 +561,7 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 	// used is the password, usedUser the account.
 	var used, usedUser string
 	var fromStore, typed, warned bool
-	useStore := cfg.Remember
+	useStore, rejected := cfg.Remember, p.rejected
 	var secType atomic.Uint32
 	clientName, _ := os.Hostname()
 	opt := rfb.Options{
@@ -588,6 +616,8 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 			msg, prefill := "", ""
 			if userNeeded && user == "" {
 				msg, prefill = locales.AuthNeedsAccount(), pass
+			} else if pass == "" && rejected {
+				msg = locales.AuthRejected()
 			}
 			if pass == "" || msg != "" {
 				r, err := ask(a, ctx, func() {
@@ -636,7 +666,7 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 		// in this same connection rather than sending the user back
 		// to Connect for nothing.
 		lg.Info("remembered credentials were rejected; asking", "reason", ae.Reason)
-		pass, fromStore, useStore = "", false, false
+		pass, fromStore, useStore, rejected = "", false, false, true
 		s, err = viewer.Connect(ctx, addr, opt, cfg.DecoderMode(), a.post)
 	}
 	if s != nil {
@@ -816,14 +846,20 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		pairingThrottled := errors.Is(err, companion.ErrPairingCooldown) || errors.Is(err, companion.ErrPairingLocked)
 		compAuthFail := errors.Is(err, companion.ErrAuthFailed) && !pairingThrottled
 		authFail := errors.As(err, &ae) || rdp.IsCredentialProblem(err) || errors.Is(err, companion.ErrAuthFailed)
+		t.authRejected = authFail && !compAuthFail && !pairingThrottled
 		if authFail && !pairingThrottled {
 			if compAuthFail {
 				t.compToken = "" // Retry asks again
 			} else {
-				t.pass = "" // Retry asks again
+				t.pass = "" // Retry asks again, with the account name typed
+				if user != "" {
+					t.user = user
+				}
 			}
 		}
-		if t.rc.active && !authFail {
+		// The user's no, and a changed identity, are not tried again either.
+		final := authFail || t.errKind == errKindCanceled || t.errKind == errKindIdentity
+		if t.rc.active && !final {
 			a.scheduleReconnect(t)
 		} else {
 			t.cancelReconnect() // the tab shows the error; its transfers wait for Retry
@@ -836,6 +872,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		return // canceled
 	}
 	t.cancelReconnect()
+	t.authRejected = false
 	if s.IsCompanion() {
 		t.sess, t.addr, t.compToken, t.secType = s, addr, pass, s.SecurityType()
 		t.mdp.onCompanionConnected(addr, time.Now())

@@ -191,14 +191,22 @@ type app struct {
 	server, user, pass string
 	proto              viewer.Scheme // the Add computer dialog's protocol
 	addOpen            bool
-	addErr             string // inline validation message in the Add computer dialog
+	addErr             string // why the Add computer dialog did not connect or import
+	addErrFile         bool   // addErr is of a file to import, not of the address
+	addServerEl        ui.Element
+	addRemember        bool // its Remember password, applied as it connects
+	addForm0           addForm
 	searchQuery        string
 	searchEl           ui.Element
 	editOpen           bool // the Edit dialog of a saved computer
 	editFor            string
 	editIsRDP          bool
 	editForm           rdpForm
+	editForm0          rdpForm // as the dialog opened
 	editErr            string
+	editErrAt          editField // the field editErr is about
+	editEls            [editFields]ui.Element
+	editSizeNote       ui.Element
 	settingsOpen       bool
 	settingsPage       string // the settings page shown
 	settingsSnap       settingsSnapshot
@@ -251,6 +259,12 @@ type app struct {
 	credUser string
 	credPass string // empty keeps the stored password
 	credHas  bool   // a password is stored for credFor
+
+	// removed are the computers removed from Home whose picture and
+	// passwords are still kept: true once the time to Undo is over.
+	removed   map[string]bool
+	forgetAsk bool   // "Delete all saved passwords?" shows
+	forgetYes func() // what goes on once the user says yes
 
 	// Platform hooks; nil in tests but post.
 	// confirmStart tells the updater that this version started well; set
@@ -311,7 +325,7 @@ func newApp(dir string) *app {
 	a := &app{
 		dir: dir, known: &viewer.KnownHosts{Path: filepath.Join(dir, "known_hosts.json")},
 		log: slog.New(slog.DiscardHandler), focused: true,
-		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{},
+		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{}, removed: map[string]bool{},
 		wheelNow: time.Now, proto: viewer.SchemeVNC, auth: viewer.AuthAuto,
 		secrets: mygo.Secrets, rev: ui.NewSignal(0), frameRev: ui.NewSignal(0),
 	}
@@ -755,6 +769,7 @@ func main() {
 					t.sess.Close()
 				}
 			}
+			a.sweepRemoved(true)
 		})
 		a.setLocale = mygo.App.SetLocale
 		mygo.App.OnLocaleChanged(func(string) {
@@ -834,12 +849,12 @@ func main() {
 				}
 				data, err := os.ReadFile(paths[0])
 				if err != nil {
-					a.post(func() { a.errText = err.Error() })
+					a.post(func() { a.importFailed(err) })
 					return
 				}
 				parsed, err := viewer.ParseRDPFile(data)
 				if err != nil {
-					a.post(func() { a.errText = err.Error() })
+					a.post(func() { a.importFailed(err) })
 					return
 				}
 				name := filepath.Base(paths[0])

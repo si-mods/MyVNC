@@ -94,6 +94,7 @@ type tab struct {
 	authUserNeeded     bool // the negotiated type authenticates an account
 	authUser, authPass string
 	authMsg            string // why the account name is wanted, if it is
+	authRejected       bool   // the server did not accept the last sign-in
 	authReply          chan creds
 	keyOpen            bool
 	keyMsg             string
@@ -270,6 +271,7 @@ func (a *app) closeTab(t *tab) {
 		return
 	}
 	a.tabs = slices.Delete(a.tabs, i, i+1)
+	a.sweepRemoved(false) // t may have been the last to need a password
 	if a.active == t {
 		var next *tab
 		switch {

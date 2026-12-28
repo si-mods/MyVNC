@@ -374,7 +374,7 @@ func TestConnectError(t *testing.T) {
 	a.until("the error again", func() bool { return tb.errText != "" && !tb.connecting })
 	a.server = "[::1"
 	a.connect()
-	if a.errText != "unmatched [ in hostname" {
+	if a.errText != "An IPv6 address needs both brackets, as in [::1]." {
 		t.Errorf("error %q", a.errText)
 	}
 }
@@ -820,7 +820,7 @@ func TestAddComputerRefusesBadAddress(t *testing.T) {
 	if !a.addOpen {
 		t.Error("the form closed on a bad address")
 	}
-	if !strings.Contains(a.errText, "unsupported scheme") || !a.tt.HasText(a.errText) {
+	if !strings.Contains(a.errText, "Start the address with vnc://") || !a.tt.HasText(a.errText) {
 		t.Errorf("error %q, texts %q", a.errText, a.tt.Texts())
 	}
 	if a.tab().sess != nil || a.tab().connecting || slices.Contains(a.cfg.Servers, "ssh://192.0.2.10") {
@@ -871,7 +871,7 @@ func TestAddComputerProtocol(t *testing.T) {
 	if err := a.tt.Click("Connect"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.addOpen || !strings.Contains(a.errText, "invalid host") {
+	if !a.addOpen || !strings.Contains(a.errText, "not a valid host name") {
 		t.Errorf("open %v, error %q", a.addOpen, a.errText)
 	}
 }

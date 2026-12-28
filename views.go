@@ -265,6 +265,13 @@ func (sv services) ReadClipboard() string {
 	return sv.c.Clipboard().Text()
 }
 
+// Announce has screen readers read text out.
+func (sv services) Announce(text string) {
+	if sv.c != nil {
+		sv.c.Announce(text)
+	}
+}
+
 // AddToast shows a toast of the app's look.
 func (sv services) AddToast(t ui.Toast) {
 	if sv.c != nil {

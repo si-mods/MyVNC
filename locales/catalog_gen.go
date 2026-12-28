@@ -327,16 +327,28 @@ func (msgs Messages) AppliesNextConnection() string {
 	return Catalog.Format(msgs.locale, "appliesNextConnection", nil)
 }
 
-// BadSize says "Width and height must be from 200 to 8192, and the width must be even."
+// BadSize says "Use 200 to 8192 for both, and an even width."
 // in the language the app shows.
 func BadSize() string {
 	return Catalog.Say("badSize", nil)
 }
 
-// BadSize says "Width and height must be from 200 to 8192, and the width must be even."
+// BadSize says "Use 200 to 8192 for both, and an even width."
 // in the language of msgs.
 func (msgs Messages) BadSize() string {
 	return Catalog.Format(msgs.locale, "badSize", nil)
+}
+
+// SizeHint says "From 200 to 8192. The width must be even."
+// in the language the app shows.
+func SizeHint() string {
+	return Catalog.Say("sizeHint", nil)
+}
+
+// SizeHint says "From 200 to 8192. The width must be even."
+// in the language of msgs.
+func (msgs Messages) SizeHint() string {
+	return Catalog.Format(msgs.locale, "sizeHint", nil)
 }
 
 // ComputerAlreadyExists says "A computer with this address already exists."
@@ -366,7 +378,7 @@ func (msgs Messages) NeverConnected() string {
 // LastConnected says "Last connected {when, date, medium} {when, time, short}"
 // in the language the app shows.
 //
-// Under a computer's card.
+// The tooltip of lastConnectedAt.
 func LastConnected(when time.Time) string {
 	return Catalog.Say("lastConnected", map[string]any{"when": when})
 }
@@ -374,9 +386,25 @@ func LastConnected(when time.Time) string {
 // LastConnected says "Last connected {when, date, medium} {when, time, short}"
 // in the language of msgs.
 //
-// Under a computer's card.
+// The tooltip of lastConnectedAt.
 func (msgs Messages) LastConnected(when time.Time) string {
 	return Catalog.Format(msgs.locale, "lastConnected", map[string]any{"when": when})
+}
+
+// LastConnectedAt says "{when, date, medium} {when, time, short}"
+// in the language the app shows.
+//
+// On a computer's card, where there is little room: when it last connected.
+func LastConnectedAt(when time.Time) string {
+	return Catalog.Say("lastConnectedAt", map[string]any{"when": when})
+}
+
+// LastConnectedAt says "{when, date, medium} {when, time, short}"
+// in the language of msgs.
+//
+// On a computer's card, where there is little room: when it last connected.
+func (msgs Messages) LastConnectedAt(when time.Time) string {
+	return Catalog.Format(msgs.locale, "lastConnectedAt", map[string]any{"when": when})
 }
 
 // Server says "Server"
@@ -401,6 +429,22 @@ func ServerPlaceholder() string {
 // in the language of msgs.
 func (msgs Messages) ServerPlaceholder() string {
 	return Catalog.Format(msgs.locale, "serverPlaceholder", nil)
+}
+
+// ServerHint says "Add the port if it is not the default, as in pc.local:5901."
+// in the language the app shows.
+//
+// Under the Server field of the Add computer and Edit dialogs.
+func ServerHint() string {
+	return Catalog.Say("serverHint", nil)
+}
+
+// ServerHint says "Add the port if it is not the default, as in pc.local:5901."
+// in the language of msgs.
+//
+// Under the Server field of the Add computer and Edit dialogs.
+func (msgs Messages) ServerHint() string {
+	return Catalog.Format(msgs.locale, "serverHint", nil)
 }
 
 // Protocol says "Protocol"
@@ -715,6 +759,22 @@ func (msgs Messages) KeepPassword() string {
 	return Catalog.Format(msgs.locale, "keepPassword", nil)
 }
 
+// PasswordNotKept says "Turn on Remember password in Settings first"
+// in the language the app shows.
+//
+// Placeholder of a password field that is off, as passwords are not saved.
+func PasswordNotKept() string {
+	return Catalog.Say("passwordNotKept", nil)
+}
+
+// PasswordNotKept says "Turn on Remember password in Settings first"
+// in the language of msgs.
+//
+// Placeholder of a password field that is off, as passwords are not saved.
+func (msgs Messages) PasswordNotKept() string {
+	return Catalog.Format(msgs.locale, "passwordNotKept", nil)
+}
+
 // AuthNeedsAccount says "This server authenticates an account: enter the account name as well as its password."
 // in the language the app shows.
 func AuthNeedsAccount() string {
@@ -725,6 +785,24 @@ func AuthNeedsAccount() string {
 // in the language of msgs.
 func (msgs Messages) AuthNeedsAccount() string {
 	return Catalog.Format(msgs.locale, "authNeedsAccount", nil)
+}
+
+// AuthRejected says "The server did not accept that sign-in. Try again."
+// in the language the app shows.
+//
+// In the sign-in prompt shown again after the server refused the account or
+// the password.
+func AuthRejected() string {
+	return Catalog.Say("authRejected", nil)
+}
+
+// AuthRejected says "The server did not accept that sign-in. Try again."
+// in the language of msgs.
+//
+// In the sign-in prompt shown again after the server refused the account or
+// the password.
+func (msgs Messages) AuthRejected() string {
+	return Catalog.Format(msgs.locale, "authRejected", nil)
 }
 
 // PreferredEncoding says "Preferred encoding"
@@ -3909,6 +3987,70 @@ func (msgs Messages) ErrEmptyServer() string {
 	return Catalog.Format(msgs.locale, "errEmptyServer", nil)
 }
 
+// ErrBadHost says "This is not a valid host name or IP address."
+// in the language the app shows.
+func ErrBadHost() string {
+	return Catalog.Say("errBadHost", nil)
+}
+
+// ErrBadHost says "This is not a valid host name or IP address."
+// in the language of msgs.
+func (msgs Messages) ErrBadHost() string {
+	return Catalog.Format(msgs.locale, "errBadHost", nil)
+}
+
+// ErrBadPort says "The port must be from 1 to 65535."
+// in the language the app shows.
+func ErrBadPort() string {
+	return Catalog.Say("errBadPort", nil)
+}
+
+// ErrBadPort says "The port must be from 1 to 65535."
+// in the language of msgs.
+func (msgs Messages) ErrBadPort() string {
+	return Catalog.Format(msgs.locale, "errBadPort", nil)
+}
+
+// ErrBadBracket says "An IPv6 address needs both brackets, as in [::1]."
+// in the language the app shows.
+func ErrBadBracket() string {
+	return Catalog.Say("errBadBracket", nil)
+}
+
+// ErrBadBracket says "An IPv6 address needs both brackets, as in [::1]."
+// in the language of msgs.
+func (msgs Messages) ErrBadBracket() string {
+	return Catalog.Format(msgs.locale, "errBadBracket", nil)
+}
+
+// ErrBadScheme says "Start the address with vnc://, ard://, rdp:// or mdp://, or with the host name."
+// in the language the app shows.
+func ErrBadScheme() string {
+	return Catalog.Say("errBadScheme", nil)
+}
+
+// ErrBadScheme says "Start the address with vnc://, ard://, rdp:// or mdp://, or with the host name."
+// in the language of msgs.
+func (msgs Messages) ErrBadScheme() string {
+	return Catalog.Format(msgs.locale, "errBadScheme", nil)
+}
+
+// ErrImportRDP says "Could not import the file: {reason}"
+// in the language the app shows.
+//
+// Shown when a .rdp file cannot be read.
+func ErrImportRDP(reason string) string {
+	return Catalog.Say("errImportRDP", map[string]any{"reason": reason})
+}
+
+// ErrImportRDP says "Could not import the file: {reason}"
+// in the language of msgs.
+//
+// Shown when a .rdp file cannot be read.
+func (msgs Messages) ErrImportRDP(reason string) string {
+	return Catalog.Format(msgs.locale, "errImportRDP", map[string]any{"reason": reason})
+}
+
 // RememberPasswordHint says "Applies to all saved computers on this device."
 // in the language the app shows.
 //
@@ -3925,6 +4067,46 @@ func RememberPasswordHint() string {
 // dialog.
 func (msgs Messages) RememberPasswordHint() string {
 	return Catalog.Format(msgs.locale, "rememberPasswordHint", nil)
+}
+
+// ForgetPasswordsTitle says "Delete all saved passwords?"
+// in the language the app shows.
+func ForgetPasswordsTitle() string {
+	return Catalog.Say("forgetPasswordsTitle", nil)
+}
+
+// ForgetPasswordsTitle says "Delete all saved passwords?"
+// in the language of msgs.
+func (msgs Messages) ForgetPasswordsTitle() string {
+	return Catalog.Format(msgs.locale, "forgetPasswordsTitle", nil)
+}
+
+// ForgetPasswordsMessage says "Turning off Remember password deletes the passwords saved for all your computers."
+// in the language the app shows.
+func ForgetPasswordsMessage() string {
+	return Catalog.Say("forgetPasswordsMessage", nil)
+}
+
+// ForgetPasswordsMessage says "Turning off Remember password deletes the passwords saved for all your computers."
+// in the language of msgs.
+func (msgs Messages) ForgetPasswordsMessage() string {
+	return Catalog.Format(msgs.locale, "forgetPasswordsMessage", nil)
+}
+
+// ForgetPasswords says "Delete passwords"
+// in the language the app shows.
+//
+// The button that confirms forgetPasswordsTitle.
+func ForgetPasswords() string {
+	return Catalog.Say("forgetPasswords", nil)
+}
+
+// ForgetPasswords says "Delete passwords"
+// in the language of msgs.
+//
+// The button that confirms forgetPasswordsTitle.
+func (msgs Messages) ForgetPasswords() string {
+	return Catalog.Format(msgs.locale, "forgetPasswords", nil)
 }
 
 // StepLabelConnect says "Connect"
@@ -4133,6 +4315,64 @@ func ErrHintSecurity() string {
 // Recovery guidance for a security or TLS mismatch.
 func (msgs Messages) ErrHintSecurity() string {
 	return Catalog.Format(msgs.locale, "errHintSecurity", nil)
+}
+
+// ErrTitleIdentity says "This computer's identity has changed"
+// in the language the app shows.
+//
+// Failed connection: the host key or the certificate is not the one trusted
+// before.
+func ErrTitleIdentity() string {
+	return Catalog.Say("errTitleIdentity", nil)
+}
+
+// ErrTitleIdentity says "This computer's identity has changed"
+// in the language of msgs.
+//
+// Failed connection: the host key or the certificate is not the one trusted
+// before.
+func (msgs Messages) ErrTitleIdentity() string {
+	return Catalog.Format(msgs.locale, "errTitleIdentity", nil)
+}
+
+// ErrHintIdentity says "Someone may be posing as this computer to read your password. Connect only if you know why it changed, such as a rein…"
+// in the language the app shows.
+func ErrHintIdentity() string {
+	return Catalog.Say("errHintIdentity", nil)
+}
+
+// ErrHintIdentity says "Someone may be posing as this computer to read your password. Connect only if you know why it changed, such as a rein…"
+// in the language of msgs.
+func (msgs Messages) ErrHintIdentity() string {
+	return Catalog.Format(msgs.locale, "errHintIdentity", nil)
+}
+
+// ErrIdentityDetail says "{addr} now shows {fingerprint}. If you expected this, remove its entry from known_hosts.json, then retry."
+// in the language the app shows.
+//
+// Below errHintIdentity.
+func ErrIdentityDetail(addr string, fingerprint string) string {
+	return Catalog.Say("errIdentityDetail", map[string]any{"addr": addr, "fingerprint": fingerprint})
+}
+
+// ErrIdentityDetail says "{addr} now shows {fingerprint}. If you expected this, remove its entry from known_hosts.json, then retry."
+// in the language of msgs.
+//
+// Below errHintIdentity.
+func (msgs Messages) ErrIdentityDetail(addr string, fingerprint string) string {
+	return Catalog.Format(msgs.locale, "errIdentityDetail", map[string]any{"addr": addr, "fingerprint": fingerprint})
+}
+
+// ErrTitleCanceled says "Connection canceled"
+// in the language the app shows.
+func ErrTitleCanceled() string {
+	return Catalog.Say("errTitleCanceled", nil)
+}
+
+// ErrTitleCanceled says "Connection canceled"
+// in the language of msgs.
+func (msgs Messages) ErrTitleCanceled() string {
+	return Catalog.Format(msgs.locale, "errTitleCanceled", nil)
 }
 
 // ErrTitleDropped says "Connection dropped"

@@ -465,11 +465,11 @@ func TestCalmErrorClassificationAndFailedViewRecovery(t *testing.T) {
 		{"ctx-deadline", context.DeadlineExceeded, false, errKindTimeout},
 		{"refused", errors.New("dial tcp 127.0.0.1:5900: connect: connection refused"), false, errKindRefused},
 		{"rfb-auth", &rfb.AuthError{Reason: "bad password"}, false, errKindAuth},
-		{"auth-canceled", errAuthCanceled, false, errKindAuth},
+		{"auth-canceled", errAuthCanceled, false, errKindCanceled},
 		{"rdp-cred", fmt.Errorf("wrap: %w", rdp.ErrAuthenticationFailed), false, errKindAuth},
-		{"security-unencrypted", errUnencryptedCanceled, false, errKindSecurity},
-		{"security-cert", errCertRejected, false, errKindSecurity},
-		{"security-hostkey", &viewer.HostKeyMismatchError{}, false, errKindSecurity},
+		{"security-unencrypted", errUnencryptedCanceled, false, errKindCanceled},
+		{"security-cert", errCertRejected, false, errKindCanceled},
+		{"security-hostkey", &viewer.HostKeyMismatchError{}, false, errKindIdentity},
 		{"generic", errors.New("unexpected wire state"), false, errKindGeneric},
 	} {
 		if got := classifyError(tc.err, tc.dropped); got != tc.want {

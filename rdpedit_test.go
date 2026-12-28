@@ -246,7 +246,7 @@ func TestEditFriendlyNameAllHosts(t *testing.T) {
 	if !a.editOpen || a.editIsRDP {
 		t.Fatalf("VNC editOpen=%v editIsRDP=%v", a.editOpen, a.editIsRDP)
 	}
-	for _, want := range []string{"Name", "Protocol", "Server", "Username", "Password", "Remember password", "Changes apply at the next connection."} {
+	for _, want := range []string{"Name", "Protocol", "Server", "Username", "Password", "Changes apply at the next connection."} {
 		if !a.tt.HasText(want) {
 			t.Errorf("VNC edit dialog missing %q: %q", want, a.tt.Texts())
 		}
@@ -444,7 +444,7 @@ func TestEditBasicInfoValidationAndMigration(t *testing.T) {
 	a.editComputer(oldServer)
 	a.editForm.server = "   "
 	a.saveEdit()
-	if a.editErr != "no host" || !a.editOpen {
+	if a.editErr != locales.ErrEmptyServer() || !a.editOpen {
 		t.Fatalf("empty host: err=%q open=%v", a.editErr, a.editOpen)
 	}
 
@@ -598,7 +598,7 @@ func TestEditDialogProtocolSwitchShowsRDPFields(t *testing.T) {
 
 	a.editComputer(ardServer)
 	a.tt.Frame()
-	for _, want := range []string{"Name", "Protocol", "Server", "Username", "Password", "Remember password", "Changes apply at the next connection."} {
+	for _, want := range []string{"Name", "Protocol", "Server", "Username", "Password", "Changes apply at the next connection."} {
 		if !a.tt.HasText(want) {
 			t.Errorf("ARD edit dialog missing %q: %q", want, a.tt.Texts())
 		}

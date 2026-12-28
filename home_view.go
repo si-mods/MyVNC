@@ -19,6 +19,38 @@ import (
 
 func (a *app) openAddDialog() {
 	a.server, a.pass, a.addErr, a.addOpen = "", "", "", true
+	a.addRemember = a.cfg.Remember
+	a.addForm0 = a.addForm()
+}
+
+// addForm is what the Add computer dialog holds, to tell whether the user
+// changed it.
+type addForm struct {
+	proto                    viewer.Scheme
+	server, user, pass, auth string
+	remember                 bool
+}
+
+func (a *app) addForm() addForm {
+	return addForm{a.proto, a.server, a.user, a.pass, a.auth, a.addRemember}
+}
+
+// refuseAdd shows why the Add computer dialog did not connect, and goes to
+// the address.
+func (a *app) refuseAdd(reason string) {
+	a.addErr, a.errText, a.addErrFile = reason, reason, false
+	a.addServerEl.Focus()
+	a.svc.Announce(reason)
+}
+
+// importFailed shows why a .rdp file was not imported: in the Add computer
+// dialog while it is open, over the home page's own message, else there.
+func (a *app) importFailed(err error) {
+	a.errText = locales.ErrImportRDP(err.Error())
+	if a.addOpen {
+		a.addErr, a.addErrFile = a.errText, true
+	}
+	a.svc.Announce(a.errText)
 }
 
 func (a *app) filteredServers(query string) []string {
@@ -71,11 +103,14 @@ func (a *app) homeView() {
 		iconButton(k, "settings", locales.Settings(), 30, 17).Tooltip(locales.TipSettings()).OnClick(a.on(a.openSettings))
 	}, func() {
 		size := c.Size()
+		// Above what scrolls, so that it is seen wherever the page is.
+		a.show(func() bool { return a.errText != "" && !(a.addOpen && a.errText == a.addErr) }, func() {
+			ui.Column().Style(s.MaxWidth(1120), s.Width(s.Percent(100)), s.AlignSelf(s.Center), s.NoShrink(true), s.Padding(8, 24)).Children(func() {
+				banner(k, k.danger, a.str(func() string { return a.errText }), locales.Dismiss(), a.on(func() { a.errText = "" }))
+			})
+		})
 		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.MaxWidth(1120), s.Width(s.Percent(100)), s.AlignSelf(s.Center), s.Padding(8, 24, 24, 24), s.Gap(16)).Children(func() {
-				a.show(func() bool { return a.errText != "" && !(a.addOpen && a.errText == a.addErr) }, func() {
-					banner(k, k.danger, a.str(func() string { return a.errText }), locales.Dismiss(), a.on(func() { a.errText = "" }))
-				})
 				a.hiddenDesktopHomeCard(k)
 				keyed(a, func() bool { return len(a.cfg.Servers) == 0 }, func(none bool) {
 					if none {
@@ -142,8 +177,9 @@ const thumbH = 132
 // cardInfo is what a computer's card shows: the card is made anew as it
 // changes.
 type cardInfo struct {
-	server, name, title, last string
-	thumb                     *ui.Bitmap
+	server, name, title string
+	last, lastTip       string // when it last connected, and that in words
+	thumb               *ui.Bitmap
 }
 
 func (a *app) cardInfo(server string) cardInfo {
@@ -154,7 +190,7 @@ func (a *app) cardInfo(server string) cardInfo {
 	}
 	switch {
 	case !info.Last.IsZero():
-		ci.last = locales.LastConnected(info.Last.Local())
+		ci.last, ci.lastTip = locales.LastConnectedAt(info.Last.Local()), locales.LastConnected(info.Last.Local())
 	case info.Never:
 		ci.last = locales.NeverConnected()
 	}
@@ -202,7 +238,7 @@ func (a *app) computerCard(k *colors, ci cardInfo) {
 			})
 			ui.Column().Style(s.Gap(3), s.Padding(0, 4, 2, 4), s.MinWidth(0)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-					ui.Text(title).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+					ui.Text(title).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 					more := ui.ButtonBase().Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(7),
 						s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130)).
 						Label(locales.MoreActions()).Tooltip(locales.MoreActions())
@@ -213,12 +249,15 @@ func (a *app) computerCard(k *colors, ci cardInfo) {
 					more.PopoverMenuButton(cardMenu, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
 				})
 				if title != server {
-					ui.Text(server).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.SingleLine(true), s.Ellipsis("…"))
+					ui.Text(server).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.SingleLine(true), s.Ellipsis("…")).TooltipTruncated()
 				}
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(2, 0, 0, 0), s.MinWidth(0)).Children(func() {
 					pillBadge("", protoLabel, protoTone)
 					if ci.last != "" {
-						ui.Text(ci.last).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+						last := ui.Text(ci.last).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+						if ci.lastTip != "" {
+							last.Tooltip(ci.lastTip)
+						}
 					}
 				})
 			})
@@ -266,17 +305,17 @@ func (a *app) removeServerWithUndo(server string) {
 			detached = append(detached, t)
 		}
 	}
-	restored := false
+	a.removed[server] = false
 	a.svc.AddToast(ui.Toast{
 		ID:      "remove:" + server,
 		Title:   locales.RemovedComputer(title),
 		Action:  locales.Undo(),
 		Timeout: 6 * time.Second,
 		OnAction: a.on(func() {
-			if restored || slices.Contains(a.cfg.Servers, server) {
+			if slices.Contains(a.cfg.Servers, server) {
 				return
 			}
-			restored = true
+			delete(a.removed, server)
 			a.cfg.RestoreServerEntry(entry, idx)
 			a.credRows = nil
 			if hasThumb && thumb != nil {
@@ -291,11 +330,13 @@ func (a *app) removeServerWithUndo(server string) {
 			a.notify(locales.RestoredComputer(title))
 		}),
 		OnClose: func() {
-			if !restored && !slices.Contains(a.cfg.Servers, server) {
-				if err := os.Remove(viewer.ThumbnailPath(a.dir, server)); err != nil && !os.IsNotExist(err) {
-					a.log.Warn("removing the thumbnail", "err", err)
+			// Undo closes the toast before it runs: this waits for it.
+			a.post(func() {
+				if _, ok := a.removed[server]; ok {
+					a.removed[server] = true
+					a.sweepRemoved(false)
 				}
-			}
+			})
 		},
 	})
 }
@@ -365,15 +406,50 @@ func (a *app) saveThumbnail(server string, img *image.RGBA) {
 	}
 }
 
+// fieldNote is the line under a form's field: hint, or in its place reason
+// while there is one, so that what is below does not move.
+func (a *app) fieldNote(k *colors, hint string, reason func() string) ui.Element {
+	return ui.Text(a.str(func() string {
+		if r := reason(); r != "" {
+			return r
+		}
+		return hint
+	})).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), a.when(func() bool { return reason() != "" }, s.TextColor(k.danger)))
+}
+
+// noteOf has note, a fieldNote with hint, describe f to screen readers, as
+// its error while bad holds.
+func (a *app) noteOf(f *ui.FieldElement, note ui.Element, hint string, bad func() bool) {
+	f.Invalid(a.is(bad)).ErrorMessage(note).Control().Description(a.str(func() string {
+		if bad() {
+			return ""
+		}
+		return hint
+	}))
+}
+
+// serverField is the Server field of the Add and Edit dialogs, with reason
+// under it while the address was refused; typed runs as the user changes it.
+func (a *app) serverField(k *colors, value *string, reason func() string, typed, submit func()) (in ui.Element) {
+	var note ui.Element
+	f := ui.Field(locales.Server(), func() {
+		v := bind(a, value)
+		in = ui.TextInput(v).Placeholder(locales.ServerPlaceholder()).OnSubmit(submit).OnChange(changed(a, v, value, typed)).Element
+		note = a.fieldNote(k, locales.ServerHint(), reason)
+	})
+	a.noteOf(f, note, locales.ServerHint(), func() bool { return reason() != "" })
+	return in
+}
+
 // addView is the form of "+ Add computer": a protocol and a host, the port
 // following the protocol unless the field holds a full address.
 func (a *app) addView(k *colors) {
-	open := a.dialogOpen(&a.addOpen, func() {
+	open := keepOnPress(a.dialogOpen(&a.addOpen, func() {
 		if a.errText == a.addErr {
 			a.errText = ""
 		}
 		a.pass, a.addErr = "", ""
-	})
+	}), func() bool { return a.addForm() != a.addForm0 })
 	// The Username field only makes sense for an authentication that
 	// takes an account: VNC's password has none, and showing the field
 	// there reads as if the server wanted a name.
@@ -388,20 +464,7 @@ func (a *app) addView(k *colors) {
 		}
 		return hideUser() || terr != nil || target.Scheme != viewer.SchemeRDP
 	}
-	submit := a.on(func() {
-		// Keep the form open on a bad address, showing the reason inline.
-		server := addAddress(a.proto, a.server)
-		if strings.TrimSpace(a.server) == "" {
-			a.addErr = locales.ErrEmptyServer()
-			a.errText = a.addErr
-			return
-		}
-		if _, err := viewer.ParseURL(server); err != nil {
-			a.addErr = err.Error()
-			a.errText = a.addErr
-			return
-		}
-		a.addErr, a.errText = "", ""
+	connect := func(server string) {
 		// The password goes to this computer only: the form
 		// forgets it, so no tab opened later sends it elsewhere.
 		pass := a.pass
@@ -422,24 +485,36 @@ func (a *app) addView(k *colors) {
 			a.saveConfig()
 		}
 		a.openWithUser(server, user, pass)
+	}
+	submit := a.on(func() {
+		// Keep the form open on a bad address, showing the reason inline.
+		server := addAddress(a.proto, a.server)
+		if strings.TrimSpace(a.server) == "" {
+			a.refuseAdd(locales.ErrEmptyServer())
+			return
+		}
+		if _, err := viewer.ParseURL(server); err != nil {
+			a.refuseAdd(errorText(err))
+			return
+		}
+		a.addErr, a.errText = "", ""
+		a.setRemember(a.addRemember, func() { connect(server) })
 	})
 	dialog(k, open, locales.AddComputer, 420, func() {
 		ui.Field(locales.Protocol(), func() {
 			selectOf(a, &a.proto, addProtocols, protocolName, nil)
 		})
-		ui.Field(locales.Server(), func() {
-			server := bind(a, &a.server)
-			ui.TextInput(server).Placeholder(locales.ServerPlaceholder()).OnSubmit(submit).
-				OnChange(changed(a, server, &a.server, func() {
-					if a.errText == a.addErr {
-						a.errText = ""
-					}
-					a.addErr = ""
-				})).AutoFocus()
-		})
-		a.show(func() bool { return a.addErr != "" }, func() {
-			ui.Text(a.str(func() string { return a.addErr })).Style(s.FontSize(scaled(12)), s.TextColor(k.danger))
-		})
+		a.serverField(k, &a.server, func() string {
+			if a.addErrFile {
+				return ""
+			}
+			return a.addErr
+		}, func() {
+			if a.errText == a.addErr {
+				a.errText = ""
+			}
+			a.addErr = ""
+		}, submit).Ref(&a.addServerEl).AutoFocus()
 		a.show(func() bool { return !hideUser() }, func() {
 			ui.Field(locales.Username(), func() {
 				ui.TextInput(bind(a, &a.user)).Placeholder(locales.UsernamePlaceholder()).OnSubmit(submit)
@@ -454,10 +529,13 @@ func (a *app) addView(k *colors) {
 			})
 		})
 		ui.Column().Style(s.Gap(2)).Children(func() {
-			a.switchRow(k, locales.RememberPassword(), &a.cfg.Remember, a.applyRemember)
+			a.switchRow(k, locales.RememberPassword(), &a.addRemember, nil)
 			ui.Text(locales.RememberPasswordHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.Padding(0, 2))
 		})
 	}, func() {
+		a.show(func() bool { return a.addErr != "" && a.addErrFile }, func() {
+			ui.Text(a.str(func() string { return a.addErr })).Style(s.FontSize(scaled(12)), s.TextColor(k.danger))
+		})
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
 			if a.importRDP != nil {
 				ui.Button(locales.ImportRDP()).OnClick(a.on(a.importRDP))

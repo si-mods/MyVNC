@@ -8,7 +8,10 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"net"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -139,6 +142,58 @@ func (a *app) forgetAllCredentials(addr string) {
 	a.forgetCredential(addr, credCompanion)
 }
 
+// credentialAddrs are the addresses the records of server are kept under:
+// its own and, for a VNC or ARD computer, that of MDP on the same host, whose
+// pairing code a switch to MDP keeps.
+func (a *app) credentialAddrs(server string) []string {
+	t, err := viewer.ParseURL(server)
+	if err != nil || server == "" {
+		return nil
+	}
+	addrs := []string{t.Addr()}
+	if t.Scheme != viewer.SchemeCompanion && t.Scheme != viewer.SchemeRDP {
+		addrs = append(addrs, net.JoinHostPort(t.Host, strconv.Itoa(a.cfg.EffectiveCompanionPort())))
+	}
+	return addrs
+}
+
+// addrInUse tells whether a saved computer has its records under addr.
+func (a *app) addrInUse(addr string) bool {
+	return slices.ContainsFunc(a.cfg.Servers, func(server string) bool {
+		return slices.Contains(a.credentialAddrs(server), addr)
+	})
+}
+
+// sweepRemoved deletes the picture and the passwords of the computers removed
+// for good: those whose Undo is over, or all of them as the app quits. What
+// another saved computer uses stays, and what an open tab uses stays until
+// the tab closes.
+func (a *app) sweepRemoved(quitting bool) {
+	for server, over := range a.removed {
+		if slices.Contains(a.cfg.Servers, server) {
+			delete(a.removed, server) // added again
+			continue
+		}
+		if !over && !quitting {
+			continue
+		}
+		if err := os.Remove(viewer.ThumbnailPath(a.dir, server)); err != nil && !os.IsNotExist(err) {
+			a.log.Warn("removing the thumbnail", "err", err)
+		}
+		waits := false
+		for _, addr := range a.credentialAddrs(server) {
+			if !quitting && slices.ContainsFunc(a.tabs, func(t *tab) bool { return slices.Contains(a.credentialAddrs(t.target), addr) }) {
+				waits = true
+			} else if !a.addrInUse(addr) {
+				a.forgetAllCredentials(addr)
+			}
+		}
+		if !waits {
+			delete(a.removed, server)
+		}
+	}
+}
+
 // credRow is a server on the credentials page.
 type credRow struct {
 	server, addr string // as the user typed it, and as dialled
@@ -211,18 +266,53 @@ func (a *app) saveCredEdit() {
 	a.saveConfig()
 }
 
+// storedAddrs are the addresses that may have records: those of the saved
+// computers and of the removed ones not swept yet.
+func (a *app) storedAddrs() []string {
+	var addrs []string
+	for _, server := range slices.Concat(a.cfg.Servers, slices.Collect(maps.Keys(a.removed))) {
+		addrs = append(addrs, a.credentialAddrs(server)...)
+	}
+	return addrs
+}
+
+// passwordsStored tells whether any password is stored.
+func (a *app) passwordsStored() bool {
+	return slices.ContainsFunc(a.storedAddrs(), func(addr string) bool {
+		for _, kind := range []credKind{credAccount, credVNC, credCompanion} {
+			if c, ok := a.loadCredential(addr, kind); ok && c.Pass != "" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 // forgetAllPasswords drops every stored password, keeping the account
 // names.
 func (a *app) forgetAllPasswords() {
-	for _, server := range a.cfg.Servers {
-		if t, err := viewer.ParseURL(server); err == nil {
-			a.forgetAllCredentials(t.Addr())
-			if t.Scheme != viewer.SchemeCompanion && t.Scheme != viewer.SchemeRDP {
-				a.forgetCredential(net.JoinHostPort(t.Host, strconv.Itoa(a.cfg.EffectiveCompanionPort())), credCompanion)
-			}
-		}
+	for _, addr := range a.storedAddrs() {
+		a.forgetAllCredentials(addr)
 	}
 	a.credRows = nil
+}
+
+// setRemember turns remembering passwords on or off, then runs then. Turning
+// it off deletes the stored passwords, so it asks first where there are any;
+// then does not run if the user says no.
+func (a *app) setRemember(on bool, then func()) {
+	apply := func() {
+		if on != a.cfg.Remember {
+			a.cfg.Remember = on
+			a.applyRemember()
+		}
+		then()
+	}
+	if on || !a.cfg.Remember || !a.passwordsStored() {
+		apply()
+		return
+	}
+	a.forgetAsk, a.forgetYes = true, apply
 }
 
 // applyRemember applies a change to a.cfg.Remember: turning it off forgets

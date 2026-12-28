@@ -246,15 +246,26 @@ func (a *app) failedView(t *tab) {
 					return
 				}
 				glyph, title, hint := errorCopy(sh.kind)
-				detail := hint + " " + locales.ErrReassurance()
+				detail, tone := hint, toneDanger
+				if sh.kind == errKindCanceled {
+					tone = toneNeutral // nothing went wrong
+				} else if sh.kind != errKindIdentity {
+					detail += " " + locales.ErrReassurance()
+				}
 				if sh.text != "" {
-					detail += "\n" + sh.text
+					detail = strings.TrimPrefix(detail+"\n"+sh.text, "\n")
 				}
 				var actions []noticeAction
+				closeTab := noticeAction{Label: locales.Close(), OnClick: a.on(func() { a.closeTab(t) })}
+				if sh.kind == errKindIdentity {
+					// The safe answer to what may be an attack leads.
+					closeTab.Primary = true
+					actions = append(actions, closeTab)
+				}
 				if sh.retry {
 					actions = append(actions, noticeAction{
 						Label:   locales.Retry(),
-						Primary: true,
+						Primary: sh.kind != errKindIdentity,
 						OnClick: a.on(func() { a.retry(t) }),
 					})
 				}
@@ -265,11 +276,10 @@ func (a *app) failedView(t *tab) {
 						OnClick: a.on(func() { a.editComputer(srv) }),
 					})
 				}
-				actions = append(actions, noticeAction{
-					Label:   locales.Close(),
-					OnClick: a.on(func() { a.closeTab(t) }),
-				})
-				calmNoticeCard(toneDanger, glyph, title, detail, actions...).Style(s.Width(func() float32 { return min(440, size.Get().Width-32) }))
+				if sh.kind != errKindIdentity {
+					actions = append(actions, closeTab)
+				}
+				calmNoticeCard(tone, glyph, title, detail, actions...).Style(s.Width(func() float32 { return min(440, size.Get().Width-32) }))
 			})
 		})
 	})
