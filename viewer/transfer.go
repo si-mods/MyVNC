@@ -193,6 +193,9 @@ type Transfers struct {
 	List []*Transfer // oldest first
 	// OnChange, when set, hears that a transfer changed.
 	OnChange func()
+	// OnEnd, when set, hears of a transfer that is done, failed, or was
+	// interrupted by the end of its connection.
+	OnEnd func(j *Transfer)
 	// Log, when set, hears how each run ends.
 	Log *slog.Logger
 
@@ -357,16 +360,20 @@ func (t *Transfers) Answer(j *Transfer, r Resolution) {
 	t.changed()
 }
 
-// Active reports whether a transfer is under way or waiting to start.
-func (t *Transfers) Active() bool {
+// Underway counts the transfers under way or waiting to start.
+func (t *Transfers) Underway() int {
+	n := 0
 	for _, j := range t.List {
 		switch j.State {
 		case TransferQueued, TransferRunning, TransferAsking:
-			return true
+			n++
 		}
 	}
-	return false
+	return n
 }
+
+// Active reports whether a transfer is under way or waiting to start.
+func (t *Transfers) Active() bool { return t.Underway() > 0 }
 
 // Close cancels everything, for the app's end.
 func (t *Transfers) Close() {
@@ -504,6 +511,9 @@ func (r *runner) end(state TransferState, err error, f func(j *Transfer)) {
 		if t.Log != nil {
 			t.Log.Info("file transfer", "id", j.ID, "name", j.Name, "download", j.Dir == Download,
 				"state", int(j.State), "bytes", j.Done, "skipped", j.Skipped, "unconfirmed", j.Unconfirmed, "err", err)
+		}
+		if t.OnEnd != nil && j.State != TransferQueued {
+			t.OnEnd(j)
 		}
 		t.pump()
 		t.changed()
