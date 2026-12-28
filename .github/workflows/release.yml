@@ -49,15 +49,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A tag such as v1.0.0-beta.1 is a prerelease: releases/latest, which
+          # stable copies and the package managers follow, stays where it is.
+          case "$GITHUB_REF_NAME" in
+            *-*) kind="--prerelease --latest=false" ;;
+            *) kind="--latest" ;;
+          esac
           # Created as a draft, so releases/latest never lacks the manifest.
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
               --draft --verify-tag --title "MyVNC $GITHUB_REF_NAME" --generate-notes
           fi
           gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber release/*
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false $kind
 
       - name: Notify package manager repos (Homebrew tap & Scoop bucket)
+        if: ${{ !contains(github.ref_name, '-') }}
         env:
           PKG_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
         run: |

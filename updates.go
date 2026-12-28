@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/locales"
+	"github.com/si-mods/MyVNC/viewer"
 )
 
 // updateHooks is what the Updates page asks of the updater plugin; nil
@@ -18,6 +19,27 @@ type updateHooks struct {
 	auto    func() bool      // whether checks run in the background
 	setAuto func(on bool)    // turns them on or off
 	last    func() time.Time // when the app last checked, zero for never
+	// setChannel sets which releases a check offers: betas too, and one
+	// older than the running version.
+	setChannel func(beta, downgrade bool)
+}
+
+// applyUpdateChannel tells the updater the user's channel. A beta that the
+// user moves to stable is offered the newest stable version, though it is
+// older; without that it would stay a beta until the next stable one.
+func (a *app) applyUpdateChannel() {
+	if a.upds == nil || a.upds.setChannel == nil {
+		return
+	}
+	beta := a.cfg.EffectiveUpdateChannel(a.version) == "beta"
+	a.upds.setChannel(beta, !beta && viewer.IsPrerelease(a.version))
+}
+
+func updateChannelName(c string) string {
+	if c == "beta" {
+		return locales.UpdateChannelBeta()
+	}
+	return locales.UpdateChannelStable()
 }
 
 // updatesView is the Updates page: checking now, the automatic check, and
@@ -40,6 +62,16 @@ func (a *app) updatesView(k *colors) {
 		a.settingSwitch(k, locales.AutoUpdate(), locales.AutoUpdateHint(), &a.autoUpdate, func() {
 			h.setAuto(a.autoUpdate)
 			a.autoUpdate = h.auto() // the switch's own state is the plugin's
+		})
+	}
+	if h.setChannel != nil {
+		a.updChan = a.cfg.EffectiveUpdateChannel(a.version)
+		settingRow(k, locales.UpdateChannel(), locales.UpdateChannelHint(), func() {
+			selectOf(a, &a.updChan, viewer.UpdateChannels, updateChannelName, func() {
+				a.cfg.UpdateChannel = a.updChan
+				a.saveConfig()
+				a.applyUpdateChannel()
+			}).Label(locales.UpdateChannel())
 		})
 	}
 	if h.last != nil {

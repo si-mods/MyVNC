@@ -287,6 +287,9 @@ func (a *app) wheel(t *tab, ev ptrEvent) []uint16 {
 			neg, pos = 32, 64 // left, right
 		}
 		if !ev.Precise {
+			if d == 0 {
+				continue // a notch turns one axis; the least of one click is for that
+			}
 			bit := neg
 			if d > 0 {
 				bit = pos
