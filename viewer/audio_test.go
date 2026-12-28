@@ -2,6 +2,8 @@ package viewer
 
 import (
 	"testing"
+
+	"github.com/si-mods/MyVNC/rfb/ard/media"
 )
 
 // A muted session's Standard audio reads its samples as silence, and
@@ -9,7 +11,9 @@ import (
 func TestAudioMuted(t *testing.T) {
 	s := &Session{}
 	s.SetMuted(true)
-	s.AudioBegin()
+	// Without a device, whose goroutine would take samples from the test's
+	// reads and leave them waiting for ever.
+	s.audio = &audioOut{newPCMBuffer(audioRate, audioChannels, &s.muted)}
 	defer s.AudioEnd()
 	if !s.Muted() {
 		t.Fatal("not muted")
@@ -32,8 +36,8 @@ func TestAudioMuted(t *testing.T) {
 // High Performance audio follows the session's mute the same way.
 func TestHPAudioMuted(t *testing.T) {
 	s := &Session{}
-	a := newHPAudio(nil, &s.muted, nil)
-	defer a.close()
+	a := &hpAudio{pcmPlayer: newPCMBuffer(media.AudioSampleRate, media.AudioChannels, &s.muted)}
+	defer a.pcmPlayer.close()
 	s.SetMuted(true)
 	a.write([]byte{0, 0x40, 0, 0xc0})
 	buf := make([]float32, 2)

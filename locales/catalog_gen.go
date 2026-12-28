@@ -1155,13 +1155,13 @@ func (msgs Messages) UpdateChannel() string {
 	return Catalog.Format(msgs.locale, "updateChannel", nil)
 }
 
-// UpdateChannelHint says "Beta gets new features first and may be less stable. After you go back to Stable, the next check offers the newest st…"
+// UpdateChannelHint says "Beta gets new features first and may be less stable. After you go back to Stable, this version stays until a newer st…"
 // in the language the app shows.
 func UpdateChannelHint() string {
 	return Catalog.Say("updateChannelHint", nil)
 }
 
-// UpdateChannelHint says "Beta gets new features first and may be less stable. After you go back to Stable, the next check offers the newest st…"
+// UpdateChannelHint says "Beta gets new features first and may be less stable. After you go back to Stable, this version stays until a newer st…"
 // in the language of msgs.
 func (msgs Messages) UpdateChannelHint() string {
 	return Catalog.Format(msgs.locale, "updateChannelHint", nil)

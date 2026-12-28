@@ -60,31 +60,30 @@ func TestSettingsUpdates(t *testing.T) {
 // The Updates page chooses between stable and beta releases. Until the user
 // does, the channel is the installed version's.
 func TestUpdateChannel(t *testing.T) {
-	type channel struct{ beta, downgrade bool }
 	for _, c := range []struct {
 		version, chosen string
-		want            channel
+		beta            bool
 	}{
-		{"0.10.14", "", channel{}},
-		{"0.10.14", "beta", channel{beta: true}},
-		{"1.0.0-beta.1", "", channel{beta: true}},
-		{"1.0.0-beta.1", "stable", channel{downgrade: true}},
-		{"1.0.0", "", channel{}}, // a beta that became stable leaves the betas
-		{"1.0.0+build-7", "", channel{}},
+		{"0.10.14", "", false},
+		{"0.10.14", "beta", true},
+		{"1.0.0-beta.1", "", true},
+		{"1.0.0-beta.1", "stable", false},
+		{"1.0.0", "", false}, // a beta that became stable leaves the betas
+		{"1.0.0+build-7", "", false},
 	} {
-		got := channel{true, true}
-		a := &app{version: c.version, upds: &updateHooks{setChannel: func(b, d bool) { got = channel{b, d} }}}
+		got := !c.beta
+		a := &app{version: c.version, upds: &updateHooks{setBeta: func(on bool) { got = on }}}
 		a.cfg.UpdateChannel = c.chosen
 		a.applyUpdateChannel()
-		if got != c.want {
-			t.Errorf("%s, chosen %q: %+v, want %+v", c.version, c.chosen, got, c.want)
+		if got != c.beta {
+			t.Errorf("%s, chosen %q: betas %v, want %v", c.version, c.chosen, got, c.beta)
 		}
 	}
 
 	a := newTestApp(t)
 	a.version = "1.0.0-beta.1"
-	var got []channel
-	a.upds = &updateHooks{check: func() {}, setChannel: func(b, d bool) { got = append(got, channel{b, d}) }}
+	var got []bool
+	a.upds = &updateHooks{check: func() {}, setBeta: func(on bool) { got = append(got, on) }}
 	click := func(label string) {
 		t.Helper()
 		if err := a.tt.Click(label); err != nil {
@@ -96,16 +95,16 @@ func TestUpdateChannel(t *testing.T) {
 	click("Updates")
 	click("Beta") // what a beta shows before any choice; opens the menu
 	click("Stable")
-	if a.cfg.UpdateChannel != "stable" || !slices.Equal(got, []channel{{downgrade: true}}) {
-		t.Fatalf("after choosing Stable: %q, %+v", a.cfg.UpdateChannel, got)
+	if a.cfg.UpdateChannel != "stable" || !slices.Equal(got, []bool{false}) {
+		t.Fatalf("after choosing Stable: %q, %v", a.cfg.UpdateChannel, got)
 	}
 	if saved, err := viewer.LoadConfig(filepath.Join(a.dir, "config.json")); err != nil || saved.UpdateChannel != "stable" {
 		t.Errorf("saved %q, %v", saved.UpdateChannel, err)
 	}
 	click("Stable")
 	click("Beta")
-	if a.cfg.UpdateChannel != "beta" || len(got) != 2 || got[1] != (channel{beta: true}) {
-		t.Fatalf("after choosing Beta: %q, %+v", a.cfg.UpdateChannel, got)
+	if a.cfg.UpdateChannel != "beta" || !slices.Equal(got, []bool{false, true}) {
+		t.Fatalf("after choosing Beta: %q, %v", a.cfg.UpdateChannel, got)
 	}
 }
 

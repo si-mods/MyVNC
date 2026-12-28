@@ -98,7 +98,7 @@
   "autoUpdate": "自动检查更新",
   "autoUpdateHint": "每天一次，应用启动后不久也会检查。",
   "updateChannel": "更新通道",
-  "updateChannelHint": "测试版会更早提供新功能，但可能不够稳定。切回正式版后，下次检查会提供最新的正式版，即使它的版本号更低。",
+  "updateChannelHint": "测试版会更早提供新功能，但可能不够稳定。切回正式版后，会先停留在当前版本，直到有更新的正式版。",
   "updateChannelStable": "正式版",
   "updateChannelBeta": "测试版",
   "lastCheckLabel": "上次检查",

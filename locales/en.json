@@ -115,7 +115,7 @@
   "autoUpdate": "Check for updates automatically",
   "autoUpdateHint": "Once a day, and soon after the app starts.",
   "updateChannel": "Update channel",
-  "updateChannelHint": "Beta gets new features first and may be less stable. After you go back to Stable, the next check offers the newest stable version, even if it is older.",
+  "updateChannelHint": "Beta gets new features first and may be less stable. After you go back to Stable, this version stays until a newer stable one is out.",
   "updateChannelStable": "Stable",
   "updateChannelBeta": "Beta",
   "lastCheckLabel": "Last check",

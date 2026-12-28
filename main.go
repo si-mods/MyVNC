@@ -662,10 +662,7 @@ func main() {
 			auto:    updater.AutomaticChecks,
 			setAuto: updater.SetAutomaticChecks,
 			last:    updater.LastCheck,
-			setChannel: func(beta, downgrade bool) {
-				mygo.Updater.SetPrereleases(beta)
-				mygo.Updater.SetAllowDowngrade(downgrade)
-			},
+			setBeta: mygo.Updater.SetPrereleases,
 		}
 		a.applyUpdateChannel()
 	}

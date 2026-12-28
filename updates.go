@@ -19,20 +19,17 @@ type updateHooks struct {
 	auto    func() bool      // whether checks run in the background
 	setAuto func(on bool)    // turns them on or off
 	last    func() time.Time // when the app last checked, zero for never
-	// setChannel sets which releases a check offers: betas too, and one
-	// older than the running version.
-	setChannel func(beta, downgrade bool)
+	setBeta func(on bool)    // whether a check offers betas too
 }
 
 // applyUpdateChannel tells the updater the user's channel. A beta that the
-// user moves to stable is offered the newest stable version, though it is
-// older; without that it would stay a beta until the next stable one.
+// user moves to stable stays until a newer stable version is out: going
+// back is not offered, as the updater refuses releases up to 0.10.14, whose
+// manifests lack the signature it checks.
 func (a *app) applyUpdateChannel() {
-	if a.upds == nil || a.upds.setChannel == nil {
-		return
+	if a.upds != nil && a.upds.setBeta != nil {
+		a.upds.setBeta(a.cfg.EffectiveUpdateChannel(a.version) == "beta")
 	}
-	beta := a.cfg.EffectiveUpdateChannel(a.version) == "beta"
-	a.upds.setChannel(beta, !beta && viewer.IsPrerelease(a.version))
 }
 
 func updateChannelName(c string) string {
@@ -64,7 +61,7 @@ func (a *app) updatesView(k *colors) {
 			a.autoUpdate = h.auto() // the switch's own state is the plugin's
 		})
 	}
-	if h.setChannel != nil {
+	if h.setBeta != nil {
 		a.updChan = a.cfg.EffectiveUpdateChannel(a.version)
 		settingRow(k, locales.UpdateChannel(), locales.UpdateChannelHint(), func() {
 			selectOf(a, &a.updChan, viewer.UpdateChannels, updateChannelName, func() {
