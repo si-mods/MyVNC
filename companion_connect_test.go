@@ -101,28 +101,22 @@ func startTestCompanionServerCaps(t *testing.T, token string, extra companion.Ca
 	return h
 }
 
-func TestCompanionAutoUpgradeAndUIActions(t *testing.T) {
-	vncSrv, _ := fakeServer(t, 1, 64, 32)
+func TestCompanionSessionUIActions(t *testing.T) {
 	cs := startTestCompanionServer(t, "pair-ok")
 
 	a := newTestApp(t)
-	a.cfg.CompanionMode = "auto"
-	a.cfg.CompanionPort = cs.port
 	a.cfg.Remember = true
 	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
 		t.Fatal(err)
 	}
 	a.saveCredential(cs.addr, credCompanion, credential{Pass: "pair-ok"})
-	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
-		return &companion.ProbeInfo{Welcome: companion.Welcome{HostName: "StudioMac", RefreshHz: 120}}, nil
-	}
 
-	a.server = vncSrv
+	a.server = "mdp://" + cs.addr
 	a.connect()
 	a.until("companion session connected", func() bool { return a.tab() != nil && a.tab().sess != nil })
 	tb := a.tab()
 	if !tb.sess.IsCompanion() {
-		t.Fatal("expected auto-upgrade to Companion session")
+		t.Fatal("expected Companion session for mdp://")
 	}
 	if level, kind := tb.security(); level != viewer.LevelSecure || kind != "MDP · TLS 1.3" {
 		t.Errorf("security() = (%q, %q), want (secure, MDP · TLS 1.3)", level, kind)
@@ -169,63 +163,69 @@ func TestCompanionAutoUpgradeAndUIActions(t *testing.T) {
 	a.disconnect()
 }
 
-func TestCompanionAutoFallbackOnProbeFailure(t *testing.T) {
-	vncSrv, _ := fakeServer(t, 1, 64, 32)
-	a := newTestApp(t)
-	a.cfg.CompanionMode = "auto"
-	var probed atomic.Int32
-	a.companionProbe = func(context.Context, string, companion.Options) (*companion.ProbeInfo, error) {
-		probed.Add(1)
-		return nil, errors.New("connection refused")
-	}
+func TestVNCConnectsDirectlyWithoutPreConnectCompanionProbe(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prefix string
+	}{
+		{"bare", ""},
+		{"explicit_vnc", "vnc://"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vncSrv, _ := fakeServer(t, 2, 64, 32)
+			cs := startTestCompanionServer(t, "pair-ok")
 
-	a.server = vncSrv
-	a.connect()
-	a.until("fallback RFB first frame", func() bool { return a.tab() != nil && a.tab().sess != nil && a.tab().sess.Screen != nil })
-	if probed.Load() != 1 {
-		t.Errorf("probe calls = %d, want 1", probed.Load())
-	}
-	if a.tab().sess.IsCompanion() {
-		t.Error("expected fallback to RFB session")
-	}
-	a.disconnect()
-}
+			a := newTestApp(t)
+			a.cfg.CompanionMode = "auto"
+			a.cfg.CompanionPort = cs.port
+			a.companionOfferInterval = 40 * time.Millisecond
 
-func TestCompanionAutoFallbackOnTokenCancel(t *testing.T) {
-	vncSrv, _ := fakeServer(t, 1, 64, 32)
-	cs := startTestCompanionServer(t, "pair-ok")
-	a := newTestApp(t)
-	a.cfg.CompanionMode = "auto"
-	a.cfg.CompanionPort = cs.port
-	a.companionProbe = func(context.Context, string, companion.Options) (*companion.ProbeInfo, error) {
-		return &companion.ProbeInfo{Welcome: companion.Welcome{HostName: "StudioMac", RefreshHz: 120}}, nil
-	}
+			var probed atomic.Int32
+			a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+				probed.Add(1)
+				return companion.Probe(ctx, addr, opt)
+			}
 
-	a.server = vncSrv
-	a.connect()
-	a.until("pairing token prompt", func() bool { return a.tab() != nil && a.tab().authOpen })
-	tb := a.tab()
-	if tb.authUserNeeded {
-		t.Error("pairing token prompt should not ask for username")
+			a.open(tc.prefix + vncSrv)
+			a.until("VNC unencrypted warning", func() bool { return a.active != nil && a.active.warnOpen })
+			tb := a.active
+			if got := probed.Load(); got != 0 {
+				t.Fatalf("%s VNC probed Companion %d time(s) before VNC connected", tc.name, got)
+			}
+			a.tt.Frame()
+			if err := a.tt.Click("Continue"); err != nil {
+				t.Fatal(err)
+			}
+			a.until("VNC auth prompt", func() bool { return tb.authOpen })
+			if tb.authPairing {
+				t.Fatalf("%s VNC opened Companion pairing prompt instead of VNC password prompt", tc.name)
+			}
+			if got := probed.Load(); got != 0 {
+				t.Fatalf("%s VNC probed Companion %d time(s) before VNC connected", tc.name, got)
+			}
+
+			a.tt.Frame()
+			a.tt.Type("secret")
+			if err := a.tt.Click("OK"); err != nil {
+				t.Fatal(err)
+			}
+			a.until("VNC first frame", func() bool { return tb.sess != nil && tb.sess.Screen != nil })
+			if tb.sess.IsCompanion() {
+				t.Fatalf("%s VNC must not hijack to Companion", tc.name)
+			}
+			a.until("in-session MDP offer shown after VNC connected", func() bool {
+				return tb.mdp.offer.addr == cs.addr
+			})
+			a.disconnect()
+		})
 	}
-	a.tt.Frame()
-	if !a.tt.HasText("To find the code, open Settings → Share This Mac in MyVNC on the Mac.") {
-		t.Errorf("missing companion token prompt text: %q", a.tt.Texts())
-	}
-	if err := a.tt.Click("Cancel"); err != nil {
-		t.Fatal(err)
-	}
-	a.until("fallback RFB after token cancel", func() bool { return tb.sess != nil && tb.sess.Screen != nil })
-	if tb.sess.IsCompanion() {
-		t.Error("expected fallback to RFB after canceling companion token prompt")
-	}
-	a.disconnect()
 }
 
 func TestCompanionOffSkipsProbe(t *testing.T) {
 	vncSrv, _ := fakeServer(t, 1, 64, 32)
 	a := newTestApp(t)
 	a.cfg.CompanionMode = "off"
+	a.companionOfferInterval = 20 * time.Millisecond
 	var probed atomic.Int32
 	a.companionProbe = func(context.Context, string, companion.Options) (*companion.ProbeInfo, error) {
 		probed.Add(1)
@@ -235,29 +235,11 @@ func TestCompanionOffSkipsProbe(t *testing.T) {
 	a.server = vncSrv
 	a.connect()
 	a.until("RFB first frame", func() bool { return a.tab() != nil && a.tab().sess != nil && a.tab().sess.Screen != nil })
+	time.Sleep(60 * time.Millisecond)
 	if probed.Load() != 0 {
 		t.Errorf("probe called %d times when CompanionMode=off", probed.Load())
 	}
 	a.disconnect()
-}
-
-func TestCompanionOnlyFailsOnProbeFailure(t *testing.T) {
-	vncSrv, _ := fakeServer(t, 1, 64, 32)
-	a := newTestApp(t)
-	a.cfg.CompanionMode = "only"
-	a.companionProbe = func(context.Context, string, companion.Options) (*companion.ProbeInfo, error) {
-		return nil, errors.New("unreachable")
-	}
-
-	a.server = vncSrv
-	a.connect()
-	a.until("companion-only probe failed", func() bool { return a.tab() != nil && a.tab().failed() })
-	if a.tab().sess != nil {
-		t.Fatal("companion-only mode must not fall back to VNC/ARD")
-	}
-	if !strings.Contains(a.tab().errText, "unreachable") {
-		t.Errorf("errText = %q, want unreachable", a.tab().errText)
-	}
 }
 
 func TestCompanionDirectSchemeAndTouchForwarding(t *testing.T) {
@@ -343,33 +325,37 @@ func TestCompanionDirectSchemeAndTouchForwarding(t *testing.T) {
 }
 
 func TestCompanionCredentialIsolationAndUsernamePreserved(t *testing.T) {
-	vncSrv, _ := fakeServer(t, 2, 64, 32)
+	update := make(chan struct{})
+	ardAddr := fakeARD(t, update)
 	cs := startTestCompanionServer(t, "comp-tok")
 
 	a := newTestApp(t)
 	a.cfg.CompanionMode = "auto"
 	a.cfg.CompanionPort = cs.port
 	a.cfg.Remember = false
+	a.companionOfferInterval = 40 * time.Millisecond
 	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
 		t.Fatal(err)
 	}
-	server := vncSrv
+	server := "ard://" + ardAddr
 	a.cfg.AddServer(server)
 	comp := a.cfg.Computers[server]
 	comp.Username = "alice"
 	a.cfg.Computers[server] = comp
-	a.companionProbe = func(context.Context, string, companion.Options) (*companion.ProbeInfo, error) {
-		return &companion.ProbeInfo{Welcome: companion.Welcome{HostName: "StudioMac", RefreshHz: 120}}, nil
-	}
 
-	// openWithUser seeds t.pass with the ARD password; prepareCompanion must NOT leak it.
+	// Connect over ARD first; openWithUser seeds t.pass with the ARD password.
 	a.openWithUser(server, "alice", "ard-pass")
 	tb := a.active
+	a.until("ARD connected", func() bool { return tb.sess != nil && tb.name == "Mac" })
+	close(update)
 	if got := a.prepareCompanion(tb, a.cfg).tokenPref; got != "" {
 		t.Fatalf("prepareCompanion tokenPref = %q, want empty (must not read t.pass)", got)
 	}
 
-	// Because t.pass was not sent as the Companion token, the pairing token prompt opens cleanly.
+	// Upgrade to MDP via the in-session offer; because t.pass is not leaked as
+	// the Companion token, the pairing code prompt opens cleanly.
+	a.until("MDP upgrade offer", func() bool { return tb.mdp.offer.addr == cs.addr })
+	a.upgradeTabToMDP(tb)
 	a.until("companion token prompt", func() bool { return tb.authOpen })
 	a.tt.Frame()
 	a.typeInto("Pairing code", "comp-tok")
@@ -379,7 +365,7 @@ func TestCompanionCredentialIsolationAndUsernamePreserved(t *testing.T) {
 	a.until("companion connected", func() bool { return tb.sess != nil && tb.sess.IsCompanion() })
 
 	if tb.user != "alice" {
-		t.Errorf("tb.user = %q, want alice after Companion auto-upgrade", tb.user)
+		t.Errorf("tb.user = %q, want alice after Companion upgrade", tb.user)
 	}
 	if tb.pass != "ard-pass" {
 		t.Errorf("tb.pass = %q, want ard-pass preserved", tb.pass)
@@ -388,7 +374,7 @@ func TestCompanionCredentialIsolationAndUsernamePreserved(t *testing.T) {
 		t.Errorf("tb.compToken = %q, want comp-tok", tb.compToken)
 	}
 	if got := a.cfg.Computers[server].Username; got != "alice" {
-		t.Errorf("config Username = %q, want alice preserved after Companion auto-upgrade", got)
+		t.Errorf("config Username = %q, want alice preserved after Companion upgrade", got)
 	}
 
 	// Open panel, then drop session via endSession and render a frame (regression for Finding #1).
@@ -565,7 +551,7 @@ func TestExistingARDSessionPromptsAndUpgradesToMDP(t *testing.T) {
 	// Now MDP becomes available on the Mac mid-session.
 	mdpReady.Store(true)
 	a.until("in-session MDP upgrade prompt shown", func() bool {
-		return a.active != nil && a.active.mdpOfferAddr == cs.addr
+		return a.active != nil && a.active.mdp.offer.addr == cs.addr
 	})
 	a.tt.Frame()
 
@@ -617,7 +603,7 @@ func TestFailedMDPSwitchReturnsToPreviousConnection(t *testing.T) {
 			a.until("VNC session", func() bool { return a.active != nil && a.active.sess != nil })
 			ready.Store(true)
 			tb := a.active
-			a.until("offer", func() bool { return tb.mdpOfferAddr != "" })
+			a.until("offer", func() bool { return tb.mdp.hasOffer() })
 			a.tt.Frame()
 			if texts := strings.Join(a.tt.Texts(), "|"); !strings.Contains(texts, "You need the Mac's pairing code") {
 				t.Errorf("banner does not say a pairing code is needed; texts=%q", texts)
@@ -629,11 +615,11 @@ func TestFailedMDPSwitchReturnsToPreviousConnection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tb.mdpOfferTarget = target
+			tb.mdp.offer.target = target
 			a.upgradeTabToMDP(tb)
 			a.until("pairing prompt", func() bool { return tb.authOpen })
-			if !tb.authPairing || !tb.mdpSwitching {
-				t.Errorf("authPairing=%v mdpSwitching=%v, want both", tb.authPairing, tb.mdpSwitching)
+			if !tb.authPairing || !tb.mdp.isSwitching() {
+				t.Errorf("authPairing=%v switching=%v, want both", tb.authPairing, tb.mdp.isSwitching())
 			}
 			a.tt.Frame()
 			if texts := strings.Join(a.tt.Texts(), "|"); !strings.Contains(texts, "Switching to MDP") || !strings.Contains(texts, "Pair with this Mac") {
@@ -646,8 +632,8 @@ func TestFailedMDPSwitchReturnsToPreviousConnection(t *testing.T) {
 				tb.authReply = nil
 			}
 			a.until("back on VNC", func() bool { return tb.sess != nil })
-			if tb.sess.IsCompanion() || tb.mdpSwitching || tb.errText != "" || !tb.mdpOfferDismiss {
-				t.Errorf("companion=%v switching=%v errText=%q dismissed=%v", tb.sess.IsCompanion(), tb.mdpSwitching, tb.errText, tb.mdpOfferDismiss)
+			if tb.sess.IsCompanion() || tb.mdp.isSwitching() || tb.errText != "" || !tb.mdp.offer.dismiss {
+				t.Errorf("companion=%v switching=%v errText=%q dismissed=%v", tb.sess.IsCompanion(), tb.mdp.isSwitching(), tb.errText, tb.mdp.offer.dismiss)
 			}
 		})
 	}
@@ -656,20 +642,17 @@ func TestFailedMDPSwitchReturnsToPreviousConnection(t *testing.T) {
 // TestLockedHostWithDirectUnlockStaysOnMDP: such a host serves its lock
 // screen, so the user signs in there without a detour over Screen Sharing.
 func TestLockedHostWithDirectUnlockStaysOnMDP(t *testing.T) {
-	vncAddr, _ := fakeServer(t, 1, 64, 32)
 	cs := startTestCompanionServerCaps(t, "direct-tok", companion.CapScreenLocked|companion.CapDirectUnlock)
 	a := newTestApp(t)
 	a.cfg.Remember = true
-	a.cfg.CompanionMode = "auto"
-	a.cfg.CompanionPort = cs.port
 	a.saveCredential(cs.addr, credCompanion, credential{Pass: "direct-tok"})
 	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
 		t.Fatal(err)
 	}
-	a.open(vncAddr)
+	a.open("mdp://" + cs.addr)
 	a.until("session", func() bool { return a.active != nil && a.active.sess != nil })
-	if !a.active.sess.IsCompanion() || a.active.lockedBridge {
-		t.Fatalf("companion=%v lockedBridge=%v, want MDP without a bridge", a.active.sess.IsCompanion(), a.active.lockedBridge)
+	if !a.active.sess.IsCompanion() || a.active.mdp.isLockedBridge() {
+		t.Fatalf("companion=%v lockedBridge=%v, want MDP without a bridge", a.active.sess.IsCompanion(), a.active.mdp.isLockedBridge())
 	}
 }
 
@@ -683,13 +666,7 @@ func TestWireGuardLatencyMDPUpgradeOfferUsesGenerousProbeTimeout(t *testing.T) {
 	a.cfg.CompanionPort = cs.port
 	a.companionOfferInterval = 50 * time.Millisecond
 
-	var calls atomic.Int32
 	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
-		n := calls.Add(1)
-		if n == 1 {
-			// Initial probe fails (e.g. host not started yet); session connects over ARD.
-			return nil, errors.New("initial probe unavailable")
-		}
 		// Simulate a 350ms WireGuard/VPN TLS handshake that previously blew past the 250ms timeout.
 		select {
 		case <-time.After(350 * time.Millisecond):
@@ -704,7 +681,7 @@ func TestWireGuardLatencyMDPUpgradeOfferUsesGenerousProbeTimeout(t *testing.T) {
 		return a.active != nil && a.active.sess != nil && !a.active.sess.IsCompanion()
 	})
 	a.until("in-session MDP upgrade offer appears despite 350ms VPN probe latency", func() bool {
-		return a.active != nil && a.active.mdpOfferAddr == cs.addr
+		return a.active != nil && a.active.mdp.offer.addr == cs.addr
 	})
 }
 
@@ -745,7 +722,7 @@ func TestBridgeLockedToARDDisablesHighPerformanceVirtualDisplayAndGuardsBounce(t
 
 	a.open("mdp://127.0.0.1:" + strconv.Itoa(cs.port))
 	a.until("bridged to Standard ARD while locked", func() bool {
-		return a.active != nil && a.active.sess != nil && !a.active.sess.IsCompanion() && a.active.lockedBridge
+		return a.active != nil && a.active.sess != nil && !a.active.sess.IsCompanion() && a.active.mdp.isLockedBridge()
 	})
 
 	// Unlock -> stable unlock upgrades to MDP.
@@ -753,8 +730,8 @@ func TestBridgeLockedToARDDisablesHighPerformanceVirtualDisplayAndGuardsBounce(t
 	a.until("auto-upgraded to MDP after stable unlock", func() bool {
 		return a.active != nil && a.active.sess != nil && a.active.sess.IsCompanion()
 	})
-	if a.active.mdpAutoUpgradedAt.IsZero() {
-		t.Fatal("expected mdpAutoUpgradedAt to be recorded after auto-upgrade")
+	if a.active.mdp.upgradedAt.IsZero() {
+		t.Fatal("expected mdp.upgradedAt to be recorded after auto-upgrade")
 	}
 
 	// Simulate the Mac unexpectedly re-locking right after auto-upgrade and
@@ -774,14 +751,14 @@ func TestBridgeLockedToARDDisablesHighPerformanceVirtualDisplayAndGuardsBounce(t
 	a.connectTo(tabRef, "mdp://127.0.0.1:"+strconv.Itoa(cs.port), true)
 
 	a.until("fell back to ARD with auto-upgrade paused", func() bool {
-		return tabRef.sess != nil && !tabRef.sess.IsCompanion() && tabRef.mdpAutoUpgradePaused
+		return tabRef.sess != nil && !tabRef.sess.IsCompanion() && tabRef.mdp.autoPaused
 	})
 
 	// Even when the Mac unlocks again, auto-upgrade stays paused (no surprise
 	// hijack); instead, the manual MDP upgrade offer banner becomes available.
 	locked.Store(false)
 	a.until("manual upgrade offer shown instead of auto-bouncing", func() bool {
-		return tabRef.mdpOfferAddr == cs.addr
+		return tabRef.mdp.offer.addr == cs.addr
 	})
 	if tabRef.sess == nil || tabRef.sess.IsCompanion() {
 		t.Fatal("expected tab to stay calmly on ARD while auto-upgrade is paused")
@@ -1037,8 +1014,8 @@ func TestCompanionPairingCooldownAndLockoutError(t *testing.T) {
 	}
 }
 
-func TestExplicitARDDoesNotPromptCompanionPairing(t *testing.T) {
-	for _, mode := range []string{"auto", "only"} {
+func TestARDDoesNotPromptCompanionPairing(t *testing.T) {
+	for _, mode := range []string{"auto", "off"} {
 		t.Run("mode="+mode, func(t *testing.T) {
 			update := make(chan struct{})
 			ardAddr := fakeARD(t, update)
@@ -1059,18 +1036,17 @@ func TestExplicitARDDoesNotPromptCompanionPairing(t *testing.T) {
 				return companion.Probe(ctx, addr, opt)
 			}
 
-			server := "ard://" + ardAddr
-			a.open(server)
+			a.open("ard://" + ardAddr)
 			a.until("ARD auth prompt", func() bool { return a.active != nil && a.active.authOpen })
 			tb := a.active
 			if tb.authPairing {
-				t.Fatal("explicit ard:// opened Mac Companion pairing prompt instead of ARD auth")
+				t.Fatal("ard:// opened Mac Companion pairing prompt instead of ARD auth")
 			}
 			if !tb.authUserNeeded {
 				t.Fatal("ARD DH auth prompt should ask for username and password")
 			}
 			if got := probed.Load(); got != 0 {
-				t.Fatalf("explicit ard:// probed Mac Companion %d time(s) before ARD connected", got)
+				t.Fatalf("ard:// probed Mac Companion %d time(s) before ARD connected", got)
 			}
 
 			a.tt.Frame()
@@ -1083,17 +1059,24 @@ func TestExplicitARDDoesNotPromptCompanionPairing(t *testing.T) {
 			close(update)
 
 			if tb.sess.IsCompanion() {
-				t.Fatal("explicit ard:// must stay on ARD instead of auto-hijacking to MDP")
+				t.Fatal("ard:// must stay on ARD instead of auto-hijacking to MDP")
 			}
 
-			// In-session upgrade offer still works calmly once ARD is live.
-			a.until("in-session MDP upgrade offer shown", func() bool { return tb.mdpOfferAddr == cs.addr })
+			if mode == "auto" {
+				// In-session upgrade offer still works calmly once ARD is live.
+				a.until("in-session MDP upgrade offer shown", func() bool { return tb.mdp.offer.addr == cs.addr })
+			} else {
+				time.Sleep(60 * time.Millisecond)
+				if tb.mdp.hasOffer() || probed.Load() != 0 {
+					t.Fatalf("CompanionMode=off should not probe or offer MDP: hasOffer=%v probes=%d", tb.mdp.hasOffer(), probed.Load())
+				}
+			}
 			a.disconnect()
 		})
 	}
 }
 
-func TestExplicitARDUpgradedToMDPReclaimsMDPOnUseHere(t *testing.T) {
+func TestARDUpgradedToMDPReclaimsMDPOnUseHere(t *testing.T) {
 	update := make(chan struct{})
 	ardAddr := fakeARD(t, update)
 	cs := startTestCompanionTakeoverServer(t, "switch-tok")
@@ -1117,7 +1100,7 @@ func TestExplicitARDUpgradedToMDPReclaimsMDPOnUseHere(t *testing.T) {
 		t.Fatal("expected initial ARD session")
 	}
 
-	a.until("MDP upgrade offer shown", func() bool { return tb.mdpOfferAddr == compAddr })
+	a.until("MDP upgrade offer shown", func() bool { return tb.mdp.offer.addr == compAddr })
 	a.upgradeTabToMDP(tb)
 	a.until("upgraded to MDP", func() bool { return tb.sess != nil && tb.sess.IsCompanion() })
 	if tb.user != "alice" || tb.pass != "secret" {
@@ -1146,7 +1129,7 @@ func TestExplicitARDUpgradedToMDPReclaimsMDPOnUseHere(t *testing.T) {
 		return tb.sess != nil && tb.sess.IsCompanion() && tb.takenOverBy == ""
 	})
 
-	// If CompanionMode is later switched off, reconnecting this explicit ard:// tab returns to ARD.
+	// If CompanionMode is later switched off, reconnecting this ard:// tab returns to ARD.
 	update2 := make(chan struct{})
 	ardAddr2 := fakeARD(t, update2)
 	tb.target = "ard://" + ardAddr2
@@ -1157,55 +1140,103 @@ func TestExplicitARDUpgradedToMDPReclaimsMDPOnUseHere(t *testing.T) {
 	a.connectTo(tb, tb.target, true)
 	a.until("reconnected over ARD with CompanionMode=off", func() bool { return tb.sess != nil && tb.name == "Mac" })
 	close(update2)
-	if tb.sess.IsCompanion() || tb.mdpUpgradedAddr != "" {
-		t.Fatalf("expected ARD reconnect with CompanionMode=off: companion=%v upgradedAddr=%q", tb.sess.IsCompanion(), tb.mdpUpgradedAddr)
+	if tb.sess.IsCompanion() || tb.mdp.phase != mdpIdle || tb.mdp.addr != "" {
+		t.Fatalf("expected ARD reconnect with CompanionMode=off: companion=%v mdp=%+v", tb.sess.IsCompanion(), tb.mdp)
 	}
 	a.disconnect()
 }
 
-func TestExplicitVNCDoesNotHijackToCompanion(t *testing.T) {
-	vncSrv, _ := fakeServer(t, 2, 64, 32)
-	cs := startTestCompanionServer(t, "pair-ok")
+func TestMDPStateTransitions(t *testing.T) {
+	now := time.Unix(1000, 0)
+	target := viewer.Target{Scheme: viewer.SchemeARD, Host: "mac.local", Port: 5900}
+	var m mdpState
+
+	// Offer -> dismiss -> showOfferBanner false, hasOffer still true for session panel.
+	m.setOffer("mac.local:5910", &companion.ProbeInfo{}, target, true)
+	if !m.hasOffer() || !m.showOfferBanner() {
+		t.Fatalf("expected offer banner visible: %+v", m)
+	}
+	m.dismissOffer()
+	if !m.hasOffer() || m.showOfferBanner() {
+		t.Fatalf("expected offer dismissed from banner but kept in panel: %+v", m)
+	}
+
+	// beginSwitch -> cancelSwitch restores target, clears addr, keeps banner dismissed.
+	m.beginSwitch(target)
+	if !m.isSwitching() || m.hasOffer() {
+		t.Fatalf("expected switching phase with offer cleared: %+v", m)
+	}
+	gotTarget := m.cancelSwitch()
+	if gotTarget != target || m.phase != mdpIdle || m.addr != "" || !m.offer.dismiss {
+		t.Fatalf("cancelSwitch: target=%+v state=%+v", gotTarget, m)
+	}
+
+	// Manual switch hitting a LockBlocked host immediately does not falsely trip the bounce guard.
+	m.beginSwitch(target)
+	if paused := m.enterLockBridge(now); paused || !m.isLockedBridge() {
+		t.Fatalf("lock bridge right after beginSwitch should not trip bounce guard: paused=%v state=%+v", paused, m)
+	}
+	// A failed/canceled lock-bridge connect clears mdpLockedBridge so a normal RFB retry doesn't inherit it.
+	m.onConnectFailed()
+	if m.isLockedBridge() || m.phase != mdpIdle {
+		t.Fatalf("onConnectFailed must clear mdpLockedBridge: %+v", m)
+	}
+
+	// Companion connect after beginSwitch records upgradedAt and endSession preserves upgraded addr.
+	m.beginSwitch(target)
+	m.onCompanionConnected("mac.local:5910", now)
+	if addr, ok := m.reconnectMDPAddr(true); !ok || addr != "mac.local:5910" {
+		t.Fatalf("reconnectMDPAddr(true) = (%q, %v), want (mac.local:5910, true)", addr, ok)
+	}
+	if _, ok := m.reconnectMDPAddr(false); ok {
+		t.Fatalf("reconnectMDPAddr(false) should be false: %+v", m)
+	}
+	if m.upgradedAt != now {
+		t.Fatalf("expected upgradedAt recorded on companion connect after switch: %+v", m)
+	}
+	m.onSessionEnded()
+	if _, ok := m.reconnectMDPAddr(true); !ok {
+		t.Fatalf("onSessionEnded dropped upgraded MDP addr: %+v", m)
+	}
+
+	// Fallback to ARD clears upgraded addr atomically.
+	m.onFallbackToARD()
+	if m.phase != mdpIdle || m.addr != "" {
+		t.Fatalf("onFallbackToARD left stale state: %+v", m)
+	}
+	if _, ok := m.reconnectMDPAddr(true); ok {
+		t.Fatalf("onFallbackToARD should disable reconnectMDPAddr: %+v", m)
+	}
+
+	// Lock bridge enters bridge phase, preserves it across RFB connect, and bounce-guards rapid re-lock.
+	if paused := m.enterLockBridge(now.Add(time.Minute)); paused || !m.isLockedBridge() || !m.canAutoUpgradeFromBridge() {
+		t.Fatalf("first lock bridge should not be paused: paused=%v state=%+v", paused, m)
+	}
+	m.onRFBConnected()
+	if !m.isLockedBridge() {
+		t.Fatalf("onRFBConnected must preserve mdpLockedBridge: %+v", m)
+	}
+	m.onSessionEnded()
+	m.markAutoUpgraded(now.Add(2 * time.Minute))
+	if paused := m.enterLockBridge(now.Add(2*time.Minute + 10*time.Second)); !paused || m.isLockedBridge() || !m.autoPaused {
+		t.Fatalf("rapid re-lock should pause auto-upgrade: paused=%v state=%+v", paused, m)
+	}
+}
+
+func TestDirectMDPWorksWhenCompanionModeOff(t *testing.T) {
+	cs := startTestCompanionServer(t, "direct-off-tok")
 
 	a := newTestApp(t)
-	a.cfg.CompanionMode = "auto"
-	a.cfg.CompanionPort = cs.port
-	a.companionOfferInterval = 40 * time.Millisecond
-
-	var probed atomic.Int32
-	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
-		probed.Add(1)
-		return companion.Probe(ctx, addr, opt)
-	}
-
-	a.open("vnc://" + vncSrv)
-	a.until("VNC unencrypted warning", func() bool { return a.active != nil && a.active.warnOpen })
-	tb := a.active
-	if got := probed.Load(); got != 0 {
-		t.Fatalf("explicit vnc:// probed Companion %d time(s) before VNC connected", got)
-	}
-	a.tt.Frame()
-	if err := a.tt.Click("Continue"); err != nil {
+	a.cfg.CompanionMode = "off"
+	a.cfg.Remember = true
+	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
 		t.Fatal(err)
 	}
-	a.until("VNC auth prompt", func() bool { return tb.authOpen })
-	if tb.authPairing {
-		t.Fatal("explicit vnc:// opened Companion pairing prompt instead of VNC password prompt")
-	}
-	if got := probed.Load(); got != 0 {
-		t.Fatalf("explicit vnc:// probed Companion %d time(s) before VNC connected", got)
-	}
+	a.saveCredential(cs.addr, credCompanion, credential{Pass: "direct-off-tok"})
 
-	a.tt.Frame()
-	a.tt.Type("secret")
-	if err := a.tt.Click("OK"); err != nil {
-		t.Fatal(err)
-	}
-	a.until("explicit vnc:// first frame", func() bool {
-		return tb.sess != nil && tb.sess.Screen != nil
+	a.open("mdp://" + cs.addr)
+	a.until("direct mdp:// connected with CompanionMode=off", func() bool {
+		return a.active != nil && a.active.sess != nil && a.active.sess.IsCompanion()
 	})
-	if tb.sess.IsCompanion() {
-		t.Fatal("explicit vnc:// must not auto-hijack to Companion")
-	}
 	a.disconnect()
 }

@@ -121,7 +121,7 @@ func (a *app) connectingView(t *tab) {
 	size := c.Size()
 	cancelConnect := func() {
 		switch {
-		case t.mdpSwitching && t.cancel != nil:
+		case t.mdp.isSwitching() && t.cancel != nil:
 			t.cancel() // switchBack restores the previous connection
 		case t.rc.active:
 			// The tab stays, with the error and Retry.
@@ -167,7 +167,7 @@ func (a *app) connectingView(t *tab) {
 				card(ui.Column().Style(s.Width(width(420)), s.Padding(28, 24), s.Gap(12), s.Align(s.Center)), k).Children(func() {
 					// A switch to MDP is one short step from a live session, not
 					// a new connection to follow stage by stage.
-					a.show(func() bool { return !t.mdpSwitching }, func() {
+					a.show(func() bool { return !t.mdp.isSwitching() }, func() {
 						stepProgress([]string{
 							locales.StepLabelConnect(),
 							locales.StepLabelAuthenticate(),
@@ -179,18 +179,18 @@ func (a *app) connectingView(t *tab) {
 					})
 					ui.Spinner().Style(s.Margin(6, 0, 2, 0))
 					ui.Text(a.str(func() string {
-						if t.mdpSwitching {
+						if t.mdp.isSwitching() {
 							return locales.MdpSwitching()
 						}
 						return t.step()
 					})).Style(s.FontSize(17), s.FontWeight(700), s.TextColor(k.text), s.TextAlign(s.Center))
 					ui.Text(a.str(func() string {
-						if t.mdpSwitching {
+						if t.mdp.isSwitching() {
 							return t.sessionName()
 						}
 						return t.target
 					})).Style(s.FontSize(13), s.TextColor(k.textMuted), s.TextAlign(s.Center))
-					a.show(func() bool { return t.stage == stageFirstFrame && !t.mdpSwitching }, func() {
+					a.show(func() bool { return t.stage == stageFirstFrame && !t.mdp.isSwitching() }, func() {
 						ui.Text(locales.WaitingFirstFrameNote()).Style(s.FontSize(12.5), s.TextColor(k.textMuted), s.TextAlign(s.Center))
 					})
 					a.show(func() bool { return t.rc.active && t.errText != "" }, func() {
@@ -330,7 +330,7 @@ func (a *app) sessionView(t *tab) {
 						})
 					})
 					a.show(func() bool {
-						return t.hpNote == "" && t.ardConflictNote == "" && t.mdpOfferAddr != "" && !t.mdpOfferDismiss
+						return t.hpNote == "" && t.ardConflictNote == "" && t.mdp.showOfferBanner()
 					}, func() {
 						top := float32(8)
 						if full {
@@ -344,13 +344,13 @@ func (a *app) sessionView(t *tab) {
 								"monitor-play",
 								locales.MdpUpgradeAvailableTitle(),
 								a.str(func() string {
-									if t.mdpOfferPaired {
+									if t.mdp.offerPaired() {
 										return locales.MdpUpgradeAvailableDetail()
 									}
 									return locales.MdpUpgradeAvailableDetail() + "\n" + locales.MdpUpgradePairingNote()
 								}),
 								noticeAction{Label: locales.MdpUpgradeNow(), Primary: true, OnClick: a.on(func() { a.upgradeTabToMDP(t) })},
-								noticeAction{Label: locales.MdpUpgradeLater(), OnClick: a.on(func() { t.mdpOfferDismiss = true })},
+								noticeAction{Label: locales.MdpUpgradeLater(), OnClick: a.on(func() { t.mdp.dismissOffer() })},
 							)
 						})
 					})
@@ -643,7 +643,7 @@ func (a *app) panel(k *colors, t *tab) {
 				}))
 			})
 		})
-		a.show(live(func() bool { return !t.sess.IsCompanion() && t.mdpOfferAddr != "" }), func() {
+		a.show(live(func() bool { return !t.sess.IsCompanion() && t.mdp.hasOffer() }), func() {
 			menuItem(k, "monitor-play", locales.MdpUpgradeNow(), k.accent).OnClick(a.on(func() {
 				a.upgradeTabToMDP(t)
 			}))
@@ -1043,7 +1043,7 @@ func (a *app) sampleStats(t *tab, now time.Time) {
 // statsTopOffset keeps the stats HUD clear of the High Performance fallback
 // banner and the fullscreen edge handle pill.
 func (a *app) statsTopOffset(t *tab) float32 {
-	if t != nil && (t.hpNote != "" || (t.mdpOfferAddr != "" && !t.mdpOfferDismiss)) {
+	if t != nil && (t.hpNote != "" || t.mdp.showOfferBanner()) {
 		if a.hpBannerRect.H > 0 {
 			bannerTop := float32(8)
 			if a.cfg.FullScreen {

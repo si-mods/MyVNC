@@ -557,11 +557,11 @@ func TestSettingsCompanionControls(t *testing.T) {
 	}
 	a.tt.ClickAt(ui.Point{X: 820, Y: r.Y + r.H/2})
 	a.tt.Frame()
-	if err := a.tt.Click("Companion only"); err != nil {
+	if err := a.tt.Click("Off"); err != nil {
 		t.Fatalf("%v; texts %q", err, a.tt.Texts())
 	}
 	a.tt.Frame()
-	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.CompanionMode != "only" || saved.CompanionMode != "only" {
+	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.CompanionMode != "off" || saved.CompanionMode != "off" {
 		t.Fatalf("CompanionMode: mem=%q disk=%q err=%v", a.cfg.CompanionMode, saved.CompanionMode, err)
 	}
 

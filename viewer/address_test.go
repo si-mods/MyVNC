@@ -27,9 +27,9 @@ func TestParseURLBare(t *testing.T) {
 		{"mac-mini.local", "mac-mini.local", 5900},
 	} {
 		target, err := ParseURL(tc.in)
-		if err != nil || target.Scheme != SchemeVNC || target.Host != tc.host || target.Port != tc.port || target.ExplicitScheme {
-			t.Errorf("ParseURL(%q) = %q %q %d explicit=%v, %v; want vnc %q %d explicit=false",
-				tc.in, target.Scheme, target.Host, target.Port, target.ExplicitScheme, err, tc.host, tc.port)
+		if err != nil || target.Scheme != SchemeVNC || target.Host != tc.host || target.Port != tc.port {
+			t.Errorf("ParseURL(%q) = %q %q %d, %v; want vnc %q %d",
+				tc.in, target.Scheme, target.Host, target.Port, err, tc.host, tc.port)
 		}
 	}
 }
@@ -61,9 +61,9 @@ func TestParseURLSchemes(t *testing.T) {
 		{"   ard://mac  ", SchemeARD, "mac", 5900},
 	} {
 		target, err := ParseURL(tc.in)
-		if err != nil || target.Scheme != tc.scheme || target.Host != tc.host || target.Port != tc.port || !target.ExplicitScheme {
-			t.Errorf("ParseURL(%q) = %q %q %d explicit=%v, %v; want %q %q %d explicit=true",
-				tc.in, target.Scheme, target.Host, target.Port, target.ExplicitScheme, err, tc.scheme, tc.host, tc.port)
+		if err != nil || target.Scheme != tc.scheme || target.Host != tc.host || target.Port != tc.port {
+			t.Errorf("ParseURL(%q) = %q %q %d, %v; want %q %q %d",
+				tc.in, target.Scheme, target.Host, target.Port, err, tc.scheme, tc.host, tc.port)
 		}
 	}
 }

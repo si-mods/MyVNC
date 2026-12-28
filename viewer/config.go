@@ -78,8 +78,10 @@ type Config struct {
 	// ARDCodec selects the ARD High Performance codec preference: ""
 	// (Automatic), "hevc" (HEVC 4:4:4), or "h264" (H.264 4:2:0).
 	ARDCodec string
-	// CompanionMode controls automatic Mac Companion upgrade: "auto" (probe
-	// and upgrade, falling back to VNC/ARD), "off", or "only" (require it).
+	// CompanionMode controls in-session Mac Companion (MDP) discovery during
+	// VNC/ARD sessions: "auto" (detect MDP and offer a calm switch banner) or
+	// "off" (never probe for MDP on VNC/ARD sessions). Direct mdp://
+	// connections always use MDP regardless of this setting.
 	CompanionMode string
 	// CompanionPort is the TCP port probed for Mac Companion (default 5910).
 	CompanionPort int
@@ -224,23 +226,19 @@ func (c *Config) OfferCodecs() []media.Codec {
 	}
 }
 
-// CompanionModes are the choices for CompanionMode: "auto", "off", and "only".
-var CompanionModes = []string{"auto", "off", "only"}
+// CompanionModes are the choices for CompanionMode: "auto" and "off".
+var CompanionModes = []string{"auto", "off"}
 
 // CompanionFPSOptions are the frame rate presets exposed in Settings.
 var CompanionFPSOptions = []int{60, 120}
 
 // NormalizeCompanionMode canonicalizes s to one of CompanionModes, defaulting
-// empty or unknown values to "auto".
+// empty, legacy ("only"), or unknown values to "auto".
 func NormalizeCompanionMode(s string) string {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "off":
+	if strings.EqualFold(strings.TrimSpace(s), "off") {
 		return "off"
-	case "only":
-		return "only"
-	default:
-		return "auto"
 	}
+	return "auto"
 }
 
 // EffectiveCompanionMode returns the normalized Mac Companion mode.

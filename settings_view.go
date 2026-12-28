@@ -695,14 +695,10 @@ func ardCodecName(s string) string {
 }
 
 func companionModeName(s string) string {
-	switch viewer.NormalizeCompanionMode(s) {
-	case "off":
+	if viewer.NormalizeCompanionMode(s) == "off" {
 		return locales.CompanionModeOff()
-	case "only":
-		return locales.CompanionModeOnly()
-	default:
-		return locales.CompanionModeAuto()
 	}
+	return locales.CompanionModeAuto()
 }
 
 func companionFPSName(fps int) string {
