@@ -658,6 +658,16 @@ func (a *app) macHostDied(gen uint64) {
 	})
 }
 
+// macHostSettled runs once a start of the host succeeded or failed. An app
+// started in the background shows no window, so this is what tells the
+// updater that a version just installed works; without it, the next start
+// after a crash or a power loss would put the version before back.
+func (a *app) macHostSettled() {
+	if a.confirmStart != nil {
+		a.confirmStart()
+	}
+}
+
 func (a *app) launchMacHost() {
 	a.stopMacHost()
 
@@ -726,6 +736,7 @@ func (a *app) launchMacHost() {
 				a.mh.starting = false
 				a.mh.running = false
 				a.mh.errText = err.Error()
+				a.macHostSettled()
 				if a.mh.crashes > 0 {
 					a.macHostDied(gen) // it ran before: the cause may pass
 					return
@@ -762,6 +773,7 @@ func (a *app) launchMacHost() {
 				a.mh.running = true
 				a.mh.readyAt = time.Now()
 				a.mh.errText = ""
+				a.macHostSettled()
 			})
 		}
 

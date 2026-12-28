@@ -42,8 +42,9 @@ func (a *app) filteredServers(query string) []string {
 func (a *app) homeView() {
 	c := ui.Current()
 	k := colorsOf()
-	// Home keyboard shortcuts, respecting text input focus and open dialogs.
-	free := func() bool { return !a.addOpen && !a.editOpen && !a.modal() && !c.FocusTakesText() }
+	// Home keyboard shortcuts, while no dialog is open. They work from the
+	// search field too, which keeps the focus after Escape.
+	free := func() bool { return !a.addOpen && !a.editOpen && !a.modal() }
 	ui.Shortcut(ui.Cmd, ui.KeyN, a.on(func() {
 		if free() {
 			a.openAddDialog()
