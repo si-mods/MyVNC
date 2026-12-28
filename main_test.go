@@ -546,6 +546,17 @@ func TestParseArgs(t *testing.T) {
 		s != "host:2" || !slices.Equal(a.secTypes, []uint32{rfb.SecTypeVncAuth}) || a.mods != keymap.ModControl|keymap.ModShift {
 		t.Errorf("args: %q %v, %v %v", s, err, a.secTypes, a.mods)
 	}
+	// A URL is a server, not the path of a file, and parameters go with it.
+	for _, url := range []string{"vnc://host:5901", "VNC://[fe80::1]:1", "ard://mac.local", "rdp://pc:3390"} {
+		a.cfg.ViewOnly = false
+		if s, err := a.parseArgs([]string{"-ViewOnly", url}); err != nil || s != url || !a.cfg.ViewOnly {
+			t.Errorf("%s: %q %v, ViewOnly %v", url, s, err, a.cfg.ViewOnly)
+		}
+	}
+	a.cfg.ViewOnly = false
+	if _, err := a.parseArgs([]string{"ssh://host"}); err == nil || !strings.Contains(err.Error(), "unsupported scheme") {
+		t.Errorf("ssh://: %v", err)
+	}
 	if _, err := a.parseArgs([]string{"-VideoDecoding=Hardware"}); err != nil || a.cfg.VideoDecoding != "Hardware" {
 		t.Errorf("-VideoDecoding: %v, %q", err, a.cfg.VideoDecoding)
 	}
@@ -1172,6 +1183,9 @@ func TestWheelSteps(t *testing.T) {
 	for _, c := range cases {
 		if got := count(c.ev, c.bit); got != c.want {
 			t.Errorf("wheel(%+v) bit %d = %d, want %d", c.ev, c.bit, got, c.want)
+		}
+		if all := a.wheel(tb, c.ev); len(all) != c.want { // nothing on the other axis
+			t.Errorf("wheel(%+v) = %v, want only bit %d", c.ev, all, c.bit)
 		}
 	}
 	// A touchpad accumulates the same distance across small events: four

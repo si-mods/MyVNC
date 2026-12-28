@@ -1352,19 +1352,18 @@ func (a *app) parseArgs(args []string) (server string, err error) {
 	}
 	if len(rest) == 1 {
 		server = rest[0]
-		// A scheme names a server, not a file path, even though its
-		// slashes would look like one.
-		if t, err := viewer.ParseURL(server); err == nil && t.Scheme != viewer.SchemeVNC {
-			return server, nil
-		}
-		if viewer.IsRDPFilePath(server) {
+		switch {
+		case strings.Contains(server, "://"):
+			// A scheme names a server, not a file path, even though its
+			// slashes would look like one.
+			if _, err := viewer.ParseURL(server); err != nil {
+				return "", err
+			}
+		case viewer.IsRDPFilePath(server):
 			if server, err = a.loadRDP(server); err != nil {
 				return "", err
 			}
-			a.applyParams(p)
-			return server, nil
-		}
-		if strings.ContainsAny(server, `/\`) {
+		case strings.ContainsAny(server, `/\`):
 			if server, err = a.loadTiger(p, server); err != nil {
 				return "", err
 			}

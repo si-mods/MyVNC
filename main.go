@@ -60,6 +60,7 @@ type settingsSnapshot struct {
 	Orientation             int
 	VideoDecoding           string
 	ARDCodec                string
+	UpdateChannel           string
 	CompanionMode           string
 	CompanionPort           int
 	CompanionFPS            int
@@ -115,6 +116,7 @@ func cfgSnapshot(c viewer.Config) settingsSnapshot {
 		Orientation:             c.Orientation,
 		VideoDecoding:           c.VideoDecoding,
 		ARDCodec:                c.ARDCodec,
+		UpdateChannel:           c.UpdateChannel,
 		CompanionMode:           c.CompanionMode,
 		CompanionPort:           c.CompanionPort,
 		CompanionFPS:            c.CompanionFPS,
@@ -236,6 +238,7 @@ type app struct {
 	winSize   ui.Size      // the window's content size in DIPs, updated reactively
 	version   string       // the app's version for the home view
 	upds      *updateHooks // the updater plugin, nil without one
+	updChan   string       // the update channel the Updates page shows
 	winScale  float32      // the window's pixels per DIP, for the RDP control
 
 	// Credentials: the system's store, one record per server, and the
@@ -659,7 +662,9 @@ func main() {
 			auto:    updater.AutomaticChecks,
 			setAuto: updater.SetAutomaticChecks,
 			last:    updater.LastCheck,
+			setBeta: mygo.Updater.SetPrereleases,
 		}
+		a.applyUpdateChannel()
 	}
 	mygo.App.WhenReady(func() {
 		if argErr != nil {

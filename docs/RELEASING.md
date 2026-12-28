@@ -14,6 +14,14 @@ build as an artifact for 7 days. A `v*` tag also publishes a release with
 3. CI creates the release as a draft, uploads all files, then publishes it as the latest.
 4. Package managers (`si-mods/homebrew-tap` and `si-mods/scoop-bucket`) automatically sync from the latest release and `SHA256SUMS.txt` on a 6-hour schedule. To trigger them immediately on tag publish, set a repository secret `PACKAGE_REPOS_TOKEN` (fine-grained PAT with `contents: write` on both package repos) in `si-mods/MyVNC`.
 
+### Betas
+
+A version with a hyphen, such as `1.0.0-beta.1`, is a beta; the steps are the same. CI publishes it
+as a GitHub prerelease, so `releases/latest` stays at the newest stable version: stable copies, the
+Homebrew tap and the Scoop bucket do not get it. Copies whose update channel is Beta (Settings →
+Updates, and the default of an installed beta) get it, and the stable version that follows it.
+Copies older than 1.0.0-beta.1 have no channel setting: their users install the first beta by hand.
+
 ## Self-hosted runner
 
 `build` runs on `yibo-pc`, the desk machine (`D:\actions\myvnc`, labels `self-hosted`,
@@ -73,8 +81,8 @@ this repo (`updates.github: si-mods/MyVNC`).
 - Deltas need the earlier release to be published; the first release has none.
 - `CHANGELOG.md` must have a `## <version>` section for every release: it becomes the release notes
   in the update window.
-- The release job creates a draft, uploads everything, then publishes it with `--latest`, so
-  `releases/latest` never lacks the manifest.
+- The release job creates a draft, uploads everything, then publishes it, a stable
+  version with `--latest`, so `releases/latest` never lacks the manifest.
 - Losing the signing key strands installed copies (they accept only updates signed with it). The
   owner keeps a backup in a password manager; the local copy is in mygo's `update-keys` config dir.
 - The first version with the updater (0.0.26) must be installed by hand; older copies cannot update.

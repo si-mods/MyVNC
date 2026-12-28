@@ -1143,6 +1143,54 @@ func (msgs Messages) AutoUpdateHint() string {
 	return Catalog.Format(msgs.locale, "autoUpdateHint", nil)
 }
 
+// UpdateChannel says "Update channel"
+// in the language the app shows.
+func UpdateChannel() string {
+	return Catalog.Say("updateChannel", nil)
+}
+
+// UpdateChannel says "Update channel"
+// in the language of msgs.
+func (msgs Messages) UpdateChannel() string {
+	return Catalog.Format(msgs.locale, "updateChannel", nil)
+}
+
+// UpdateChannelHint says "Beta gets new features first and may be less stable. After you go back to Stable, this version stays until a newer st…"
+// in the language the app shows.
+func UpdateChannelHint() string {
+	return Catalog.Say("updateChannelHint", nil)
+}
+
+// UpdateChannelHint says "Beta gets new features first and may be less stable. After you go back to Stable, this version stays until a newer st…"
+// in the language of msgs.
+func (msgs Messages) UpdateChannelHint() string {
+	return Catalog.Format(msgs.locale, "updateChannelHint", nil)
+}
+
+// UpdateChannelStable says "Stable"
+// in the language the app shows.
+func UpdateChannelStable() string {
+	return Catalog.Say("updateChannelStable", nil)
+}
+
+// UpdateChannelStable says "Stable"
+// in the language of msgs.
+func (msgs Messages) UpdateChannelStable() string {
+	return Catalog.Format(msgs.locale, "updateChannelStable", nil)
+}
+
+// UpdateChannelBeta says "Beta"
+// in the language the app shows.
+func UpdateChannelBeta() string {
+	return Catalog.Say("updateChannelBeta", nil)
+}
+
+// UpdateChannelBeta says "Beta"
+// in the language of msgs.
+func (msgs Messages) UpdateChannelBeta() string {
+	return Catalog.Format(msgs.locale, "updateChannelBeta", nil)
+}
+
 // LastCheckLabel says "Last check"
 // in the language the app shows.
 func LastCheckLabel() string {

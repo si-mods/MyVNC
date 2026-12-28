@@ -429,9 +429,9 @@ func TestBandComposerDroppedFramesKeepCommittedSlot(t *testing.T) {
 	attempted := make(chan byte, 16)
 	p := newVideoPipeWithHooks(mf.Software, 0, func() {}, nil, videoHooks{
 		showRGBA: func(img *image.RGBA, _ string, _ mf.Info) bool {
-			v := img.Pix[0]
+			v, ok := img.Pix[0], accept.Load() // read before the test may go on
 			attempted <- v
-			if !accept.Load() {
+			if !ok {
 				return false
 			}
 			shownCh <- shownPic{img: img, val: v}

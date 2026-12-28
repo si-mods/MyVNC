@@ -78,6 +78,10 @@ type Config struct {
 	// ARDCodec selects the ARD High Performance codec preference: ""
 	// (Automatic), "hevc" (HEVC 4:4:4), or "h264" (H.264 4:2:0).
 	ARDCodec string
+	// UpdateChannel is which releases the app updates to: "stable", "beta",
+	// or "" while the user has not chosen, which follows the installed
+	// version (EffectiveUpdateChannel).
+	UpdateChannel string
 	// CompanionMode controls in-session Mac Companion (MDP) discovery during
 	// VNC/ARD sessions: "auto" (detect MDP and offer a calm switch banner) or
 	// "off" (never probe for MDP on VNC/ARD sessions). Direct mdp://
@@ -226,6 +230,27 @@ func (c *Config) OfferCodecs() []media.Codec {
 	}
 }
 
+// UpdateChannels are the choices for UpdateChannel.
+var UpdateChannels = []string{"stable", "beta"}
+
+// EffectiveUpdateChannel returns the user's update channel, else that of
+// the installed version: beta for one such as 1.0.0-beta.1.
+func (c *Config) EffectiveUpdateChannel(version string) string {
+	if slices.Contains(UpdateChannels, c.UpdateChannel) {
+		return c.UpdateChannel
+	}
+	if IsPrerelease(version) {
+		return "beta"
+	}
+	return "stable"
+}
+
+// IsPrerelease reports whether version is one such as 1.0.0-beta.1.
+func IsPrerelease(version string) bool {
+	v, _, _ := strings.Cut(version, "+")
+	return strings.Contains(v, "-")
+}
+
 // CompanionModes are the choices for CompanionMode: "auto" and "off".
 var CompanionModes = []string{"auto", "off"}
 
@@ -366,6 +391,9 @@ func LoadConfig(path string) (Config, error) {
 		c.VideoDecoding = "Auto"
 	}
 	c.ARDCodec = NormalizeARDCodec(c.ARDCodec)
+	if !slices.Contains(UpdateChannels, c.UpdateChannel) {
+		c.UpdateChannel = ""
+	}
 	c.CompanionMode = NormalizeCompanionMode(c.CompanionMode)
 	c.CompanionPort = c.EffectiveCompanionPort()
 	c.CompanionFPS = c.EffectiveCompanionFPS()
