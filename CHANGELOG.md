@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.10.13
+
+- Fixed: connecting over ARD (`ard://`) or VNC no longer probes Mac Companion (MDP) before connecting or asks for an MDP pairing code. MyVNC now dials the protocol you choose directly; when MDP is running on the Mac, an active VNC/ARD session still shows a calm in-session banner to switch to MDP on demand. Update MyVNC on the viewing computer.
+- Simplified the Mac Companion setting to Auto (in-session switch offer) or Off; connect with `mdp://` directly when you want MDP only.
+
 ## 0.10.12
 
 - Esc and signing in at the Mac now also brings back the Dock, the menu bar and your windows to the Mac's own display. Before, only the privacy curtain went away, and they stayed on the remote session's display. The session goes on; "Gather windows" on the viewer takes them again. Update MyVNC on the Mac.
