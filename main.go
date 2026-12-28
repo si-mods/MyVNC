@@ -293,6 +293,10 @@ type app struct {
 
 	touch                                        touchState
 	screenRect, pillRect, hpBannerRect, chipRect ui.Rect // of the last frame, in window DIPs, for touch
+
+	// Kept while other views show.
+	homeScroll   *ui.ScrollState // where the home page was left
+	fromSettings bool            // the home page gives its Settings button the focus
 }
 
 // setThemeSource applies the saved appearance: system, light or dark.
@@ -314,6 +318,7 @@ func newApp(dir string) *app {
 		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{},
 		wheelNow: time.Now, proto: viewer.SchemeVNC, auth: viewer.AuthAuto,
 		secrets: mygo.Secrets, rev: ui.NewSignal(0), frameRev: ui.NewSignal(0),
+		homeScroll: ui.NewScrollState(),
 	}
 	a.initTouch()
 	cfg, err := viewer.LoadConfig(filepath.Join(dir, "config.json"))

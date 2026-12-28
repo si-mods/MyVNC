@@ -577,3 +577,37 @@ func TestSettingsCompanionControls(t *testing.T) {
 		t.Fatalf("CompanionFPS: mem=%d disk=%d err=%v", a.cfg.CompanionFPS, saved.CompanionFPS, err)
 	}
 }
+
+// Leaving the settings returns to the place on the home page they were
+// opened from.
+func TestSettingsReturnToHome(t *testing.T) {
+	a := newTestApp(t)
+	for i := range 40 {
+		a.cfg.Servers = append(a.cfg.Servers, "host"+string(rune('a'+i%26))+string(rune('a'+i/26))+":5900")
+	}
+	a.tt.Frame()
+	a.tt.Wheel(ui.Point{X: 400, Y: 400}, 0, 15, false, 0)
+	a.tt.Advance(time.Second)
+	was := a.homeScroll.Y()
+	if was == 0 {
+		t.Fatal("the home page did not scroll")
+	}
+	if err := a.tt.Click("Settings"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	if !a.tt.Focused("Interface") {
+		t.Error("the settings open without the focus")
+	}
+	if err := a.tt.Click("Back"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Frame()
+	a.tt.Advance(time.Second)
+	if got := a.homeScroll.Y(); got != was {
+		t.Errorf("the home page is at %v, was at %v", got, was)
+	}
+	if !a.tt.Focused("Settings") {
+		t.Error("the Settings button does not get the focus back")
+	}
+}

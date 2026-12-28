@@ -68,10 +68,14 @@ func (a *app) homeView() {
 			ui.Spacer()
 		})
 		iconButton(k, "plus", locales.AddComputer(), 30, 17).Tooltip(locales.AddComputer()).OnClick(a.on(a.openAddDialog))
-		iconButton(k, "settings", locales.Settings(), 30, 17).Tooltip(locales.TipSettings()).OnClick(a.on(a.openSettings))
+		settings := iconButton(k, "settings", locales.Settings(), 30, 17).Tooltip(locales.TipSettings()).OnClick(a.on(a.openSettings))
+		if a.fromSettings {
+			a.fromSettings = false
+			settings.AutoFocus()
+		}
 	}, func() {
 		size := c.Size()
-		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.ScrollView().TrackScroll(a.homeScroll).Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.MaxWidth(1120), s.Width(s.Percent(100)), s.AlignSelf(s.Center), s.Padding(8, 24, 24, 24), s.Gap(16)).Children(func() {
 				a.show(func() bool { return a.errText != "" && !(a.addOpen && a.errText == a.addErr) }, func() {
 					banner(k, k.danger, a.str(func() string { return a.errText }), locales.Dismiss(), a.on(func() { a.errText = "" }))

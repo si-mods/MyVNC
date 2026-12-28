@@ -99,7 +99,7 @@ func (a *app) syncSettings() {
 func (a *app) closeSettings() {
 	a.syncSettings()
 	a.flushConfigSave()
-	a.settingsOpen = false
+	a.settingsOpen, a.fromSettings = false, a.active == nil
 }
 
 // settingsView is the settings page, in place of the home: a sidebar of
@@ -165,6 +165,9 @@ func (a *app) sidebarItem(k *colors, p settingsPage, narrow func() bool) {
 			return ""
 		})
 	e.OnClick(a.on(func() { a.settingsPage = p.id }))
+	if active() {
+		e.AutoFocus() // the page opens: the keyboard starts at its item
+	}
 	hover := hoverOf(e)
 	e.Children(func() {
 		contentIcon(p.glyph, 16, hover)
