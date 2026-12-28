@@ -983,3 +983,22 @@ func TestAppFramePostFallbacks(t *testing.T) {
 			ran, customPosts, withPost.frameRev.Peek())
 	}
 }
+
+// A menu button names its computer, and a remote screen its session, as
+// several of them can be on the screen.
+func TestComputersAndScreensAreNamed(t *testing.T) {
+	server, _ := fakeServer(t, 1, 64, 32)
+	a := newTestApp(t)
+	a.cfg.Servers = []string{"192.0.2.10", "192.0.2.11"}
+	a.tt.Frame()
+	for _, s := range a.cfg.Servers {
+		if _, ok := a.tt.AccessNamed("More actions for " + s); !ok {
+			t.Errorf("no menu button for %s", s)
+		}
+	}
+	a.add(server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+	if _, ok := a.tt.AccessNamed("Remote screen of " + a.active.sessionName()); !ok {
+		t.Error("the remote screen has no name")
+	}
+}

@@ -762,7 +762,7 @@ func (a *app) panelTabs(k *colors) {
 				Role(ui.RoleTab).AccessSelected(a.is(active)).Label(name)
 			row.Children(func() {
 				tabMark(a, k, t)
-				ui.Text(name).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				ui.Text(name).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 				iconButton(k, "x", locales.CloseTab(name()), 24, 13).Label(a.str(func() string { return locales.CloseTab(t.sessionName()) })).
 					OnClick(a.on(func() { a.closeTab(t) }))
 			})
@@ -802,7 +802,7 @@ func (a *app) transferRow(k *colors, t *tab, j *viewer.Transfer) {
 	ui.Column().Style(s.Gap(4), s.Padding(4, 8)).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			contentIcon(transferGlyph(j), 14, nil)
-			ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(13)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(13)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 			type buttons struct {
 				state  viewer.TransferState
 				resume bool
@@ -910,7 +910,7 @@ func (a *app) transferChip(t *tab, j *viewer.Transfer) {
 				})
 				ui.Text(a.str(func() string { return transferDirectionLabel(j) })).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.RGBA(255, 255, 255, 0.72)), s.SingleLine(true), s.NoShrink(true))
 				ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(12)), s.FontWeight(500), s.TextColor(s.RGBA(255, 255, 255, 0.96)),
-					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 				ui.Text(a.str(func() string {
 					if p := j.Progress(); p >= 0 && j.State == viewer.TransferRunning {
 						return strconv.Itoa(int(p*100)) + "%"
@@ -1345,7 +1345,7 @@ func (a *app) screenView(t *tab) {
 				box = ui.Box().Style(s.NoShrink(true), s.Width(func() float32 { return place().W }), s.Height(func() float32 { return place().H }))
 			})
 		}
-		t.screen = box
+		t.screen = box.Role(ui.RoleGroup).Label(a.str(func() string { return locales.RemoteScreen(t.sessionName()) }))
 		ui.OnCleanup(func() {
 			if t.screen == box {
 				t.screen = ui.Element{}
