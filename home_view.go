@@ -206,8 +206,9 @@ func (a *app) computerCard(k *colors, ci cardInfo) {
 					more := ui.ButtonBase().Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(7),
 						s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130)).
 						Label(locales.MoreActions()).Tooltip(locales.MoreActions())
+					moreHover := hoverOf(more)
 					more.Children(func() {
-						ui.Icon(icon("ellipsis")).Style(s.Width(14), s.Height(14), s.TextColor(k.iconMuted))
+						movingIcon("more-horizontal", 14, k.iconMuted, moreHover)
 					})
 					more.PopoverMenuButton(cardMenu, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
 				})
@@ -231,10 +232,11 @@ func (a *app) computerCard(k *colors, ci cardInfo) {
 // computer.
 func (a *app) addCard(k *colors) {
 	el := cardButton(k, locales.AddComputer())
+	hover := hoverOf(el)
 	el.Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinHeight(thumbH+58), s.Gap(10), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ui.Box().Style(s.Width(44), s.Height(44), s.Radius(22), s.Align(s.Center), s.Justify(s.Center), s.Background(k.hover)).Children(func() {
-				ui.Icon(icon("plus")).Style(s.Width(22), s.Height(22), s.TextColor(k.textMuted))
+				movingIcon("plus", 22, k.textMuted, hover)
 			})
 			ui.Text(locales.AddComputer()).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.textMuted))
 		})

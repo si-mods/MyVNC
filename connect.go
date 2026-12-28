@@ -310,7 +310,7 @@ func errorCopy(kind connErrorKind) (glyph, title, hint string) {
 	case errKindTimeout:
 		return "wifi-off", locales.ErrTitleTimeout(), locales.ErrHintTimeout()
 	case errKindRefused:
-		return "alert-circle", locales.ErrTitleRefused(), locales.ErrHintRefused()
+		return "circle-alert", locales.ErrTitleRefused(), locales.ErrHintRefused()
 	case errKindAuth:
 		return "key-round", locales.ErrTitleAuth(), locales.ErrHintAuth()
 	case errKindSecurity:
@@ -318,7 +318,7 @@ func errorCopy(kind connErrorKind) (glyph, title, hint string) {
 	case errKindDropped:
 		return "wifi-off", locales.ErrTitleDropped(), locales.ErrHintDropped()
 	default:
-		return "alert-circle", locales.ErrTitleGeneric(), locales.ErrHintGeneric()
+		return "circle-alert", locales.ErrTitleGeneric(), locales.ErrHintGeneric()
 	}
 }
 

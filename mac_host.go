@@ -1039,7 +1039,7 @@ func (a *app) macHostView(k *colors) {
 	}, func(_ string) {
 		switch {
 		case a.mh.errText != "":
-			calmNoticeCard(toneDanger, "alert-circle", locales.MacHostErrorTitle(), a.mh.errText)
+			calmNoticeCard(toneDanger, "circle-alert", locales.MacHostErrorTitle(), a.mh.errText)
 		case a.mh.running:
 			detail := locales.MacHostRunningDetail(a.macHostDisplayAddr())
 			if a.mh.fingerprint != "" {
@@ -1062,7 +1062,7 @@ func (a *app) macHostView(k *colors) {
 
 	// ARD High Performance conflict warning badge when detected by the host.
 	a.show(func() bool { return a.mh.running && a.mh.ardConflict }, func() {
-		calmNoticeCard(toneWarn, "alert-circle", locales.MacHostArdConflictTitle(), locales.MdpArdConflictNotice())
+		calmNoticeCard(toneWarn, "circle-alert", locales.MacHostArdConflictTitle(), locales.MdpArdConflictNotice())
 	})
 
 	// Guided permission checklist showing Screen Recording & Accessibility status.
@@ -1084,7 +1084,7 @@ func (a *app) macHostView(k *colors) {
 						if granted {
 							pillBadge("check", locales.MacHostPermGranted(), toneGood)
 						} else {
-							pillBadge("alert-circle", locales.MacHostPermMissing(), toneWarn)
+							pillBadge("circle-alert", locales.MacHostPermMissing(), toneWarn)
 						}
 					})
 				}

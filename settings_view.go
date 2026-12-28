@@ -163,8 +163,9 @@ func (a *app) sidebarItem(k *colors, p settingsPage, narrow func() bool) {
 			return ""
 		})
 	e.OnClick(a.on(func() { a.settingsPage = p.id }))
+	hover := hoverOf(e)
 	e.Children(func() {
-		ui.Icon(icon(p.glyph)).Style(s.Width(16), s.Height(16), s.TextColor(k.iconMuted), s.NoShrink(true), a.when(active, s.TextColor(k.text)))
+		movingIcon(p.glyph, 16, k.text, hover).Style(s.Opacity(mutedOpacity), a.when(active, s.Opacity(1)), opacityAnim(160))
 		ui.Show(func() bool { return !narrow() }, func() {
 			ui.Text(p.title).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
 		})
@@ -207,8 +208,9 @@ func settingNote(k *colors, text string) {
 // that runs act when clicked, its icon and label, then a chevron.
 func settingAction(k *colors, glyph, label string, act func()) {
 	row := hoverCard(ui.ButtonBase().Label(label).Style(s.Direction(s.Horizontal), s.Cursor(s.CursorPointer), s.Padding(11, 14), s.Gap(12), s.Align(s.Center)), k)
+	hover := hoverOf(row)
 	row.Children(func() {
-		ui.Icon(icon(glyph)).Style(s.Width(16), s.Height(16), s.TextColor(k.iconMuted), s.NoShrink(true))
+		movingIcon(glyph, 16, k.iconMuted, hover)
 		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 		ui.Icon(icon("chevron-right")).Style(s.Width(15), s.Height(15), s.TextColor(k.iconMuted), s.NoShrink(true))
 	})
@@ -397,8 +399,8 @@ func presetOptionCard(k *colors, title, desc string, selected func() bool, onSel
 // setting.
 func (a *app) settingsPages() []settingsPage {
 	liveSession := func() bool { return a.active != nil && a.active.sess != nil }
-	interfacePage := settingsPage{"interface", "sliders-horizontal", locales.Interface(), func(k *colors) {
-		settingsSummaryCard("sliders-horizontal", locales.SummaryInterfaceTitle(),
+	interfacePage := settingsPage{"interface", "sliders", locales.Interface(), func(k *colors) {
+		settingsSummaryCard("sliders", locales.SummaryInterfaceTitle(),
 			a.str(func() string {
 				return locales.SummaryInterfaceDetail(themeName(a.cfg.Theme), scalingName(a.cfg.Scaling))
 			}), false)
@@ -586,7 +588,7 @@ func (a *app) settingsPages() []settingsPage {
 	agentPage := settingsPage{"agent", "bot", locales.AgentMCP(), func(k *colors) {
 		a.settingSwitch(k, locales.AllowMCP(), locales.McpHelp(), &a.cfg.MCPEnabled, a.saveConfig)
 	}}
-	updatesPage := settingsPage{"updates", "refresh-cw", locales.Updates(), a.updatesView}
+	updatesPage := settingsPage{"updates", "sync", locales.Updates(), a.updatesView}
 	tigerPage := settingsPage{"tigervnc", "file-input", locales.TigerVNC(), func(k *colors) {
 		settingNote(k, locales.TigerHelp())
 		if a.importFile != nil {
