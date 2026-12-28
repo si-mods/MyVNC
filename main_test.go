@@ -1040,6 +1040,34 @@ func TestHomeEmptyStateSearchAndBadges(t *testing.T) {
 	}
 }
 
+// Leaving the search field with Escape keeps the focus in it: the home
+// screen's shortcuts must work from there.
+func TestHomeShortcutsFromSearch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  ui.Key
+		open func(a *testApp) bool
+	}{
+		{"add", ui.KeyN, func(a *testApp) bool { return a.addOpen }},
+		{"settings", ui.KeyComma, func(a *testApp) bool { return a.settingsOpen }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp(t)
+			a.cfg.AddServer("studio.local:5900")
+			a.tt.Frame()
+			a.tt.Key(ui.Cmd, ui.KeyF)
+			a.tt.Frame()
+			a.tt.Key(0, ui.KeyEscape)
+			a.tt.Frame()
+			a.tt.Key(ui.Cmd, tc.key)
+			a.tt.Frame()
+			if !tc.open(a) {
+				t.Fatal("the shortcut did nothing after Escape in the search field")
+			}
+		})
+	}
+}
+
 func TestHomeShortcuts(t *testing.T) {
 	a := newTestApp(t)
 	a.cfg.AddServer("studio.local:5900")

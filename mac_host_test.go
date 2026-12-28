@@ -617,6 +617,42 @@ func TestRealMacHostProcessConcurrentWaitAndStop(t *testing.T) {
 	}
 }
 
+// A start in the background shows no window: the host's start, good or bad,
+// must confirm an update, or a later crash would undo it.
+func TestMacHostStartConfirmsAnUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"running", nil}, {"failed", errors.New("port in use")}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTestApp(t)
+			a.mh.supported = true
+			a.cfg.MacHostEnabled = true
+			confirmed := 0
+			a.confirmStart = func() { confirmed++ }
+			release := make(chan struct{})
+			a.mh.runner = func(_ context.Context, req macHostStartReq) (macHostHandle, error) {
+				<-release
+				if tc.err != nil {
+					return nil, tc.err
+				}
+				return newFakeMacHostHandle(macHostReady{Event: "ready", Port: req.Port}), nil
+			}
+			t.Cleanup(func() { a.stopMacHost() })
+			a.startMacHost()
+			a.tt.Frame()
+			if confirmed != 0 {
+				t.Fatal("confirmed before the host started")
+			}
+			close(release)
+			a.until("settled", func() bool { return !a.mh.starting })
+			if confirmed != 1 {
+				t.Fatalf("confirmed %d times, want once", confirmed)
+			}
+		})
+	}
+}
+
 func TestMacHostStartsAgainAfterACrash(t *testing.T) {
 	a := newTestApp(t)
 	a.mh.supported = true

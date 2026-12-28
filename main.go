@@ -249,6 +249,9 @@ type app struct {
 	credHas  bool   // a password is stored for credFor
 
 	// Platform hooks; nil in tests but post.
+	// confirmStart tells the updater that this version started well; set
+	// only when the app starts without a window.
+	confirmStart            func()
 	post                    func(func())
 	postFrame               func(func())
 	win                     *mygo.Window
@@ -663,6 +666,7 @@ func main() {
 			a.log.Error("command line", "err", argErr)
 			go func() {
 				mygo.Dialog.Error(appName, argErr.Error()+"\n\n"+usage())
+				mygo.Updater.ConfirmStart() // the arguments are wrong, not the app
 				mygo.App.Exit(2)
 			}()
 			return
@@ -688,6 +692,9 @@ func main() {
 		a.win = win
 		if runtime.GOOS == "darwin" {
 			a.wireBackground(win, backgroundHost)
+			if backgroundHost {
+				a.confirmStart = mygo.Updater.ConfirmStart
+			}
 			secondArgs = func(args []string) {
 				if _, bg := takeBackgroundHostArg(args); bg {
 					return
