@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 0.10.14
+
+- Fixed: typing English letters and Chinese/Unicode text from Windows into macOS over ARD (`ard://`) no longer gets dropped when a Windows IME is enabled or after opening and closing menus or dialogs.
+- Unified Windows keyboard hook, system-key grab, and IME lifecycle so remote sessions cleanly detach local IME while local dialogs keep full IME input, and direct Unicode input (`VK_PACKET` / posted `WM_CHAR`) forwards cleanly to ARD. Update MyVNC on Windows.
+
 ## 0.10.13
 
 - Fixed: connecting over ARD (`ard://`) or VNC no longer probes Mac Companion (MDP) before connecting or asks for an MDP pairing code. MyVNC now dials the protocol you choose directly; when MDP is running on the Mac, an active VNC/ARD session still shows a calm in-session banner to switch to MDP on demand. Update MyVNC on the viewing computer.
