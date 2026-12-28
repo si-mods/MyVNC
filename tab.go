@@ -81,6 +81,7 @@ type tab struct {
 	mdpOfferDismiss      bool                 // user dismissed the in-session MDP upgrade prompt
 	mdpOfferPaired       bool                 // a pairing code for mdpOfferAddr is known
 	mdpSwitching         bool                 // upgradeTabToMDP is moving this tab to MDP; failure returns it to VNC/ARD
+	mdpUpgradedAddr      string               // Companion addr this tab switched to via upgradeTabToMDP, kept for reconnect/Use Here
 	gatherAsked          bool                 // the user asked for Gather or Restore windows and waits for the result
 	takenOverBy          string               // non-empty when another authenticated device took over this MDP session
 	ardConflictNote      string               // non-empty when host reports Apple High Performance Screen Sharing conflict

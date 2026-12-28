@@ -24,11 +24,14 @@ const (
 )
 
 // Target is a connection address that ParseURL accepted: the protocol, the
-// host to dial and the port.
+// host to dial and the port. ExplicitScheme is true when the address carried
+// an explicit scheme prefix (such as ard:// or vnc://) rather than a bare
+// TigerVNC host[:display].
 type Target struct {
-	Scheme Scheme
-	Host   string
-	Port   int
+	Scheme         Scheme
+	Host           string
+	Port           int
+	ExplicitScheme bool
 }
 
 // Addr is the dial address: host:port, an IPv6 host bracketed.
@@ -63,10 +66,12 @@ func (s Scheme) SecurityTypes() []uint32 {
 func ParseURL(server string) (Target, error) {
 	s := strings.TrimSpace(server)
 	scheme, rest := SchemeVNC, s
+	explicitScheme := false
 	if i := strings.Index(s, "://"); i >= 0 {
 		if i == 0 {
 			return Target{}, errors.New("no scheme before ://")
 		}
+		explicitScheme = true
 		switch strings.ToLower(s[:i]) {
 		case "vnc", "rfb":
 			scheme = SchemeVNC
@@ -106,7 +111,7 @@ func ParseURL(server string) (Target, error) {
 	if err := checkHost(host); err != nil {
 		return Target{}, err
 	}
-	return Target{Scheme: scheme, Host: host, Port: port}, nil
+	return Target{Scheme: scheme, Host: host, Port: port, ExplicitScheme: explicitScheme}, nil
 }
 
 // explicitHostPort splits a scheme's host[:port]: an explicit port, defaultPort

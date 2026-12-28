@@ -353,7 +353,7 @@ func TestCompanionCredentialIsolationAndUsernamePreserved(t *testing.T) {
 	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
 		t.Fatal(err)
 	}
-	server := "ard://" + vncSrv
+	server := vncSrv
 	a.cfg.AddServer(server)
 	comp := a.cfg.Computers[server]
 	comp.Username = "alice"
@@ -1019,4 +1019,175 @@ func TestCompanionPairingCooldownAndLockoutError(t *testing.T) {
 	if a.active.errText != locales.CompanionPairingLocked() {
 		t.Errorf("lockout errText = %q, want %q", a.active.errText, locales.CompanionPairingLocked())
 	}
+}
+
+func TestExplicitARDDoesNotPromptCompanionPairing(t *testing.T) {
+	for _, mode := range []string{"auto", "only"} {
+		t.Run("mode="+mode, func(t *testing.T) {
+			update := make(chan struct{})
+			ardAddr := fakeARD(t, update)
+			cs := startTestCompanionServer(t, "pair-ok")
+
+			a := newTestApp(t)
+			a.cfg.CompanionMode = mode
+			a.cfg.CompanionPort = cs.port
+			a.cfg.Remember = false
+			a.companionOfferInterval = 40 * time.Millisecond
+			if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
+				t.Fatal(err)
+			}
+
+			var probed atomic.Int32
+			a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+				probed.Add(1)
+				return companion.Probe(ctx, addr, opt)
+			}
+
+			server := "ard://" + ardAddr
+			a.open(server)
+			a.until("ARD auth prompt", func() bool { return a.active != nil && a.active.authOpen })
+			tb := a.active
+			if tb.authPairing {
+				t.Fatal("explicit ard:// opened Mac Companion pairing prompt instead of ARD auth")
+			}
+			if !tb.authUserNeeded {
+				t.Fatal("ARD DH auth prompt should ask for username and password")
+			}
+			if got := probed.Load(); got != 0 {
+				t.Fatalf("explicit ard:// probed Mac Companion %d time(s) before ARD connected", got)
+			}
+
+			a.tt.Frame()
+			a.typeInto("Username", "alice")
+			a.typeInto("Password", "secret")
+			if err := a.tt.Click("OK"); err != nil {
+				t.Fatal(err)
+			}
+			a.until("ARD session connected", func() bool { return tb.sess != nil && tb.name == "Mac" })
+			close(update)
+
+			if tb.sess.IsCompanion() {
+				t.Fatal("explicit ard:// must stay on ARD instead of auto-hijacking to MDP")
+			}
+
+			// In-session upgrade offer still works calmly once ARD is live.
+			a.until("in-session MDP upgrade offer shown", func() bool { return tb.mdpOfferAddr == cs.addr })
+			a.disconnect()
+		})
+	}
+}
+
+func TestExplicitARDUpgradedToMDPReclaimsMDPOnUseHere(t *testing.T) {
+	update := make(chan struct{})
+	ardAddr := fakeARD(t, update)
+
+	cert, _, err := companion.GenerateSelfSignedCert("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &testCompanionServer{certDER: cert.Certificate[0]}
+	srv, err := companion.NewServer(companion.ServerConfig{
+		TLSConfig:     companion.ServerTLSConfig(cert),
+		Token:         "switch-tok",
+		SingleSession: true,
+		Welcome: companion.Welcome{
+			Caps:      companion.CapH264 | companion.CapHEVC | companion.CapSessionTakeover,
+			PixelW:    1280,
+			PixelH:    800,
+			RefreshHz: 120,
+			HostName:  "StudioMac",
+		},
+		Handler: h,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compAddr := ln.Addr().String()
+	_, portStr, _ := net.SplitHostPort(compAddr)
+	compPort, _ := strconv.Atoi(portStr)
+	go srv.Serve(ln)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = compPort
+	a.cfg.Remember = true
+	a.companionOfferInterval = 40 * time.Millisecond
+	if err := a.known.AddCert(compAddr, cert.Certificate[0]); err != nil {
+		t.Fatal(err)
+	}
+	a.saveCredential(compAddr, credCompanion, credential{Pass: "switch-tok"})
+
+	a.openWithUser("ard://"+ardAddr, "alice", "secret")
+	tb := a.active
+	a.until("ARD session connected", func() bool { return tb.sess != nil && tb.name == "Mac" })
+	close(update)
+	if tb.sess.IsCompanion() {
+		t.Fatal("expected initial ARD session")
+	}
+
+	a.until("MDP upgrade offer shown", func() bool { return tb.mdpOfferAddr == compAddr })
+	a.upgradeTabToMDP(tb)
+	a.until("upgraded to MDP", func() bool { return tb.sess != nil && tb.sess.IsCompanion() })
+	if tb.user != "alice" || tb.pass != "secret" {
+		t.Fatalf("ARD credentials lost on upgrade: user=%q pass=%q", tb.user, tb.pass)
+	}
+
+	// Another device takes over the upgraded MDP session; "Use Here" must reclaim MDP.
+	other, err := companion.Dial(context.Background(), compAddr, companion.Options{
+		ClientName: "MacBook-Pro",
+		Token:      "switch-tok",
+		VerifyCertificate: func([]*x509.Certificate, error) error {
+			return nil
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("second device dial: %v", err)
+	}
+	defer other.Close()
+
+	a.until("taken over shown", func() bool { return tb.sess == nil && tb.takenOverBy == "MacBook-Pro" })
+	a.tt.Frame()
+	if err := a.tt.Click("Use Here"); err != nil {
+		t.Fatalf("click Use Here: %v", err)
+	}
+	a.until("reclaimed MDP via Use Here", func() bool {
+		return tb.sess != nil && tb.sess.IsCompanion() && tb.takenOverBy == ""
+	})
+	a.disconnect()
+}
+
+func TestExplicitVNCDoesNotHijackToCompanion(t *testing.T) {
+	vncSrv, _ := fakeServer(t, 1, 64, 32)
+	cs := startTestCompanionServer(t, "pair-ok")
+
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "auto"
+	a.cfg.CompanionPort = cs.port
+	a.companionOfferInterval = time.Hour
+
+	var probed atomic.Int32
+	a.companionProbe = func(ctx context.Context, addr string, opt companion.Options) (*companion.ProbeInfo, error) {
+		probed.Add(1)
+		return &companion.ProbeInfo{Welcome: companion.Welcome{HostName: "StudioMac", RefreshHz: 120}}, nil
+	}
+
+	a.open("vnc://" + vncSrv)
+	a.until("explicit vnc:// first frame", func() bool {
+		return a.active != nil && a.active.sess != nil && a.active.sess.Screen != nil
+	})
+	if a.active.sess.IsCompanion() {
+		t.Fatal("explicit vnc:// must not auto-hijack to Companion")
+	}
+	if a.active.authOpen {
+		t.Fatal("explicit vnc:// must not open Companion pairing prompt")
+	}
+	if probed.Load() != 0 {
+		t.Errorf("probe calls = %d, want 0 before offer timer", probed.Load())
+	}
+	a.disconnect()
 }
