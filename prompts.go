@@ -93,7 +93,7 @@ func (a *app) prompts() {
 				in.Placeholder(locales.KeepPassword())
 			}
 		})
-		ui.Text(locales.CredentialsHelp()).Style(s.FontSize(12), s.Wrap(true))
+		ui.Text(locales.CredentialsHelp()).Style(s.FontSize(scaled(12)), s.Wrap(true))
 		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { a.credOpen = false }))
 			ui.PrimaryButton(locales.Save()).OnClick(a.on(a.saveCredEdit))
@@ -123,10 +123,10 @@ func (a *app) authPrompt(t *tab) {
 		}
 		ui.Text(title).Style(s.FontWeight(s.Bold))
 		if t.target != "" && !t.authPairing {
-			ui.Text(locales.SignInToServer(t.target)).Style(s.FontSize(12.5), s.TextColor(colorsOf().textMuted), s.Wrap(true))
+			ui.Text(locales.SignInToServer(t.target)).Style(s.FontSize(scaled(12.5)), s.TextColor(colorsOf().textMuted), s.Wrap(true))
 		}
 		if t.authMsg != "" {
-			ui.Text(t.authMsg).Style(s.FontSize(12), s.Wrap(true))
+			ui.Text(t.authMsg).Style(s.FontSize(scaled(12)), s.Wrap(true))
 		}
 		// Only the types that authenticate an account ask for one; a VNC
 		// password prompt with a username field reads as if both were

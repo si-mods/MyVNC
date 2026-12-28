@@ -303,6 +303,23 @@ func setAppThemes(c *ui.Context) {
 	})
 }
 
+// textScale is how many times larger than usual the desktop wants text, for
+// a binding to follow.
+func textScale(c *ui.Context) float32 {
+	if v := c.Preferences().TextScale; v > 0 {
+		return v
+	}
+	return 1
+}
+
+// scaled is size, as large as the desktop's text size makes it: the app's
+// own texts take their FontSize from it, as the stock widgets take the
+// theme's, and so does what has to grow with them, as a row's MinHeight.
+func scaled(size float32) func() float32 {
+	c := ui.Current()
+	return func() float32 { return size * textScale(c) }
+}
+
 // themeFor is the app's theme of a light or dark window, its text scale
 // times larger than usual.
 func themeFor(dark bool, textScale float32) *ui.Theme {

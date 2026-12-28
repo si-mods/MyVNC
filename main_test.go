@@ -1134,6 +1134,49 @@ func TestAuthPromptShowsServerContext(t *testing.T) {
 	a.until("auth canceled", func() bool { return !a.tab().connecting && !a.tab().authOpen })
 }
 
+// The app's own texts grow with the desktop's text size, as the stock
+// widgets' do, and the dialogs keep their buttons within the window.
+func TestTextScale(t *testing.T) {
+	a := newTestApp(t)
+	height := func(text string) float32 {
+		t.Helper()
+		r, ok := a.tt.Find(text)
+		if !ok {
+			t.Fatalf("no %q in %q", text, a.tt.Texts())
+		}
+		return r.H
+	}
+	a.tt.Click("Settings")
+	const hint = "Dynamic resolution manages scaling automatically."
+	a.tt.Resize(1600, 900)
+	was, item := height(hint), height("Clipboard")
+	a.tt.SetPreferences(ui.Preferences{TextScale: 2.25})
+	a.tt.Frame()
+	if h := height(hint); h < 2*was {
+		t.Errorf("the hint is %v high at 225%% text, %v at 100%%", h, was)
+	}
+	if h := height("Clipboard"); h <= item {
+		t.Errorf("the sidebar's item stays %v high", h)
+	}
+	a.tt.Click("Back")
+	for _, scale := range []float32{1, 1.5, 2.25} {
+		a.tt.SetPreferences(ui.Preferences{TextScale: scale})
+		a.tt.Resize(420, 480) // the least the window can be
+		a.openAddDialog()
+		a.tt.Frame()
+		a.tt.Advance(time.Second)
+		if err := a.tt.Click("Cancel"); err != nil {
+			t.Errorf("at %v× text: %v", scale, err)
+		}
+		if a.addOpen {
+			t.Errorf("at %v× text: Cancel is out of reach", scale)
+			a.addOpen = false
+		}
+		a.tt.Frame()
+		a.tt.Advance(time.Second)
+	}
+}
+
 func TestTransferBlockedToasts(t *testing.T) {
 	server, _ := fakeServer(t, 1, 64, 32)
 	a := newTestApp(t)

@@ -70,7 +70,7 @@ func barTip[V ui.StringValue](e ui.Element, text V, beside, after bool) ui.Eleme
 		if !after {
 			place = s.Of(s.Attach(s.AnchorStart, s.AnchorEnd), s.MarginEnd(6))
 		}
-		tip.Style(place, s.Padding(5, 8), s.Radius(5), s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText), s.FontSize(12),
+		tip.Style(place, s.Padding(5, 8), s.Radius(5), s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText), s.FontSize(scaled(12)),
 			s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)}))
 		ui.Text(text)
 	})
@@ -206,7 +206,7 @@ func pillBadge(iconName, label string, tone badgeTone) ui.Element {
 			toneIcon(iconName, 12, tone)
 		}
 		if label != "" {
-			ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(t.fg), s.SingleLine(true))
+			ui.Text(label).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(t.fg), s.SingleLine(true))
 		}
 	})
 	return el
@@ -242,7 +242,7 @@ func panelLook(e ui.Element, k *colors) ui.Element {
 func textButton(k *colors, label string) ui.Element {
 	b := ui.ButtonBase().Label(label).Style(s.Padding(4, 10), s.Radius(8), s.NoShrink(true), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130))
 	b.Children(func() {
-		ui.Text(label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
+		ui.Text(label).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
 	})
 	return b
 }
@@ -258,7 +258,7 @@ func menuItem(k *colors, glyph, label string, color s.Color) ui.Element {
 	hover := hoverOf(b)
 	b.Children(func() {
 		contentIcon(glyph, 16, hover)
-		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(color), s.Grow(1), s.MinWidth(0))
+		ui.Text(label).Style(s.FontSize(scaled(13.5)), s.TextColor(color), s.Grow(1), s.MinWidth(0))
 	})
 	return b
 }
@@ -276,7 +276,7 @@ func (a *app) switchRow(k *colors, label string, v *bool, changed func()) {
 	}
 	row := ui.Row().Style(s.Gap(12), s.Padding(5, 2), s.Align(s.Center), s.Cursor(s.CursorPointer))
 	row.Children(func() {
-		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+		ui.Text(label).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 		ui.Switch(on, "").Label(label).OnChange(flipped)
 	})
 	row.OnClick(func() {
@@ -289,7 +289,7 @@ func (a *app) switchRow(k *colors, label string, v *bool, changed func()) {
 func banner[V ui.StringValue](k *colors, color s.Color, text V, button string, act func()) {
 	panelLook(ui.Row().Style(s.Gap(10), s.Padding(8, 8, 8, 14), s.Align(s.Center)), k).Style(s.Radius(cardR)).Children(func() {
 		ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(color), s.NoShrink(true))
-		ui.Text(text).Style(s.FontSize(13), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+		ui.Text(text).Style(s.FontSize(scaled(13)), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 		textButton(k, button).OnClick(act)
 	})
 }

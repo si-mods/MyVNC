@@ -78,7 +78,7 @@ func (a *app) updatesView(k *colors) {
 					return locales.LastChecked(when.Local())
 				}
 				return locales.NeverChecked()
-			})).Style(s.FontSize(12.5), s.TextColor(k.textMuted), s.SingleLine(true))
+			})).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.SingleLine(true))
 		})
 	}
 }

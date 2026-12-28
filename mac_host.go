@@ -1080,7 +1080,7 @@ func (a *app) macHostView(k *colors) {
 			card(ui.Column().Style(s.Gap(6), s.Padding(10, 14)), k).Children(func() {
 				permRow := func(label string, granted bool) {
 					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-						ui.Text(label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+						ui.Text(label).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 						if granted {
 							pillBadge("check", locales.MacHostPermGranted(), toneGood)
 						} else {
@@ -1135,8 +1135,8 @@ func (a *app) macHostView(k *colors) {
 	card(ui.Column().Style(s.Gap(10), s.Padding(11, 14)), k).Children(func() {
 		ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(locales.MacHostOneTimeCode()).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text))
-				ui.Text(locales.MacHostOneTimeCodeHint()).Style(s.FontSize(12), s.TextColor(k.textFaint), s.LineHeight(1.3))
+				ui.Text(locales.MacHostOneTimeCode()).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text))
+				ui.Text(locales.MacHostOneTimeCodeHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.LineHeight(1.3))
 			})
 			ui.Button(locales.MacHostGenerateCode()).
 				Disabled(a.is(func() bool { return !a.mh.running })).
@@ -1146,9 +1146,9 @@ func (a *app) macHostView(k *colors) {
 			ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Padding(8, 12), s.Radius(10), s.Background(k.hover.Alpha(0.45))).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Text(a.str(func() string { return a.mh.oneTimeCode })).
-						Style(s.FontSize(22), s.FontWeight(700), s.TextColor(k.text), s.SingleLine(true))
+						Style(s.FontSize(scaled(22)), s.FontWeight(700), s.TextColor(k.text), s.SingleLine(true))
 					ui.Text(locales.MacHostCodeValidHint()).
-						Style(s.FontSize(11.5), s.TextColor(k.textMuted), s.SingleLine(true))
+						Style(s.FontSize(scaled(11.5)), s.TextColor(k.textMuted), s.SingleLine(true))
 				})
 				ui.Button(locales.Copy()).OnClick(a.on(a.copyMacHostOneTimeCode))
 			})
@@ -1174,7 +1174,7 @@ func (a *app) macHostView(k *colors) {
 				return tok
 			}
 			return "••••••••"
-		})).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
+		})).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
 		ui.Button(a.str(func() string {
 			if a.mh.showToken {
 				return locales.Hide()

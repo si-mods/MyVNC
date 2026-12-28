@@ -209,82 +209,80 @@ func (a *app) editView(k *colors) {
 	open := a.dialogOpen(&a.editOpen, func() { a.editForm.pass = "" })
 	isRDP := func() bool { return a.editForm.targetScheme() == viewer.SchemeRDP }
 	isComp := func() bool { return a.editForm.targetScheme() == viewer.SchemeCompanion }
+	submit := a.on(a.saveEdit)
 	dialog(k, open, a.str(title), 420, func() {
 		placeholder := a.cfg.Computers[a.editFor].Name
 		if placeholder == "" {
 			placeholder = a.editFor
 		}
-		submit := a.on(a.saveEdit)
 		ui.Watch(a.is(isRDP), func(rdp, _ bool) { a.editIsRDP = rdp })
-		ui.Text(title()).Style(s.FontSize(18), s.FontWeight(700), s.TextColor(k.text))
-		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(12)).Children(func() {
-			ui.Field(locales.ComputerName(), func() {
-				ui.TextInput(bind(a, &a.editForm.name)).Placeholder(placeholder).OnSubmit(submit).AutoFocus()
-			})
-			ui.Field(locales.Protocol(), func() {
-				selectOf(a, &a.editForm.proto, addProtocols, protocolName, nil)
-			})
-			ui.Field(locales.Server(), func() {
-				ui.TextInput(bind(a, &a.editForm.server)).Placeholder(locales.ServerPlaceholder()).OnSubmit(submit)
-			})
-			a.show(func() bool { return !isComp() && (isRDP() || authKind(a.editForm.auth) != credVNC) }, func() {
-				ui.Field(locales.Username(), func() {
-					ui.TextInput(bind(a, &a.editForm.user)).Placeholder(locales.UsernamePlaceholder())
-				})
-			})
-			ui.Field(locales.Password(), func() {
-				ui.TextInput(bind(a, &a.editForm.pass)).Password(true).OnSubmit(submit).
-					Placeholder(a.str(func() string {
-						if a.editForm.hasPass {
-							return locales.KeepPassword()
-						}
-						return ""
-					}))
-			})
-			a.show(func() bool { return !isRDP() && !isComp() }, func() {
-				ui.Field(locales.Authentication(), func() {
-					selectOf(a, &a.editForm.auth, authChoices, authName, nil)
-				})
-			})
-			a.switchRow(k, locales.RememberPassword(), &a.cfg.Remember, func() {
-				a.applyRemember()
-				if !a.cfg.Remember {
-					a.editForm.hasPass = false
-				}
-			})
-			a.show(isRDP, func() {
-				ui.Field(locales.Resolution(), func() {
-					selectOf(a, &a.editForm.res, rdpResolutions, func(v string) string {
-						switch v {
-						case resFollow:
-							return locales.FollowWindow()
-						case resCustom:
-							return locales.CustomSize()
-						}
-						return v
-					}, nil)
-				})
-				a.show(func() bool { return a.editForm.res == resCustom }, func() {
-					ui.Row().Style(s.Gap(8)).Children(func() {
-						ui.Field(locales.SizeWidth(), func() { ui.TextInput(bind(a, &a.editForm.w)) })
-						ui.Field(locales.SizeHeight(), func() { ui.TextInput(bind(a, &a.editForm.h)) })
-					})
-				})
-				ui.Field(locales.DesktopScale(), func() {
-					selectOf(a, &a.editForm.zoom, rdpScales, func(v int) string {
-						if v == 0 {
-							return locales.FollowThisPC()
-						}
-						return fmt.Sprintf("%d%%", v)
-					}, nil)
-				})
-				a.settingSwitch(k, locales.LocalScale(), locales.LocalScaleHint(), &a.editForm.local, nil)
+		ui.Field(locales.ComputerName(), func() {
+			ui.TextInput(bind(a, &a.editForm.name)).Placeholder(placeholder).OnSubmit(submit).AutoFocus()
+		})
+		ui.Field(locales.Protocol(), func() {
+			selectOf(a, &a.editForm.proto, addProtocols, protocolName, nil)
+		})
+		ui.Field(locales.Server(), func() {
+			ui.TextInput(bind(a, &a.editForm.server)).Placeholder(locales.ServerPlaceholder()).OnSubmit(submit)
+		})
+		a.show(func() bool { return !isComp() && (isRDP() || authKind(a.editForm.auth) != credVNC) }, func() {
+			ui.Field(locales.Username(), func() {
+				ui.TextInput(bind(a, &a.editForm.user)).Placeholder(locales.UsernamePlaceholder())
 			})
 		})
+		ui.Field(locales.Password(), func() {
+			ui.TextInput(bind(a, &a.editForm.pass)).Password(true).OnSubmit(submit).
+				Placeholder(a.str(func() string {
+					if a.editForm.hasPass {
+						return locales.KeepPassword()
+					}
+					return ""
+				}))
+		})
+		a.show(func() bool { return !isRDP() && !isComp() }, func() {
+			ui.Field(locales.Authentication(), func() {
+				selectOf(a, &a.editForm.auth, authChoices, authName, nil)
+			})
+		})
+		a.switchRow(k, locales.RememberPassword(), &a.cfg.Remember, func() {
+			a.applyRemember()
+			if !a.cfg.Remember {
+				a.editForm.hasPass = false
+			}
+		})
+		a.show(isRDP, func() {
+			ui.Field(locales.Resolution(), func() {
+				selectOf(a, &a.editForm.res, rdpResolutions, func(v string) string {
+					switch v {
+					case resFollow:
+						return locales.FollowWindow()
+					case resCustom:
+						return locales.CustomSize()
+					}
+					return v
+				}, nil)
+			})
+			a.show(func() bool { return a.editForm.res == resCustom }, func() {
+				ui.Row().Style(s.Gap(8)).Children(func() {
+					ui.Field(locales.SizeWidth(), func() { ui.TextInput(bind(a, &a.editForm.w)) })
+					ui.Field(locales.SizeHeight(), func() { ui.TextInput(bind(a, &a.editForm.h)) })
+				})
+			})
+			ui.Field(locales.DesktopScale(), func() {
+				selectOf(a, &a.editForm.zoom, rdpScales, func(v int) string {
+					if v == 0 {
+						return locales.FollowThisPC()
+					}
+					return fmt.Sprintf("%d%%", v)
+				}, nil)
+			})
+			a.settingSwitch(k, locales.LocalScale(), locales.LocalScaleHint(), &a.editForm.local, nil)
+		})
+	}, func() {
 		a.show(func() bool { return a.editErr != "" }, func() {
-			ui.Text(a.str(func() string { return a.editErr })).Style(s.FontSize(12.5), s.TextColor(k.danger))
+			ui.Text(a.str(func() string { return a.editErr })).Style(s.FontSize(scaled(12.5)), s.TextColor(k.danger))
 		})
-		ui.Text(locales.AppliesNextConnection()).Style(s.FontSize(12), s.TextColor(k.textFaint))
+		ui.Text(locales.AppliesNextConnection()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint))
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() {
 				a.editForm.pass = ""

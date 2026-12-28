@@ -202,7 +202,7 @@ func (a *app) computerCard(k *colors, ci cardInfo) {
 			})
 			ui.Column().Style(s.Gap(3), s.Padding(0, 4, 2, 4), s.MinWidth(0)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-					ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+					ui.Text(title).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 					more := ui.ButtonBase().Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(7),
 						s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130)).
 						Label(locales.MoreActions()).Tooltip(locales.MoreActions())
@@ -213,12 +213,12 @@ func (a *app) computerCard(k *colors, ci cardInfo) {
 					more.PopoverMenuButton(cardMenu, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
 				})
 				if title != server {
-					ui.Text(server).Style(s.FontSize(12), s.TextColor(k.textMuted), s.SingleLine(true), s.Ellipsis("…"))
+					ui.Text(server).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.SingleLine(true), s.Ellipsis("…"))
 				}
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(2, 0, 0, 0), s.MinWidth(0)).Children(func() {
 					pillBadge("", protoLabel, protoTone)
 					if ci.last != "" {
-						ui.Text(ci.last).Style(s.FontSize(11.5), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+						ui.Text(ci.last).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 					}
 				})
 			})
@@ -238,7 +238,7 @@ func (a *app) addCard(k *colors) {
 			ui.Box().Style(s.Width(44), s.Height(44), s.Radius(22), s.Align(s.Center), s.Justify(s.Center), s.Background(k.hover)).Children(func() {
 				movingIcon("plus", 22, k.textMuted, hover)
 			})
-			ui.Text(locales.AddComputer()).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.textMuted))
+			ui.Text(locales.AddComputer()).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.textMuted))
 		})
 	})
 	el.OnClick(a.on(a.openAddDialog))
@@ -423,8 +423,7 @@ func (a *app) addView(k *colors) {
 		}
 		a.openWithUser(server, user, pass)
 	})
-	dialog(k, open, locales.AddComputer(), 420, func() {
-		ui.Text(locales.AddComputer()).Style(s.FontSize(18), s.FontWeight(700), s.TextColor(k.text))
+	dialog(k, open, locales.AddComputer, 420, func() {
 		ui.Field(locales.Protocol(), func() {
 			selectOf(a, &a.proto, addProtocols, protocolName, nil)
 		})
@@ -439,7 +438,7 @@ func (a *app) addView(k *colors) {
 				})).AutoFocus()
 		})
 		a.show(func() bool { return a.addErr != "" }, func() {
-			ui.Text(a.str(func() string { return a.addErr })).Style(s.FontSize(12), s.TextColor(k.danger))
+			ui.Text(a.str(func() string { return a.addErr })).Style(s.FontSize(scaled(12)), s.TextColor(k.danger))
 		})
 		a.show(func() bool { return !hideUser() }, func() {
 			ui.Field(locales.Username(), func() {
@@ -456,8 +455,9 @@ func (a *app) addView(k *colors) {
 		})
 		ui.Column().Style(s.Gap(2)).Children(func() {
 			a.switchRow(k, locales.RememberPassword(), &a.cfg.Remember, a.applyRemember)
-			ui.Text(locales.RememberPasswordHint()).Style(s.FontSize(12), s.TextColor(k.textFaint), s.Padding(0, 2))
+			ui.Text(locales.RememberPasswordHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.Padding(0, 2))
 		})
+	}, func() {
 		ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(func() {
 			if a.importRDP != nil {
 				ui.Button(locales.ImportRDP()).OnClick(a.on(a.importRDP))

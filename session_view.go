@@ -183,22 +183,22 @@ func (a *app) connectingView(t *tab) {
 							return locales.MdpSwitching()
 						}
 						return t.step()
-					})).Style(s.FontSize(17), s.FontWeight(700), s.TextColor(k.text), s.TextAlign(s.Center))
+					})).Style(s.FontSize(scaled(17)), s.FontWeight(700), s.TextColor(k.text), s.TextAlign(s.Center))
 					ui.Text(a.str(func() string {
 						if t.mdp.isSwitching() {
 							return t.sessionName()
 						}
 						return t.target
-					})).Style(s.FontSize(13), s.TextColor(k.textMuted), s.TextAlign(s.Center))
+					})).Style(s.FontSize(scaled(13)), s.TextColor(k.textMuted), s.TextAlign(s.Center))
 					a.show(func() bool { return t.stage == stageFirstFrame && !t.mdp.isSwitching() }, func() {
-						ui.Text(locales.WaitingFirstFrameNote()).Style(s.FontSize(12.5), s.TextColor(k.textMuted), s.TextAlign(s.Center))
+						ui.Text(locales.WaitingFirstFrameNote()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.TextAlign(s.Center))
 					})
 					a.show(func() bool { return t.rc.active && t.errText != "" }, func() {
-						ui.Text(a.str(func() string { return t.errText })).Style(s.FontSize(12.5), s.TextColor(k.textMuted), s.TextAlign(s.Center))
+						ui.Text(a.str(func() string { return t.errText })).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.TextAlign(s.Center))
 					})
 					if !sh.modal {
 						ui.Button(locales.Cancel()).Style(s.Margin(6, 0, 0, 0)).OnClick(a.on(cancelConnect))
-						ui.Text(locales.EscToCancel()).Style(s.FontSize(11.5), s.TextColor(k.textFaint), s.SingleLine(true))
+						ui.Text(locales.EscToCancel()).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.SingleLine(true))
 					}
 				})
 			})
@@ -506,7 +506,7 @@ func (a *app) fullscreenPill(k *colors, t *tab) {
 
 // panelPopover shows the scrollable session panel below anchor while open.
 func (a *app) panelPopover(k *colors, anchor ui.Element, t *tab) {
-	size := ui.Current().Size()
+	size, width := ui.Current().Size(), scaled(332)
 	ui.PopoverBase(anchor, bind(a, &t.menuOpen), func(panel ui.Element) {
 		maxH := func() float32 {
 			margin := float32(titleH + 32)
@@ -515,7 +515,7 @@ func (a *app) panelPopover(k *colors, anchor ui.Element, t *tab) {
 			}
 			return min(max(size.Get().Height-margin, 180), 520)
 		}
-		panelLook(panel, k).Style(s.Width(332), s.Padding(6), s.Overflow(s.Clip))
+		panelLook(panel, k).Style(s.Width(func() float32 { return min(width(), size.Get().Width-16) }), s.Padding(6), s.Overflow(s.Clip))
 		ui.ScrollView().Style(s.MaxHeight(maxH), s.Width(s.Percent(100))).Children(func() {
 			a.panel(k, t)
 		})
@@ -628,7 +628,7 @@ func (a *app) panel(k *colors, t *tab) {
 					return ""
 				}
 				return locales.StatsMode(t.mediaMode())
-			})).Style(s.FontSize(12), s.TextColor(k.textMuted), s.Padding(4, 8, 2, 8))
+			})).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.Padding(4, 8, 2, 8))
 			a.show(live(func() bool {
 				return t.sess.IsCompanion() && t.sess.CompanionCaps()&companion.CapCoreHIDTouch != 0
 			}), func() {
@@ -650,12 +650,12 @@ func (a *app) panel(k *colors, t *tab) {
 		})
 		panelDivider(k)
 		ui.Row().Style(s.Gap(12), s.Padding(4, 8), s.Align(s.Center)).Children(func() {
-			ui.Text(locales.Scaling()).Style(s.FontSize(13.5), s.TextColor(k.text), s.Grow(1))
-			selectOf(a, &a.cfg.Scaling, viewer.Scalings, scalingName, a.saveConfig).Style(s.Width(140)).Label(locales.Scaling()).
+			ui.Text(locales.Scaling()).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text), s.Grow(1))
+			selectOf(a, &a.cfg.Scaling, viewer.Scalings, scalingName, a.saveConfig).Style(s.Width(scaled(140))).Label(locales.Scaling()).
 				Disabled(a.is(func() bool { return a.cfg.DynamicResolution }))
 		})
 		a.show(func() bool { return a.cfg.DynamicResolution }, func() {
-			ui.Text(locales.DynamicResolutionScalingNote()).Style(s.FontSize(11.5), s.TextColor(k.textMuted), s.Padding(0, 8, 4, 8))
+			ui.Text(locales.DynamicResolutionScalingNote()).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textMuted), s.Padding(0, 8, 4, 8))
 		})
 		ui.Column().Style(s.Padding(0, 6)).Children(func() {
 			a.switchRow(k, locales.DynamicResolution(), &a.cfg.DynamicResolution, func() {
@@ -665,7 +665,7 @@ func (a *app) panel(k *colors, t *tab) {
 			})
 			a.show(func() bool { return t.dynHint }, func() {
 				ui.Row().Style(s.Gap(8), s.Padding(2, 2), s.Align(s.Center)).Children(func() {
-					ui.Text(locales.DynamicResolutionRefused()).Style(s.FontSize(12.5), s.TextColor(k.warn), s.Grow(1), s.MinWidth(0))
+					ui.Text(locales.DynamicResolutionRefused()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.warn), s.Grow(1), s.MinWidth(0))
 					textButton(k, locales.Dismiss()).OnClick(a.on(func() { t.dynHint = false }))
 				})
 			})
@@ -740,7 +740,7 @@ func (a *app) panel(k *colors, t *tab) {
 			}
 			ui.Row().Style(s.Padding(4, 10, 2, 10), s.Gap(6), s.Align(s.Center)).Children(func() {
 				contentIcon("keyboard", 12, nil)
-				ui.Text(h.menu+" · "+h.fs).Style(s.FontSize(11), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Text(h.menu+" · "+h.fs).Style(s.FontSize(scaled(11)), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"))
 			})
 		})
 	})
@@ -762,7 +762,7 @@ func (a *app) panelTabs(k *colors) {
 				Role(ui.RoleTab).AccessSelected(a.is(active)).Label(name)
 			row.Children(func() {
 				tabMark(a, k, t)
-				ui.Text(name).Style(s.FontSize(13.5), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				ui.Text(name).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 				iconButton(k, "x", locales.CloseTab(name()), 24, 13).Label(a.str(func() string { return locales.CloseTab(t.sessionName()) })).
 					OnClick(a.on(func() { a.closeTab(t) }))
 			})
@@ -776,7 +776,7 @@ func (a *app) panelTabs(k *colors) {
 // first (#43).
 func (a *app) transfersView(k *colors, t *tab) {
 	panelDivider(k)
-	ui.Text(locales.Transfers()).Style(s.FontSize(12), s.FontWeight(700), s.TextColor(k.textMuted), s.Padding(2, 8))
+	ui.Text(locales.Transfers()).Style(s.FontSize(scaled(12)), s.FontWeight(700), s.TextColor(k.textMuted), s.Padding(2, 8))
 	ui.For(func() []*viewer.Transfer {
 		a.rev.Get()
 		list := slices.Clone(t.xfers.List)
@@ -802,7 +802,7 @@ func (a *app) transferRow(k *colors, t *tab, j *viewer.Transfer) {
 	ui.Column().Style(s.Gap(4), s.Padding(4, 8)).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			contentIcon(transferGlyph(j), 14, nil)
-			ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(13), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(13)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 			type buttons struct {
 				state  viewer.TransferState
 				resume bool
@@ -829,9 +829,9 @@ func (a *app) transferRow(k *colors, t *tab, j *viewer.Transfer) {
 			}
 		})
 		a.show(func() bool { return transferDetail(j) != "" }, func() {
-			ui.Text(a.str(func() string { return transferDetail(j) })).Style(s.FontSize(11.5), s.TextColor(k.textFaint))
+			ui.Text(a.str(func() string { return transferDetail(j) })).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint))
 		})
-		ui.Text(a.str(func() string { return transferState(j) })).Style(s.FontSize(11.5), s.TextColor(func() s.Color {
+		ui.Text(a.str(func() string { return transferState(j) })).Style(s.FontSize(scaled(11.5)), s.TextColor(func() s.Color {
 			a.rev.Get()
 			switch j.State {
 			case viewer.TransferFailed:
@@ -843,7 +843,7 @@ func (a *app) transferRow(k *colors, t *tab, j *viewer.Transfer) {
 		}))
 		keyed(a, func() string { return strings.Join(transferNotes(j), "\n") }, func(string) {
 			for _, n := range transferNotes(j) {
-				ui.Text(n).Style(s.FontSize(11.5), s.TextColor(k.textMuted))
+				ui.Text(n).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textMuted))
 			}
 		})
 	})
@@ -908,15 +908,15 @@ func (a *app) transferChip(t *tab, j *viewer.Transfer) {
 					ink := s.Hex("#93c8ff")
 					drawIcon(glyph, 13, iconColor{ink: ink, body: iconBody(ink, true)}, nil)
 				})
-				ui.Text(a.str(func() string { return transferDirectionLabel(j) })).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(s.RGBA(255, 255, 255, 0.72)), s.SingleLine(true), s.NoShrink(true))
-				ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(s.RGBA(255, 255, 255, 0.96)),
+				ui.Text(a.str(func() string { return transferDirectionLabel(j) })).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.RGBA(255, 255, 255, 0.72)), s.SingleLine(true), s.NoShrink(true))
+				ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(12)), s.FontWeight(500), s.TextColor(s.RGBA(255, 255, 255, 0.96)),
 					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 				ui.Text(a.str(func() string {
 					if p := j.Progress(); p >= 0 && j.State == viewer.TransferRunning {
 						return strconv.Itoa(int(p*100)) + "%"
 					}
 					return ""
-				})).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(s.Hex("#93c8ff")), s.SingleLine(true), s.NoShrink(true))
+				})).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.Hex("#93c8ff")), s.SingleLine(true), s.NoShrink(true))
 			})
 			keyed(a, func() badgeTone {
 				switch j.State {
@@ -1222,19 +1222,19 @@ func (a *app) statsView(t *tab) {
 		}, func(h hudText) {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(h.dot), s.NoShrink(true))
-				ui.Text(h.primary).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(s.RGBA(255, 255, 255, 0.96)), s.Grow(1), s.MinWidth(0))
+				ui.Text(h.primary).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.RGBA(255, 255, 255, 0.96)), s.Grow(1), s.MinWidth(0))
 			})
 			ui.Box().Style(s.Height(1), s.Background(s.RGBA(255, 255, 255, 0.09)))
-			ui.Text(h.secondary).Style(s.FontSize(10.5), s.TextColor(s.RGBA(255, 255, 255, 0.74)))
+			ui.Text(h.secondary).Style(s.FontSize(scaled(10.5)), s.TextColor(s.RGBA(255, 255, 255, 0.74)))
 			if h.stream != "" {
-				ui.Text(h.stream).Style(s.FontSize(10.5), s.TextColor(s.RGBA(255, 255, 255, 0.64)))
+				ui.Text(h.stream).Style(s.FontSize(scaled(10.5)), s.TextColor(s.RGBA(255, 255, 255, 0.64)))
 			}
 			if h.extra != "" {
-				ui.Text(h.extra).Style(s.FontSize(10), s.TextColor(s.RGBA(255, 255, 255, 0.56)))
+				ui.Text(h.extra).Style(s.FontSize(scaled(10)), s.TextColor(s.RGBA(255, 255, 255, 0.56)))
 			}
 			// Decoder-limited throttle notice highlighted calmly in amber.
 			if h.warn != "" {
-				ui.Text(h.warn).Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(s.Hex("#fcd34d")))
+				ui.Text(h.warn).Style(s.FontSize(scaled(10.5)), s.FontWeight(600), s.TextColor(s.Hex("#fcd34d")))
 			}
 		})
 	})

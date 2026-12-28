@@ -519,7 +519,7 @@ func (a *app) hiddenDesktopView(k *colors) {
 				return p
 			}
 			return "••••••••"
-		})).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
+		})).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
 		ui.Button(a.str(func() string {
 			if a.hd.showPass {
 				return locales.Hide()

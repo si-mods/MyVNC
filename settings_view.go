@@ -108,17 +108,19 @@ func (a *app) closeSettings() {
 func (a *app) settingsView() {
 	k := colorsOf()
 	size := ui.Current().Size()
-	narrow := func() bool { return size.Get().Width < 640 }
+	// Larger text takes the sidebar's titles away sooner.
+	least := scaled(640)
+	narrow := func() bool { return size.Get().Width < least() }
 	pages := a.settingsPages()
 	a.page(k, func() {
 		iconButton(k, "chevron-left", locales.Back(), 30, 18).Tooltip(locales.Back()).OnClick(a.on(a.closeSettings))
 		contentIcon("settings", 18, nil)
-		ui.Text(locales.Settings()).Style(s.FontSize(14), s.FontWeight(700), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		ui.Text(locales.Settings()).Style(s.FontSize(scaled(14)), s.FontWeight(700), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		// Escape leaves, after the overlays over the page take theirs.
 		ui.Shortcut(0, ui.KeyEscape, a.on(a.closeSettings))
 	}, func() {
 		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Gap(8), s.Padding(0, 8, 8, 8), s.Align(s.Stretch)).Children(func() {
-			side := ui.Column().Style(s.NoShrink(true), s.Padding(8), s.Gap(2), s.Width(200), s.When(narrow, s.Width(52), s.Padding(6)))
+			side := ui.Column().Style(s.NoShrink(true), s.Padding(8), s.Gap(2), s.Width(scaled(200)), s.When(narrow, s.Width(52), s.Padding(6)))
 			card(side, k).Children(func() {
 				for _, p := range pages {
 					a.sidebarItem(k, p, narrow)
@@ -129,7 +131,7 @@ func (a *app) settingsView() {
 					keyed(a, func() string { return a.settingsPage }, func(id string) {
 						for _, p := range pages {
 							if p.id == id {
-								ui.Text(p.title).Style(s.FontSize(17), s.FontWeight(700), s.TextColor(k.text), s.Padding(0, 0, 2, 4))
+								ui.Text(p.title).Style(s.FontSize(scaled(17)), s.FontWeight(700), s.TextColor(k.text), s.Padding(0, 0, 2, 4))
 								p.build(k)
 							}
 						}
@@ -149,7 +151,7 @@ type settingsPage struct {
 // sidebarItem is a keyboard-accessible page chip in the settings sidebar.
 func (a *app) sidebarItem(k *colors, p settingsPage, narrow func() bool) {
 	active := func() bool { return a.settingsPage == p.id }
-	e := ui.ButtonBase().Key(p.id).Style(s.Direction(s.Horizontal), s.Height(34), s.Padding(0, 12, 0, 10), s.Gap(9), s.Align(s.Center), s.Justify(s.Start),
+	e := ui.ButtonBase().Key(p.id).Style(s.Direction(s.Horizontal), s.MinHeight(34), s.Padding(0, 12, 0, 10), s.Gap(9), s.Align(s.Center), s.Justify(s.Start),
 		s.Radius(17), s.Cursor(s.CursorPointer), buttonStates(k),
 		s.When(narrow, s.Padding(0), s.Justify(s.Center)),
 		a.when(active, s.Background(k.tabActive), s.Hover(s.Background(k.tabActive)), s.FocusVisible(s.Background(k.tabActive)), s.Pressed(s.Background(k.tabActive)),
@@ -167,7 +169,7 @@ func (a *app) sidebarItem(k *colors, p settingsPage, narrow func() bool) {
 	e.Children(func() {
 		contentIcon(p.glyph, 16, hover)
 		ui.Show(func() bool { return !narrow() }, func() {
-			ui.Text(p.title).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(p.title).Style(s.FontSize(scaled(13.5)), s.FontWeight(500), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
 		})
 	})
 }
@@ -187,9 +189,9 @@ func settingRowState[H ui.StringValue](k *colors, label string, hint H, disabled
 	}
 	row.Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text))
+			ui.Text(label).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text))
 			if !unset(hint) {
-				ui.Text(hint).Style(s.FontSize(12), s.TextColor(k.textFaint), s.LineHeight(1.3))
+				ui.Text(hint).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.LineHeight(1.3))
 			}
 		})
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(control)
@@ -200,7 +202,7 @@ func settingRowState[H ui.StringValue](k *colors, label string, hint H, disabled
 func settingNote(k *colors, text string) {
 	card(ui.Row().Style(s.Gap(10), s.Padding(11, 14), s.Align(s.Start)), k).Children(func() {
 		contentIcon("info", 16, nil)
-		ui.Text(text).Style(s.FontSize(12.5), s.TextColor(k.textMuted), s.LineHeight(1.35), s.Grow(1), s.MinWidth(0))
+		ui.Text(text).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.LineHeight(1.35), s.Grow(1), s.MinWidth(0))
 	})
 }
 
@@ -211,7 +213,7 @@ func settingAction(k *colors, glyph, label string, act func()) {
 	hover := hoverOf(row)
 	row.Children(func() {
 		contentIcon(glyph, 16, hover)
-		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
+		ui.Text(label).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 		ui.Icon(icon("chevron-right")).Style(s.Width(15), s.Height(15), s.TextColor(k.iconMuted), s.NoShrink(true))
 	})
 	row.OnClick(act)
@@ -227,9 +229,9 @@ func settingStackState[L ui.StringValue](k *colors, label L, hint string, disabl
 	}
 	col.Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-			ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+			ui.Text(label).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 			if hint != "" {
-				ui.Text(hint).Style(s.FontSize(11.5), s.TextColor(k.textFaint), s.SingleLine(true))
+				ui.Text(hint).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.SingleLine(true))
 			}
 		})
 		control()
@@ -250,9 +252,9 @@ func (a *app) settingSwitch(k *colors, label, hint string, v *bool, changed func
 	row := card(ui.Row().Style(s.Gap(16), s.Align(s.Center), s.Padding(11, 14), s.Cursor(s.CursorPointer)), k)
 	row.Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text))
+			ui.Text(label).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text))
 			if hint != "" {
-				ui.Text(hint).Style(s.FontSize(12), s.TextColor(k.textFaint), s.LineHeight(1.3))
+				ui.Text(hint).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.LineHeight(1.3))
 			}
 		})
 		ui.Switch(on, "").Label(label).OnChange(flipped)
@@ -292,8 +294,8 @@ func selectOf[T comparable](a *app, value *T, values []T, label func(T) string, 
 		}
 		a.bump()
 	})
-	size := ui.Current().Size()
-	return ui.Select(shown, labels).Style(s.Width(func() float32 { return min(200, max(size.Get().Width-280, 120)) }))
+	size, width := ui.Current().Size(), scaled(200)
+	return ui.Select(shown, labels).Style(s.Width(func() float32 { return min(width(), max(size.Get().Width-280, 120)) }))
 }
 
 // Outcome-first video presets mapped cleanly onto viewer.Config without extra
@@ -388,8 +390,8 @@ func presetOptionCard(k *colors, title, desc string, selected func() bool, onSel
 				})
 			})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(title).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.text))
-			ui.Text(desc).Style(s.FontSize(11.5), s.TextColor(k.textMuted), s.LineHeight(1.28))
+			ui.Text(title).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text))
+			ui.Text(desc).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textMuted), s.LineHeight(1.28))
 		})
 	})
 	el.OnClick(onSelect)
@@ -440,11 +442,11 @@ func (a *app) settingsPages() []settingsPage {
 			}), liveSession())
 		card(ui.Column().Style(s.Gap(8), s.Padding(11, 14)), k).Children(func() {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-				ui.Text(locales.Profile()).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+				ui.Text(locales.Profile()).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 				ui.Show(custom, func() {
 					pillBadge("", locales.ProfileCustom(), toneAccent)
 				})
-				ui.Text(locales.AppliesNextConnection()).Style(s.FontSize(11.5), s.TextColor(k.textFaint), s.SingleLine(true))
+				ui.Text(locales.AppliesNextConnection()).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.SingleLine(true))
 			})
 			presets := []struct {
 				id          videoPreset
@@ -462,29 +464,28 @@ func (a *app) settingsPages() []settingsPage {
 				}))
 			}
 			size := ui.Current().Size()
-			ui.DynamicOn(func() bool { return size.Get().Width < 640 }, func(narrow bool) {
+			least := scaled(640)
+			ui.DynamicOn(func() bool { return size.Get().Width < least() }, func(narrow bool) {
+				inRow := 2
 				if narrow {
-					for i := range presets {
-						option(i)
-					}
-					return
+					inRow = 1
 				}
-				for i := 0; i < len(presets); i += 2 {
+				for i := 0; i < len(presets); i += inRow {
 					ui.Row().Key(i).Style(s.Gap(8), s.Align(s.Stretch)).Children(func() {
-						for j := i; j < min(i+2, len(presets)); j++ {
+						for j := i; j < min(i+inRow, len(presets)); j++ {
 							option(j)
 						}
 					})
 				}
 			})
 			ui.Show(custom, func() {
-				ui.Text(locales.PresetCustomDesc()).Style(s.FontSize(12), s.TextColor(k.textMuted), s.Padding(2, 2, 0, 2))
+				ui.Text(locales.PresetCustomDesc()).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.Padding(2, 2, 0, 2))
 			})
 		})
 		settingStackState(k, locales.VideoMode(), locales.AppliesNextConnection(), nil, func() {
 			ui.Segmented(bind(a, &a.videoMode), locales.ModeWebRTC(), locales.ModeDirect(), locales.ModeLegacy()).Label(locales.VideoMode())
 			a.show(func() bool { return a.videoMode == 2 }, func() {
-				ui.Text(locales.LegacyBandwidthWarning()).Style(s.FontSize(12.5), s.TextColor(k.warn))
+				ui.Text(locales.LegacyBandwidthWarning()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.warn))
 			})
 		})
 		settingStackState(k, locales.Orientation(), locales.AppliesImmediately(), nil, func() {
@@ -533,7 +534,7 @@ func (a *app) settingsPages() []settingsPage {
 				})
 			})
 			a.show(func() bool { return !a.videoAdvanced }, func() {
-				ui.Text(locales.AdvancedVideoHint()).Style(s.FontSize(12), s.TextColor(k.textFaint), s.Padding(0, 0, 0, 22))
+				ui.Text(locales.AdvancedVideoHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.Padding(0, 0, 0, 22))
 			})
 		})
 	}}
@@ -640,7 +641,7 @@ func (a *app) credentialRow(k *colors, r credRow) {
 	card(ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Padding(11, 14)), k).Children(func() {
 		contentIcon("lock", 16, nil)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(r.server).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(r.server).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
 			user := r.user
 			if user == "" {
 				user = locales.NoUsername()
@@ -649,7 +650,7 @@ func (a *app) credentialRow(k *colors, r credRow) {
 			if r.hasPass {
 				pass = locales.PasswordSaved()
 			}
-			ui.Text(user+" · "+pass).Style(s.FontSize(12), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"))
+			ui.Text(user+" · "+pass).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"))
 		})
 		ui.Button(locales.Edit()).OnClick(a.on(func() { a.editCredential(r) }))
 		ui.Button(locales.Forget()).OnClick(a.on(func() {

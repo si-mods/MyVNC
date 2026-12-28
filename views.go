@@ -296,16 +296,16 @@ func (a *app) toastViewport(k *colors) {
 		viewport.Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
 			s.Padding(16), s.Align(s.Center), s.Gap(8)).PassThrough(true)
 	}, func(toast ui.ToastParts) {
-		panelLook(toast.Root, k).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(10, 14), s.Radius(12), s.MaxWidth(480),
+		panelLook(toast.Root, k).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(10, 14), s.Radius(12), s.MaxWidth(scaled(480)),
 			ui.Animate(&ui.Transition{Colors: true, Opacity: true, Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}}),
 			s.Enter(s.Y(12), s.Opacity(0)),
 			s.Exit(s.Y(8), s.Opacity(0)))
-		ui.Text(toast.Title).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+		ui.Text(toast.Title).Style(s.FontSize(scaled(13)), s.FontWeight(500), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 		if toast.Action != "" {
 			toast.ActionButton().Label(toast.Action).Style(s.Padding(4, 10), s.Radius(8), s.NoShrink(true), s.Cursor(s.CursorPointer),
 				s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)), s.Pressed(s.Background(k.pressed)), colorsAnim(130)).
 				Children(func() {
-					ui.Text(toast.Action).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
+					ui.Text(toast.Action).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
 				})
 		}
 		toast.CloseButton().Label(locales.Dismiss()).Style(s.Width(24), s.Height(24), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
@@ -348,9 +348,9 @@ func (a *app) appTitle(k *colors) {
 		if b := appIcon(); b != nil {
 			ui.Image(b).Style(s.Width(22), s.Height(22))
 		}
-		ui.Text(appName).Style(s.FontSize(14), s.FontWeight(700), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true))
+		ui.Text(appName).Style(s.FontSize(scaled(14)), s.FontWeight(700), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true))
 		a.show(func() bool { return a.version != "" }, func() {
-			ui.Text(a.str(func() string { return "v" + a.version })).Style(s.FontSize(12), s.TextColor(k.textFaint), s.SingleLine(true))
+			ui.Text(a.str(func() string { return "v" + a.version })).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.SingleLine(true))
 		})
 	})
 }
@@ -395,14 +395,14 @@ const tabMinW, tabMaxW = 110, 220
 func (a *app) tabChip(k *colors, t *tab, w func() float32, beside bool) {
 	active := func() bool { return t == a.active }
 	name := a.str(t.sessionName)
-	e := ui.Row().Style(s.Width(w), s.Height(30), s.NoShrink(true), s.Padding(0, 4, 0, 10), s.Gap(7), s.Align(s.Center), s.Radius(9),
+	e := ui.Row().Style(s.Width(w), s.MinHeight(30), s.NoShrink(true), s.Padding(0, 4, 0, 10), s.Gap(7), s.Align(s.Center), s.Radius(9),
 		s.Cursor(s.CursorPointer), s.Hover(s.Background(k.hover)), colorsAnim(160),
 		a.when(active, s.Background(k.tabActive), s.Hover(s.Background(k.tabActive)), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}))).
 		Role(ui.RoleTab).AccessSelected(a.is(active)).Label(name)
 	barTip(e, name, beside, true)
 	e.Children(func() {
 		tabMark(a, k, t)
-		ui.Text(name).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+		ui.Text(name).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 		iconButton(k, "x", locales.CloseTab(name()), 22, 13).Label(a.str(func() string { return locales.CloseTab(t.sessionName()) })).
 			OnClick(a.on(func() { a.closeTab(t) }))
 	})
@@ -486,16 +486,24 @@ func (a *app) tabKeys() {
 	})
 }
 
-// dialog shows a dialog of the app's look while open is true; clicking
-// outside it or pressing Escape closes it.
-func dialog[L ui.StringValue](k *colors, open *ui.Signal[bool], label L, width float32, fn func()) {
+// dialog shows a dialog of the app's look while open is true, headed by
+// title; clicking outside it or pressing Escape closes it. body scrolls
+// where the window has no room for all of it, and foot, as the buttons,
+// stays below it.
+func dialog(k *colors, open *ui.Signal[bool], title func() string, width float32, body, foot func()) {
 	ui.DialogBase(open, func(back, panel ui.Element) {
 		back.Style(s.Background(k.backdrop))
 		size := ui.Current().Size()
-		panelLook(panel, k).Label(label).Style(
-			s.Width(func() float32 { return min(width, size.Get().Width-32) }),
+		width := scaled(width)
+		panelLook(panel, k).Label(title).Style(
+			s.Width(func() float32 { return min(width(), size.Get().Width-32) }),
 			s.MaxHeight(func() float32 { return size.Get().Height - 32 }),
-			s.Padding(20), s.Gap(14))
-		fn()
+			s.Padding(20, 0), s.Gap(14))
+		// The body reaches the panel's sides, so that it does not cut the
+		// focus rings of what is in it.
+		sides := s.Padding(0, 20)
+		ui.Text(title()).Style(s.FontSize(scaled(18)), s.FontWeight(700), s.TextColor(k.text), sides)
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(12), sides).Children(body)
+		ui.Column().Style(s.NoShrink(true), s.Gap(14), sides).Children(foot)
 	})
 }

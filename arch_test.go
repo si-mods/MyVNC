@@ -170,6 +170,30 @@ func TestArchNoDirectRunOnMain(t *testing.T) {
 	})
 }
 
+// TestArchScaledFontSizes ensures the app's own texts follow the desktop's
+// text size (scaled), as the stock widgets do.
+func TestArchScaledFontSizes(t *testing.T) {
+	walkProdGo(t, func(dir, rel string, f *ast.File) {
+		if dir != "." {
+			return
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 1 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "FontSize" {
+				return true
+			}
+			if lit, ok := call.Args[0].(*ast.BasicLit); ok {
+				t.Errorf("%s: FontSize(%s) ignores the desktop's text size; use FontSize(scaled(%s))", rel, lit.Value, lit.Value)
+			}
+			return true
+		})
+	})
+}
+
 // TestArchConfigParamsSSOT ensures viewer.Config option tables stay in sync with viewer/params.
 func TestArchConfigParamsSSOT(t *testing.T) {
 	for _, enc := range viewer.Encodings() {
