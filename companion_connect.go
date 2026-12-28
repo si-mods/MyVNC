@@ -211,6 +211,9 @@ func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr st
 				if t.mdpSwitching { // back to the connection the user came from
 					t.mdpSwitching, t.mdpOfferDismiss = false, true
 				}
+				if outcome == companionOutcomeFallbackARD {
+					t.mdpUpgradedAddr = ""
+				}
 			})
 		}
 		switch outcome {

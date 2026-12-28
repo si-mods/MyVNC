@@ -422,7 +422,7 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 		a.connectCompanion(t, target, server, target.Addr(), nil, false, again)
 		return
 	}
-	if again && target.ExplicitScheme && t.mdpUpgradedAddr != "" {
+	if again && target.ExplicitScheme && t.mdpUpgradedAddr != "" && a.cfg.EffectiveCompanionMode() != "off" {
 		a.connectCompanion(t, target, server, t.mdpUpgradedAddr, nil, true, true)
 		return
 	}
