@@ -144,7 +144,16 @@ func (a *app) connectingView(t *tab) {
 	}))
 	width := func(w float32) func() float32 { return func() float32 { return min(w, size.Get().Width-32) } }
 	slow := ui.NewSignal(false)
-	ui.OnCleanup(c.After(max(slowConnect-time.Since(t.since), 0), func() { slow.Set(true) }))
+	ui.Watch(a.is(t.waiting), func(waiting, was bool) {
+		slow.Set(false)
+		if waiting {
+			return // for the user, not for the computer
+		}
+		if was {
+			t.since = time.Now()
+		}
+		ui.OnCleanup(c.After(max(slowConnect-time.Since(t.since), 0), func() { slow.Set(true) }))
+	})
 	a.page(k, func() { a.tabsBar(k, false) }, func() {
 		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(0, 16, titleH, 16)).Children(func() {
 			type shown struct{ reconnect, modal bool }
@@ -330,6 +339,8 @@ func (a *app) sessionView(t *tab) {
 			ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Background(black)).Children(func() {
 				a.show(func() bool { return t.sess != nil }, func() { // nil: the title bar's panel disconnected
 					a.screenView(t)
+					// Pressing what is over the screen leaves the focus with it, for
+					// typing (KeepFocus).
 					a.show(func() bool { return t.hpNote != "" }, func() {
 						top := float32(8)
 						if full {
@@ -337,7 +348,7 @@ func (a *app) sessionView(t *tab) {
 						}
 						var el ui.Element
 						ui.Box().Style(s.Position(s.Absolute), s.Top(top), s.Left(16), s.Width(func() float32 { return max(size.Get().Width-32, 0) })).
-							Ref(&el).Draw(trackRect(&el, &a.hpBannerRect, func() { c.Post(a.bump) })).Children(func() { // the stats move below it
+							Ref(&el).KeepFocus().Draw(trackRect(&el, &a.hpBannerRect, func() { c.Post(a.bump) })).Children(func() { // the stats move below it
 							banner(k, k.warn, a.str(func() string { return t.hpNote }), locales.Dismiss(), a.on(func() { t.hpNote = "" }))
 						})
 					})
@@ -348,7 +359,7 @@ func (a *app) sessionView(t *tab) {
 						}
 						var el ui.Element
 						ui.Box().Style(s.Position(s.Absolute), s.Top(top), s.Left(16), s.Width(func() float32 { return max(size.Get().Width-32, 0) })).
-							Ref(&el).Draw(trackRect(&el, &a.hpBannerRect, func() { c.Post(a.bump) })).Children(func() {
+							Ref(&el).KeepFocus().Draw(trackRect(&el, &a.hpBannerRect, func() { c.Post(a.bump) })).Children(func() {
 							banner(k, k.warn, a.str(func() string { return t.ardConflictNote }), locales.Dismiss(), a.on(func() { t.ardConflictNote = "" }))
 						})
 					})
@@ -361,7 +372,7 @@ func (a *app) sessionView(t *tab) {
 						}
 						var el ui.Element
 						ui.Box().Style(s.Position(s.Absolute), s.Top(top), s.Left(16), s.Width(func() float32 { return min(max(size.Get().Width-32, 0), 560) })).
-							Ref(&el).Draw(trackRect(&el, &a.hpBannerRect, func() { c.Post(a.bump) })).Children(func() {
+							Ref(&el).KeepFocus().Draw(trackRect(&el, &a.hpBannerRect, func() { c.Post(a.bump) })).Children(func() {
 							calmNoticeCard(
 								toneAccent,
 								"monitor-play",
@@ -484,7 +495,7 @@ func (a *app) fullscreenPill(k *colors, t *tab) {
 		s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.12)), s.Opacity(0.74),
 		s.When(active, s.BorderColor(s.RGBA(255, 255, 255, 0.22)), s.Opacity(1)), fade).
 		Tooltip(tipWithShortcut(locales.SessionMenu(), a.shortcutHint("M"))).
-		Ref(&pill)
+		Ref(&pill).KeepFocus()
 	pill.Draw(trackRect(&pill, &a.pillRect, nil))
 	pill.OnHover(func(in bool) { hover.Set(in) })
 	ui.Watch(active, func(on, _ bool) {

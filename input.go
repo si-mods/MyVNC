@@ -177,9 +177,8 @@ func (t *tab) swallow(ev ptrEvent) bool {
 		t.swallowed |= bit
 		return true
 	case ptrUp:
-		bit := pointerMask[ev.Button]
-		took := t.swallowed&bit != 0
-		t.swallowed &^= bit
+		took := t.swallowed&pointerMask[ev.Button] != 0
+		t.swallowed = 0 // MyGo tells of the first release only, of buttons held together
 		return took
 	}
 	return t.swallowed != 0

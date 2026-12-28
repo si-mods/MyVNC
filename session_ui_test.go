@@ -172,8 +172,8 @@ func TestMenuClosingPressStaysHere(t *testing.T) {
 	}
 }
 
-// A press taken for the menu ends with its own button, whatever else
-// happens before.
+// A press taken for the menu ends with the first release, the only one MyGo
+// tells of.
 func TestSwallowedPress(t *testing.T) {
 	tb := &tab{menuShut: true}
 	down := func(b int) ptrEvent { return ptrEvent{Kind: ptrDown, Button: b} }
@@ -182,7 +182,7 @@ func TestSwallowedPress(t *testing.T) {
 		t.Fatal("the press went on")
 	}
 	tb.menuShut = false
-	if !tb.swallow(ptrEvent{Kind: ptrMove}) || !tb.swallow(down(1)) || !tb.swallow(up(1)) || !tb.swallow(ptrEvent{Kind: ptrUp, Canceled: true}) {
+	if !tb.swallow(ptrEvent{Kind: ptrMove}) || !tb.swallow(down(1)) || !tb.swallow(ptrEvent{Kind: ptrUp, Button: 1, Canceled: true}) {
 		t.Error("part of the press went on")
 	}
 	if tb.swallow(ptrEvent{Kind: ptrMove}) || tb.swallow(down(0)) || tb.swallow(up(0)) {
@@ -542,5 +542,89 @@ func TestStatsBelowConflictNote(t *testing.T) {
 	a.hpBannerRect = ui.Rect{H: 40}
 	if got := a.statsTopOffset(tb); got < 8+40 {
 		t.Errorf("the statistics start at %v, over the banner", got)
+	}
+}
+
+// Clicks on what shows over the remote screen leave the typing with it.
+func TestClicksOverTheScreenKeepTyping(t *testing.T) {
+	w := watchServer(t)
+	a := tabsApp(t)
+	a.open(w.server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+	next := 'a'
+	typed := func(when string) {
+		t.Helper()
+		key := string(next)
+		next++
+		a.tt.Frame()
+		a.tt.Type(key)
+		a.flush()
+		for range 100 {
+			if w.key("+" + key) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Errorf("%s: the key did not arrive", when)
+		a.tt.ClickAt(ui.Point{X: 60, Y: 400}) // give the focus back
+	}
+	typed("at first")
+	a.notify("hello toast")
+	a.tt.Advance(time.Second)
+	a.click("hello toast")
+	typed("after a click on a toast's text")
+	a.click("Dismiss")
+	typed("after closing a toast")
+	a.tt.Advance(time.Second)
+	a.active.hpNote = "fell back"
+	a.tt.Frame()
+	note, _ := a.tt.Find("fell back")
+	a.tt.ClickAt(note.Center())
+	typed("after a click on the High Performance note")
+	a.click("Dismiss")
+	typed("after closing the High Performance note")
+	a.active.ardConflictNote = "in use"
+	a.tt.Frame()
+	a.click("Dismiss")
+	typed("after closing the conflict note")
+	a.active.mdp.offer.addr = "mac.local:5910"
+	a.tt.Frame()
+	a.click("Not now")
+	typed("after putting off the upgrade")
+	a.cfg.FullScreen = true
+	a.tt.Frame()
+	a.tt.Frame()
+	at := a.pillRect.Center()
+	a.tt.Press(at, 0)
+	a.tt.MoveTo(ui.Point{X: at.X + 60, Y: at.Y})
+	a.tt.Release(ui.Point{X: at.X + 60, Y: at.Y})
+	if a.active.menuOpen {
+		t.Fatal("the drag opened the menu")
+	}
+	typed("after dragging the full screen handle")
+}
+
+// Two buttons held as the menu closes: MyGo tells of the first release only,
+// and the remote computer gets the clicks after it.
+func TestMenuClosingChord(t *testing.T) {
+	for _, first := range []int{0, 1} {
+		w := watchServer(t)
+		a := tabsApp(t)
+		a.open(w.server)
+		a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+		a.click("Session menu")
+		at := ui.Point{X: 60, Y: 400}
+		a.tt.PressButton(at, 0, 1)
+		a.flush()
+		a.tt.PressButton(at, 1, 1)
+		a.tt.ReleaseButton(at, first)
+		a.tt.ReleaseButton(at, 1-first)
+		a.flush()
+		if a.active.menuOpen || a.active.swallowed != 0 || a.active.buttons != 0 {
+			t.Errorf("first %d: menu %v, swallowed %b, held %b", first, a.active.menuOpen, a.active.swallowed, a.active.buttons)
+		}
+		if w.has(func() bool { return slices.ContainsFunc(w.masks, func(m uint16) bool { return m != 0 }) }) {
+			t.Error("the chord reached the remote computer")
+		}
 	}
 }

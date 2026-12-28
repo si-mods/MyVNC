@@ -323,7 +323,8 @@ func (a *app) toastViewport(k *colors) {
 	}, func(toast ui.ToastParts) {
 		// The whole toast takes the pointer, not its buttons alone: a click on
 		// its text stays off what is under it, and resting there holds it.
-		toast.Root.OnPointer(func(ui.PointerEvent) {})
+		// Typing stays where it was, as with the remote screen.
+		toast.Root.KeepFocus().OnPointer(func(ui.PointerEvent) {})
 		box, root := &ui.Rect{}, toast.Root
 		a.toastRects = append(a.toastRects, box)
 		ui.OnCleanup(func() { a.toastRects = slices.DeleteFunc(a.toastRects, func(r *ui.Rect) bool { return r == box }) })
