@@ -8,7 +8,7 @@ require (
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.9.1
 	github.com/modelcontextprotocol/go-sdk v1.8.0
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.50.0
 )
 
 require (
@@ -31,4 +31,4 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 )
 
-replace github.com/egoist/mygo => github.com/si-mods/mygo v0.10.2-0.20261218171614-1187ebe10e55
+replace github.com/egoist/mygo => github.com/si-mods/mygo v0.10.2-0.20261225084904-35f36400bb40
