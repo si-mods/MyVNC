@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -130,7 +131,7 @@ func TestSettingsUpdatesWithoutPlugin(t *testing.T) {
 }
 
 // The TigerVNC page holds the import and export the title bar used to:
-// each applies the settings, which leaves them, then runs the file dialog.
+// each runs its file dialog over the settings, which stay open.
 func TestSettingsTigerVNC(t *testing.T) {
 	a := newTestApp(t)
 	var calls []string
@@ -158,11 +159,52 @@ func TestSettingsTigerVNC(t *testing.T) {
 			t.Fatal(err)
 		}
 		a.tt.Frame()
-		if a.settingsOpen {
-			t.Errorf("%q left the settings open", step)
+		if !a.settingsOpen {
+			t.Errorf("%q left the settings", step)
 		}
+		a.closeSettings()
+		a.tt.Frame()
 	}
 	if want := []string{"import", "export"}; !slices.Equal(calls, want) {
 		t.Errorf("calls %q, want %q", calls, want)
+	}
+}
+
+// Importing with the settings open shows the file's values in them, says
+// what it did and offers to connect; a file that does not read says why.
+func TestImportTigerReportsItsResult(t *testing.T) {
+	a := newTestApp(t)
+	path := filepath.Join(a.dir, "studio.tigervnc")
+	a.click("Settings", "TigerVNC files")
+	a.importTiger(path)
+	a.tt.Frame()
+	if !strings.Contains(strings.Join(a.tt.Texts(), "|"), "Could not import the file: ") {
+		t.Fatalf("texts %q", a.tt.Texts())
+	}
+	var b strings.Builder
+	from := a.cfg
+	from.Quality = 3
+	if err := tigerParams(&from).Save(&b, "127.0.0.1::1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.importTiger(path)
+	a.tt.Frame()
+	if !a.settingsOpen || a.cfg.Quality != 3 || a.quality != 3 || !slices.Contains(a.cfg.Servers, "127.0.0.1::1") {
+		t.Fatalf("open %v, quality %d and %v, servers %q", a.settingsOpen, a.cfg.Quality, a.quality, a.cfg.Servers)
+	}
+	if !a.tt.HasText("Imported studio.tigervnc") {
+		t.Fatalf("texts %q", a.tt.Texts())
+	}
+	a.click("Connect")
+	if a.settingsOpen || a.active == nil || a.active.target != "127.0.0.1::1" {
+		t.Errorf("Connect: settings open %v, tab %+v", a.settingsOpen, a.active)
+	}
+	a.exported(filepath.Join(a.dir, "out.tigervnc"), nil)
+	a.tt.Frame()
+	if !a.tt.HasText("Exported out.tigervnc") {
+		t.Errorf("texts %q", a.tt.Texts())
 	}
 }

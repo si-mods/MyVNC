@@ -9,10 +9,14 @@ package main
 import (
 	"encoding/json"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/locales"
 	"github.com/si-mods/MyVNC/viewer"
 )
 
@@ -106,20 +110,21 @@ func (a *app) loadCredential(addr string, kind credKind) (credential, bool) {
 // saveCredential keeps c for addr and kind, replacing what was there. A
 // VNC record keeps no account name: the type does not use one, and
 // keeping one would pre-fill an ARD login with it later.
-func (a *app) saveCredential(addr string, kind credKind, c credential) {
+func (a *app) saveCredential(addr string, kind credKind, c credential) error {
 	if a.secrets == nil || c.Pass == "" {
-		return
+		return nil
 	}
 	if kind == credVNC {
 		c.User = ""
 	}
 	b, err := json.Marshal(c)
 	if err != nil {
-		return
+		return err
 	}
-	if err := a.secrets.Set(secretKey(addr, kind), b); err != nil {
+	if err = a.secrets.Set(secretKey(addr, kind), b); err != nil {
 		a.log.Error("saving a credential", "addr", addr, "err", err)
 	}
+	return err
 }
 
 // forgetCredential removes the record of addr and kind, if any.
@@ -139,11 +144,40 @@ func (a *app) forgetAllCredentials(addr string) {
 	a.forgetCredential(addr, credCompanion)
 }
 
+// credRecord names one record of the store.
+type credRecord struct {
+	addr string
+	kind credKind
+}
+
+// credRecords are the records server can have: every kind at its address,
+// and the pairing code of the Mac Companion beside a VNC or ARD server.
+func (a *app) credRecords(server string) []credRecord {
+	t, err := viewer.ParseURL(server)
+	if err != nil {
+		return nil
+	}
+	recs := []credRecord{{t.Addr(), credAccount}, {t.Addr(), credVNC}, {t.Addr(), credCompanion}}
+	if t.Scheme != viewer.SchemeCompanion && t.Scheme != viewer.SchemeRDP {
+		recs = append(recs, credRecord{net.JoinHostPort(t.Host, strconv.Itoa(a.cfg.EffectiveCompanionPort())), credCompanion})
+	}
+	return recs
+}
+
+// hasCredentials says whether any password of server is stored.
+func (a *app) hasCredentials(server string) bool {
+	return slices.ContainsFunc(a.credRecords(server), func(r credRecord) bool {
+		c, ok := a.loadCredential(r.addr, r.kind)
+		return ok && c.Pass != ""
+	})
+}
+
 // credRow is a server on the credentials page.
 type credRow struct {
-	server, addr string // as the user typed it, and as dialled
-	user         string
-	hasPass      bool
+	server  string
+	user    string
+	hasPass bool // the password its authentication uses is stored
+	stored  bool // any password is
 }
 
 // refreshCreds reads the credential store for the servers the app knows,
@@ -155,14 +189,15 @@ func (a *app) refreshCreds() {
 		if err != nil {
 			continue
 		}
-		r := credRow{server: server, addr: t.Addr(), user: a.cfg.Computers[server].Username}
+		r := credRow{server: server, user: a.cfg.Computers[server].Username}
 		if a.cfg.Remember {
-			if c, ok := a.loadCredential(r.addr, a.credKindOfServer(server)); ok {
+			if c, ok := a.loadCredential(t.Addr(), a.credKindOfServer(server)); ok {
 				r.hasPass = c.Pass != ""
 				if c.User != "" {
 					r.user = c.User
 				}
 			}
+			r.stored = r.hasPass || a.hasCredentials(server)
 		}
 		rows = append(rows, r)
 	}
@@ -181,21 +216,21 @@ func (a *app) credKindOfServer(server string) credKind {
 
 // editCredential opens the editor on r.
 func (a *app) editCredential(r credRow) {
-	a.credFor, a.credUser, a.credPass, a.credHas, a.credOpen = r.server, r.user, "", r.hasPass, true
+	a.credFor, a.credUser, a.credPass, a.credHas, a.credErr, a.credOpen = r.server, r.user, "", r.hasPass, "", true
 }
 
 // saveCredEdit keeps the account name of the server being edited, and the
-// password too when one was typed and passwords are remembered.
+// password too when one was typed and passwords are remembered. The dialog
+// stays open when the store refuses the password.
 func (a *app) saveCredEdit() {
-	a.credOpen = false
 	t, err := viewer.ParseURL(a.credFor)
 	if err != nil {
+		a.credOpen = false
 		return
 	}
 	addr := t.Addr()
 	c := a.cfg.Computers[a.credFor]
 	c.Username = strings.TrimSpace(a.credUser)
-	a.cfg.Computers[a.credFor] = c
 	kind := a.credKindOfServer(a.credFor)
 	if a.cfg.Remember {
 		rec, _ := a.loadCredential(addr, kind)
@@ -203,11 +238,16 @@ func (a *app) saveCredEdit() {
 		if a.credPass != "" {
 			rec.Pass = a.credPass
 		}
-		a.saveCredential(addr, kind, rec) // nothing to keep without a password
+		// Nothing to keep without a password.
+		if err := a.saveCredential(addr, kind, rec); err != nil {
+			a.credErr = locales.CredentialNotSaved(err.Error())
+			return
+		}
 	} else {
 		a.forgetAllCredentials(addr) // only the account name is kept
 	}
-	a.credPass, a.credRows = "", nil
+	a.cfg.Computers[a.credFor] = c
+	a.credOpen, a.credPass, a.credErr, a.credRows = false, "", "", nil
 	a.saveConfig()
 }
 
@@ -215,14 +255,74 @@ func (a *app) saveCredEdit() {
 // names.
 func (a *app) forgetAllPasswords() {
 	for _, server := range a.cfg.Servers {
-		if t, err := viewer.ParseURL(server); err == nil {
-			a.forgetAllCredentials(t.Addr())
-			if t.Scheme != viewer.SchemeCompanion && t.Scheme != viewer.SchemeRDP {
-				a.forgetCredential(net.JoinHostPort(t.Host, strconv.Itoa(a.cfg.EffectiveCompanionPort())), credCompanion)
-			}
+		for _, r := range a.credRecords(server) {
+			a.forgetCredential(r.addr, r.kind)
 		}
 	}
 	a.credRows = nil
+}
+
+// forgetServerWithUndo drops the account name and the passwords kept for
+// server, and offers to put them back for as long as its toast shows.
+func (a *app) forgetServerWithUndo(server string) {
+	kept := map[credRecord]credential{}
+	for _, r := range a.credRecords(server) {
+		if c, ok := a.loadCredential(r.addr, r.kind); ok {
+			kept[r] = c
+		}
+		a.forgetCredential(r.addr, r.kind)
+	}
+	setUser := func(name string) {
+		if comp, ok := a.cfg.Computers[server]; ok {
+			comp.Username = name
+			a.cfg.Computers[server] = comp
+		}
+		a.credRows = nil
+		a.saveConfig()
+	}
+	user := a.cfg.Computers[server].Username
+	setUser("")
+	a.svc.AddToast(ui.Toast{
+		ID:      "forget:" + server,
+		Title:   locales.ForgotCredentials(server),
+		Action:  locales.Undo(),
+		Timeout: 6 * time.Second,
+		OnAction: a.on(func() {
+			if a.cfg.Remember { // else it was turned off since, which deletes them all
+				for r, c := range kept {
+					if err := a.saveCredential(r.addr, r.kind, c); err != nil {
+						a.notifyError(locales.CredentialNotSaved(err.Error()))
+						return
+					}
+				}
+			}
+			setUser(user)
+			a.notify(locales.RestoredCredentials(server))
+		}),
+	})
+}
+
+// rememberSwitched is applyRemember for a switch the user flipped: where
+// turning it off deletes passwords, it stays on until they agree.
+func (a *app) rememberSwitched() {
+	if !a.cfg.Remember {
+		if n := a.savedPasswords(); n > 0 {
+			a.cfg.Remember = true
+			a.forgetCount, a.forgetAsk = n, true
+			return
+		}
+	}
+	a.applyRemember()
+}
+
+// savedPasswords counts the computers whose passwords are stored.
+func (a *app) savedPasswords() (n int) {
+	for _, server := range a.cfg.Servers {
+		if a.hasCredentials(server) {
+			n++
+		}
+	}
+	return n
 }
 
 // applyRemember applies a change to a.cfg.Remember: turning it off forgets

@@ -19,6 +19,8 @@ type noticeAction struct {
 	Label   string
 	Primary bool
 	OnClick func()
+	// Disabled turns the button off while it is true, nil for never.
+	Disabled func() bool
 }
 
 // colorsTo animates an element's colors, and its shadows with shadows,
@@ -210,6 +212,9 @@ func calmNoticeCard[T, D ui.StringValue](tone badgeTone, iconName string, title 
 					}
 					if act.OnClick != nil {
 						btn.OnClick(act.OnClick)
+					}
+					if act.Disabled != nil {
+						btn.Disabled(act.Disabled)
 					}
 				}
 			})

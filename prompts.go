@@ -84,19 +84,24 @@ func (a *app) prompts() {
 		})})
 	ui.Dialog(a.dialogOpen(&a.credOpen, nil), func(ui.Element) {
 		ui.Text(locales.CredentialTitle(a.credFor)).Style(s.FontWeight(s.Bold))
+		save := a.on(a.saveCredEdit)
 		ui.Field(locales.Username(), func() {
-			ui.TextInput(bind(a, &a.credUser)).AutoFocus()
+			ui.TextInput(bind(a, &a.credUser)).OnSubmit(save).AutoFocus()
 		})
-		ui.Field(locales.Password(), func() {
-			in := ui.TextInput(bind(a, &a.credPass)).Password(true)
+		pass := ui.Field(locales.Password(), func() {
+			in := ui.TextInput(bind(a, &a.credPass)).Password(true).OnSubmit(save)
 			if a.credHas {
 				in.Placeholder(locales.KeepPassword())
 			}
-		})
+			in.Disabled(!a.cfg.Remember)
+		}).Error(a.str(func() string { return a.credErr }))
+		if !a.cfg.Remember {
+			pass.Description(locales.RememberToSave())
+		}
 		ui.Text(locales.CredentialsHelp()).Style(s.FontSize(scaled(12)), s.Wrap(true))
 		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { a.credOpen = false }))
-			ui.PrimaryButton(locales.Save()).OnClick(a.on(a.saveCredEdit))
+			ui.PrimaryButton(locales.Save()).OnClick(save)
 		})
 	})
 	keyed(a, func() *tab { return a.active }, func(t *tab) {
