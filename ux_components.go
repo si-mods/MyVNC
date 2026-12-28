@@ -36,21 +36,17 @@ func unset[V ui.StringValue](v V) bool {
 
 // settingsSummaryCard draws a compact header summary card for Settings pages
 // or the Session popover, showing an icon medallion, title, concise status
-// detail, and an optional live status indicator dot.
+// detail, and an optional live status indicator dot. The icon keeps its own
+// color, as in the settings' sidebar.
 func settingsSummaryCard[T, D ui.StringValue](iconName string, title T, detail D, live bool) ui.Element {
 	k := colorsOf()
-	accent := toneOf(toneAccent)
-	tileBg, tileBorder, tileFg := k.hover, k.panelBorder, k.textMuted
-	if live {
-		tileBg, tileBorder, tileFg = accent.bg, accent.border, accent.fg
-	}
 	el := card(ui.Row().Style(s.Gap(12), s.Padding(12, 14), s.Align(s.Center)), k).Style(colorsTo(160, true))
 	el.Children(func() {
 		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-			s.Background(tileBg), s.BorderWidth(1), s.BorderColor(tileBorder), colorsTo(150, false)).
+			s.Background(k.hover), s.BorderWidth(1), s.BorderColor(k.panelBorder)).
 			Children(func() {
 				if iconName != "" {
-					ui.Icon(icon(iconName)).Style(s.Width(17), s.Height(17), s.TextColor(tileFg))
+					contentIcon(iconName, 18, nil)
 				}
 			})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -82,7 +78,7 @@ func emptyStateCard[T ui.StringValue](iconName string, title T, subtitle, action
 			ui.Box().Style(s.Width(52), s.Height(52), s.Radius(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 				s.Background(accent.bg), s.BorderWidth(1), s.BorderColor(accent.border)).
 				Children(func() {
-					ui.Icon(icon(iconName)).Style(s.Width(24), s.Height(24), s.TextColor(accent.fg))
+					contentIcon(iconName, 24, nil)
 				})
 		}
 		if !unset(title) {
@@ -179,7 +175,7 @@ func calmNoticeCard[T, D ui.StringValue](tone badgeTone, iconName string, title 
 				s.Background(t.bg), s.BorderWidth(1), s.BorderColor(t.border)).
 				Children(func() {
 					if iconName != "" {
-						ui.Icon(icon(iconName)).Style(s.Width(15), s.Height(15), s.TextColor(t.fg))
+						toneIcon(iconName, 16, tone)
 					} else {
 						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(t.dot))
 					}

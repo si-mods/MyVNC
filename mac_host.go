@@ -1052,11 +1052,11 @@ func (a *app) macHostView(k *colors) {
 			if a.mh.fingerprint != "" {
 				actions = append(actions, noticeAction{Label: locales.MacHostCopyFingerprint(), OnClick: a.on(a.copyMacHostFingerprint)})
 			}
-			calmNoticeCard(toneGood, "monitor-play", locales.MacHostRunningTitle(), detail, actions...)
+			calmNoticeCard(toneGood, "screen-share", locales.MacHostRunningTitle(), detail, actions...)
 		case a.mh.starting:
-			settingsSummaryCard("monitor-play", locales.MacHostStarting(), locales.MacHostStartingDetail(), false)
+			settingsSummaryCard("screen-share", locales.MacHostStarting(), locales.MacHostStartingDetail(), false)
 		default:
-			settingsSummaryCard("monitor-play", locales.MacHostStoppedTitle(), locales.MacHostStoppedDetail(), false)
+			settingsSummaryCard("screen-share", locales.MacHostStoppedTitle(), locales.MacHostStoppedDetail(), false)
 		}
 	})
 
@@ -1093,7 +1093,7 @@ func (a *app) macHostView(k *colors) {
 			})
 		}
 		if a.mh.screenRecording && a.mh.accessibility {
-			settingsSummaryCard("shield-check", locales.MacHostPermissionsReady(),
+			settingsSummaryCard("shield", locales.MacHostPermissionsReady(),
 				locales.MacHostPermScreenRecording()+" · "+locales.MacHostPermAccessibility(), true)
 			permChecklist()
 			return
@@ -1125,7 +1125,7 @@ func (a *app) macHostView(k *colors) {
 			Label:   locales.MacHostRecheckPermissions(),
 			OnClick: a.on(a.recheckMacHostPermissions),
 		})
-		calmNoticeCard(toneWarn, "shield-check", locales.MacHostPermissionsTitle(), locales.MacHostPermissionsDetail(), actions...)
+		calmNoticeCard(toneWarn, "shield", locales.MacHostPermissionsTitle(), locales.MacHostPermissionsDetail(), actions...)
 		permChecklist()
 	})
 

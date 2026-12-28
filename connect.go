@@ -314,7 +314,7 @@ func errorCopy(kind connErrorKind) (glyph, title, hint string) {
 	case errKindAuth:
 		return "key-round", locales.ErrTitleAuth(), locales.ErrHintAuth()
 	case errKindSecurity:
-		return "shield-check", locales.ErrTitleSecurity(), locales.ErrHintSecurity()
+		return "shield", locales.ErrTitleSecurity(), locales.ErrHintSecurity()
 	case errKindDropped:
 		return "wifi-off", locales.ErrTitleDropped(), locales.ErrHintDropped()
 	default:

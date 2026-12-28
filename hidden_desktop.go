@@ -429,7 +429,7 @@ func (a *app) hiddenDesktopHomeCard(k *colors) {
 	a.show(func() bool { return a.hd != nil && a.hd.running }, func() {
 		calmNoticeCard(
 			toneGood,
-			"monitor-play",
+			"eye-off",
 			locales.HiddenDesktopRunningTitle(),
 			a.str(func() string { return locales.HiddenDesktopRunningDetail(a.hiddenDisplayAddr()) }),
 			noticeAction{Label: locales.HiddenDesktopOpenPreview(), Primary: true, OnClick: a.on(a.openHiddenDesktopPreview)},
@@ -465,7 +465,7 @@ func (a *app) hiddenDesktopView(k *colors) {
 		case a.hd.running:
 			calmNoticeCard(
 				toneGood,
-				"monitor-play",
+				"eye-off",
 				locales.HiddenDesktopRunningTitle(),
 				locales.HiddenDesktopRunningDetail(a.hiddenDisplayAddr()),
 				noticeAction{Label: locales.HiddenDesktopOpenPreview(), Primary: true, OnClick: a.on(a.openHiddenDesktopPreview)},
@@ -473,9 +473,9 @@ func (a *app) hiddenDesktopView(k *colors) {
 				noticeAction{Label: locales.HiddenDesktopCopyPassword(), OnClick: a.on(a.copyHiddenPassword)},
 			)
 		case a.hd.starting:
-			settingsSummaryCard("monitor-play", locales.HiddenDesktopStarting(), locales.HiddenDesktopStartingDetail(), false)
+			settingsSummaryCard("eye-off", locales.HiddenDesktopStarting(), locales.HiddenDesktopStartingDetail(), false)
 		default:
-			settingsSummaryCard("monitor-play", locales.HiddenDesktopStoppedTitle(), locales.HiddenDesktopStoppedDetail(), false)
+			settingsSummaryCard("eye-off", locales.HiddenDesktopStoppedTitle(), locales.HiddenDesktopStoppedDetail(), false)
 		}
 	})
 

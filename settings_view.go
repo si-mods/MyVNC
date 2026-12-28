@@ -112,7 +112,7 @@ func (a *app) settingsView() {
 	pages := a.settingsPages()
 	a.page(k, func() {
 		iconButton(k, "chevron-left", locales.Back(), 30, 18).Tooltip(locales.Back()).OnClick(a.on(a.closeSettings))
-		ui.Icon(icon("settings")).Style(s.Width(18), s.Height(18), s.TextColor(k.textMuted), s.NoShrink(true))
+		contentIcon("settings", 18, nil)
 		ui.Text(locales.Settings()).Style(s.FontSize(14), s.FontWeight(700), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		// Escape leaves, after the overlays over the page take theirs.
 		ui.Shortcut(0, ui.KeyEscape, a.on(a.closeSettings))
@@ -165,7 +165,7 @@ func (a *app) sidebarItem(k *colors, p settingsPage, narrow func() bool) {
 	e.OnClick(a.on(func() { a.settingsPage = p.id }))
 	hover := hoverOf(e)
 	e.Children(func() {
-		movingIcon(p.glyph, 16, k.text, hover).Style(s.Opacity(mutedOpacity), a.when(active, s.Opacity(1)), opacityAnim(160))
+		contentIcon(p.glyph, 16, hover)
 		ui.Show(func() bool { return !narrow() }, func() {
 			ui.Text(p.title).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
 		})
@@ -199,7 +199,7 @@ func settingRowState[H ui.StringValue](k *colors, label string, hint H, disabled
 // settingNote is a page's explanation on a card, above its rows.
 func settingNote(k *colors, text string) {
 	card(ui.Row().Style(s.Gap(10), s.Padding(11, 14), s.Align(s.Start)), k).Children(func() {
-		ui.Icon(icon("info")).Style(s.Width(16), s.Height(16), s.TextColor(k.iconMuted), s.NoShrink(true))
+		contentIcon("info", 16, nil)
 		ui.Text(text).Style(s.FontSize(12.5), s.TextColor(k.textMuted), s.LineHeight(1.35), s.Grow(1), s.MinWidth(0))
 	})
 }
@@ -210,7 +210,7 @@ func settingAction(k *colors, glyph, label string, act func()) {
 	row := hoverCard(ui.ButtonBase().Label(label).Style(s.Direction(s.Horizontal), s.Cursor(s.CursorPointer), s.Padding(11, 14), s.Gap(12), s.Align(s.Center)), k)
 	hover := hoverOf(row)
 	row.Children(func() {
-		movingIcon(glyph, 16, k.iconMuted, hover)
+		contentIcon(glyph, 16, hover)
 		ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"))
 		ui.Icon(icon("chevron-right")).Style(s.Width(15), s.Height(15), s.TextColor(k.iconMuted), s.NoShrink(true))
 	})
@@ -589,16 +589,16 @@ func (a *app) settingsPages() []settingsPage {
 		a.settingSwitch(k, locales.AllowMCP(), locales.McpHelp(), &a.cfg.MCPEnabled, a.saveConfig)
 	}}
 	updatesPage := settingsPage{"updates", "sync", locales.Updates(), a.updatesView}
-	tigerPage := settingsPage{"tigervnc", "file-input", locales.TigerVNC(), func(k *colors) {
+	tigerPage := settingsPage{"tigervnc", "file-down", locales.TigerVNC(), func(k *colors) {
 		settingNote(k, locales.TigerHelp())
 		if a.importFile != nil {
-			settingAction(k, "file-input", locales.ImportTiger(), a.on(func() {
+			settingAction(k, "file-down", locales.ImportTiger(), a.on(func() {
 				a.closeSettings()
 				a.importFile()
 			}))
 		}
 		if a.exportFile != nil {
-			settingAction(k, "file-output", locales.ExportTiger(), a.on(func() {
+			settingAction(k, "file-up", locales.ExportTiger(), a.on(func() {
 				a.closeSettings()
 				a.exportFile()
 			}))
@@ -606,10 +606,10 @@ func (a *app) settingsPages() []settingsPage {
 	}}
 	pages := []settingsPage{interfacePage, videoPage, clipboardPage, inputPage, connectionPage, credentialsPage, windowPage}
 	if a.hd != nil && a.hd.supported {
-		pages = append(pages, settingsPage{"hidden", "monitor-play", locales.HiddenDesktop(), a.hiddenDesktopView})
+		pages = append(pages, settingsPage{"hidden", "eye-off", locales.HiddenDesktop(), a.hiddenDesktopView})
 	}
 	if a.mh != nil && a.mh.supported {
-		pages = append(pages, settingsPage{"machost", "monitor-play", locales.MacHost(), a.macHostView})
+		pages = append(pages, settingsPage{"machost", "screen-share", locales.MacHost(), a.macHostView})
 	}
 	return append(pages, agentPage, updatesPage, tigerPage)
 }
@@ -638,7 +638,7 @@ func (a *app) credentialsView(k *colors) {
 // credentialRow is one server on the credentials page.
 func (a *app) credentialRow(k *colors, r credRow) {
 	card(ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Padding(11, 14)), k).Children(func() {
-		ui.Icon(icon("lock")).Style(s.Width(16), s.Height(16), s.TextColor(k.iconMuted), s.NoShrink(true))
+		contentIcon("lock", 16, nil)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Text(r.server).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
 			user := r.user

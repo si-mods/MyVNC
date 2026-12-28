@@ -326,7 +326,7 @@ func (a *app) avatar(k *colors, server, name string) {
 		if _, ipErr := netip.ParseAddr(host); err != nil || ipErr == nil {
 			ui.Box().Style(s.Width(48), s.Height(48), s.Radius(24), s.Align(s.Center), s.Justify(s.Center), s.Background(k.card),
 				s.BorderWidth(1), s.BorderColor(k.cardBorder)).Label(server).Children(func() {
-				ui.Icon(icon("monitor")).Style(s.Width(22), s.Height(22), s.TextColor(k.iconMuted))
+				contentIcon("monitor", 22, nil)
 			})
 			return
 		}

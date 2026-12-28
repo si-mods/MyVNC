@@ -203,7 +203,7 @@ func pillBadge(iconName, label string, tone badgeTone) ui.Element {
 		s.BorderWidth(1), s.BorderColor(t.border), colorsAnim(150))
 	el.Children(func() {
 		if iconName != "" {
-			ui.Icon(icon(iconName)).Style(s.Width(12), s.Height(12), s.TextColor(t.fg), s.NoShrink(true))
+			toneIcon(iconName, 12, tone)
 		}
 		if label != "" {
 			ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(t.fg), s.SingleLine(true))
@@ -248,7 +248,7 @@ func textButton(k *colors, label string) ui.Element {
 }
 
 // menuItem is a row of the session panel that does something: an icon
-// and its label, in color when it is not the text's.
+// and its label, which is in color when it is not the text's.
 func menuItem(k *colors, glyph, label string, color s.Color) ui.Element {
 	b := ui.ButtonBase().Label(label).Style(s.Direction(s.Horizontal), s.Padding(7, 10), s.Radius(9), s.Gap(10), s.Align(s.Center),
 		s.Justify(s.Start), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130))
@@ -257,7 +257,7 @@ func menuItem(k *colors, glyph, label string, color s.Color) ui.Element {
 	}
 	hover := hoverOf(b)
 	b.Children(func() {
-		movingIcon(glyph, 16, color, hover)
+		contentIcon(glyph, 16, hover)
 		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(color), s.Grow(1), s.MinWidth(0))
 	})
 	return b

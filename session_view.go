@@ -385,7 +385,7 @@ func (t *tab) levelOf(k *colors) (color s.Color, glyph, text string) {
 	color, glyph, text = k.danger, "lock-open", locales.LevelUnencrypted()
 	switch level {
 	case viewer.LevelSecure:
-		color, glyph, text = k.ok, "shield-check", locales.LevelSecure()
+		color, glyph, text = k.ok, "shield", locales.LevelSecure()
 	case viewer.LevelEncrypted:
 		color, glyph, text = k.warn, "lock", locales.LevelEncrypted()
 	}
@@ -739,7 +739,7 @@ func (a *app) panel(k *colors, t *tab) {
 				return
 			}
 			ui.Row().Style(s.Padding(4, 10, 2, 10), s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Icon(icon("keyboard")).Style(s.Width(11), s.Height(11), s.TextColor(k.textFaint), s.NoShrink(true))
+				contentIcon("keyboard", 12, nil)
 				ui.Text(h.menu+" · "+h.fs).Style(s.FontSize(11), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"))
 			})
 		})
@@ -801,7 +801,7 @@ func transferTone(st viewer.TransferState) badgeTone {
 func (a *app) transferRow(k *colors, t *tab, j *viewer.Transfer) {
 	ui.Column().Style(s.Gap(4), s.Padding(4, 8)).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Icon(icon(transferGlyph(j))).Style(s.Width(14), s.Height(14), s.TextColor(k.textMuted), s.NoShrink(true))
+			contentIcon(transferGlyph(j), 14, nil)
 			ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(13), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 			type buttons struct {
 				state  viewer.TransferState
@@ -904,7 +904,9 @@ func (a *app) transferChip(t *tab, j *viewer.Transfer) {
 		ui.Column().Style(s.Width(s.Percent(100)), s.Gap(6)).Children(func() {
 			ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
 				keyed(a, func() string { return transferGlyph(j) }, func(glyph string) {
-					ui.Icon(icon(glyph)).Style(s.Width(13), s.Height(13), s.TextColor(s.Hex("#93c8ff")), s.NoShrink(true))
+					// The chip is dark in a light window too.
+					ink := s.Hex("#93c8ff")
+					drawIcon(glyph, 13, iconColor{ink: ink, body: iconBody(ink, true)}, nil)
 				})
 				ui.Text(a.str(func() string { return transferDirectionLabel(j) })).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(s.RGBA(255, 255, 255, 0.72)), s.SingleLine(true), s.NoShrink(true))
 				ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(s.RGBA(255, 255, 255, 0.96)),

@@ -1,4 +1,4 @@
-// The app's icons: Kubai Icons' line style (MIT, see
+// The app's icons: Kubai Icons' line and duotone styles (MIT, see
 // LICENSES/kubai-icons-MIT.txt), under the names the library gives them.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -10,51 +10,98 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/kubai087/kubai-icons/packages/mygo/duotone"
 	"github.com/kubai087/kubai-icons/packages/mygo/line"
 )
 
-// lineIcons are the icons the app shows. The linker leaves out those not
-// named here.
-var lineIcons = map[string]func() *line.Icon{
-	"activity":        line.Activity,
-	"app-window":      line.AppWindow,
-	"bot":             line.Bot,
-	"check":           line.Check,
-	"chevron-left":    line.ChevronLeft,
-	"chevron-right":   line.ChevronRight,
-	"circle-alert":    line.CircleAlert,
-	"clipboard":       line.Clipboard,
-	"clipboard-paste": line.ClipboardPaste,
-	"copy":            line.Copy,
-	"download":        line.Download,
-	"eye":             line.Eye,
-	"file-input":      line.FileInput,
-	"file-output":     line.FileOutput,
-	"info":            line.Info,
-	"key-round":       line.KeyRound,
-	"keyboard":        line.Keyboard,
-	"lock":            line.Lock,
-	"lock-open":       line.LockOpen,
-	"maximize":        line.Maximize,
-	"minimize":        line.Minimize,
-	"minus":           line.Minus,
-	"monitor":         line.Monitor,
-	"monitor-play":    line.MonitorPlay,
-	"more-horizontal": line.MoreHorizontal,
-	"plug":            line.Plug,
-	"plus":            line.Plus,
-	"power":           line.Power,
-	"rotate-ccw":      line.RotateCcw,
-	"search":          line.Search,
-	"settings":        line.Settings,
-	"shield-check":    line.ShieldCheck,
-	"sliders":         line.Sliders,
-	"square":          line.Square,
-	"sync":            line.Sync,
-	"unplug":          line.Unplug,
-	"upload":          line.Upload,
-	"wifi-off":        line.WifiOff,
-	"x":               line.X,
+// iconArt is an icon's drawings: line for the bare glyphs, as those of the
+// title bar's buttons, and duo, in the icon's own color, for the icons that
+// stand for something, as a settings page. An icon used as only one of them
+// has only that one.
+type iconArt struct {
+	line  func() *line.Icon
+	duo   func() *duotone.Icon
+	color iconColor
+}
+
+// icons are the icons the app shows. The linker leaves out those not named
+// here.
+var icons = map[string]iconArt{
+	"activity":        {line: line.Activity},
+	"app-window":      {duo: duotone.AppWindow, color: inkCyan},
+	"bot":             {duo: duotone.Bot, color: inkPink},
+	"check":           {line: line.Check},
+	"chevron-left":    {line: line.ChevronLeft},
+	"chevron-right":   {line: line.ChevronRight},
+	"circle-alert":    {duo: duotone.CircleAlert, color: inkRed},
+	"clipboard":       {duo: duotone.Clipboard, color: inkOrange},
+	"clipboard-paste": {duo: duotone.ClipboardPaste, color: inkOrange},
+	"copy":            {line: line.Copy},
+	"download":        {duo: duotone.Download, color: inkBlue},
+	"eye":             {line: line.Eye, duo: duotone.Eye, color: inkSlate},
+	"eye-off":         {duo: duotone.EyeOff, color: inkGrape},
+	"file-down":       {duo: duotone.FileDown, color: inkOrange},
+	"file-up":         {duo: duotone.FileUp, color: inkOrange},
+	"info":            {duo: duotone.Info, color: inkBlue},
+	"key-round":       {duo: duotone.KeyRound, color: inkYellow},
+	"keyboard":        {duo: duotone.Keyboard, color: inkSlate},
+	"lock":            {duo: duotone.Lock, color: inkYellow},
+	"lock-open":       {duo: duotone.LockOpen, color: inkRed},
+	"maximize":        {line: line.Maximize},
+	"minimize":        {line: line.Minimize},
+	"minus":           {line: line.Minus},
+	"monitor":         {duo: duotone.Monitor, color: inkBlue},
+	"monitor-play":    {duo: duotone.MonitorPlay, color: inkBlue},
+	"more-horizontal": {line: line.MoreHorizontal},
+	"plug":            {duo: duotone.Plug, color: inkGreen},
+	"plus":            {line: line.Plus},
+	"power":           {line: line.Power, duo: duotone.Power, color: inkRed},
+	"rotate-ccw":      {duo: duotone.RotateCcw, color: inkTeal},
+	"screen-share":    {duo: duotone.ScreenShare, color: inkGrape},
+	"search":          {duo: duotone.Search, color: inkBlue},
+	"settings":        {line: line.Settings, duo: duotone.Settings, color: inkSlate},
+	"shield":          {duo: duotone.Shield, color: inkGreen},
+	"sliders":         {duo: duotone.Sliders, color: inkPurple},
+	"square":          {line: line.Square},
+	"sync":            {duo: duotone.Sync, color: inkTeal},
+	"unplug":          {line: line.Unplug},
+	"upload":          {duo: duotone.Upload, color: inkBlue},
+	"wifi-off":        {duo: duotone.WifiOff, color: inkSlate},
+	"x":               {line: line.X},
+}
+
+// iconColor is what a duotone icon is drawn in: ink its strokes and small
+// details, body its large shape.
+type iconColor struct{ ink, body s.Color }
+
+// The icons' own colors, by what they stand for.
+var (
+	inkPurple = iconColorOf(s.Hex("#7c4ddb"), s.Hex("#b197fc")) // the interface
+	inkBlue   = iconColorOf(s.Hex("#2e6fd0"), s.Hex("#6cb2ff")) // computers, video and files
+	inkOrange = iconColorOf(s.Hex("#b45a06"), s.Hex("#ffa94d")) // the clipboard and TigerVNC's files
+	inkSlate  = iconColorOf(s.Hex("#52647a"), s.Hex("#a5b4c8")) // input
+	inkGreen  = iconColorOf(s.Hex("#1a8038"), s.Hex("#69db7c")) // the connection
+	inkYellow = iconColorOf(s.Hex("#94690a"), s.Hex("#ffd43b")) // credentials
+	inkCyan   = iconColorOf(s.Hex("#0f78a6"), s.Hex("#4dc4f0")) // windows
+	inkGrape  = iconColorOf(s.Hex("#ae3ec9"), s.Hex("#e599f7")) // what this computer shares
+	inkPink   = iconColorOf(s.Hex("#d6336c"), s.Hex("#faa2c1")) // the agent
+	inkTeal   = iconColorOf(s.Hex("#0a7d82"), s.Hex("#3bc9db")) // updates and other retries
+	inkRed    = iconColorOf(lightColors.danger, darkColors.danger)
+)
+
+// iconColorOf is the color of a duotone icon by its ink in a light window
+// and in a dark one.
+func iconColorOf(light, dark s.Color) iconColor {
+	return iconColor{ink: pair(light, dark), body: pair(iconBody(light, false), iconBody(dark, true))}
+}
+
+// iconBody is the body under ink: paler on light cards and deeper on dark
+// ones, where a paler one would swallow the details, as a keyhole.
+func iconBody(ink s.Color, dark bool) s.Color {
+	if dark {
+		return ink.Mix(s.Hex("#000000"), 0.42)
+	}
+	return ink.Mix(s.Hex("#ffffff"), 0.6)
 }
 
 var (
@@ -62,11 +109,11 @@ var (
 	svgs  = map[string]*ui.SVG{}
 )
 
-// lineIcon returns the icon name, as "settings".
+// lineIcon returns the line drawing of the icon name, as "settings".
 func lineIcon(name string) *line.Icon {
-	f := lineIcons[name]
+	f := icons[name].line
 	if f == nil {
-		panic("no icon " + name)
+		panic("no line icon " + name)
 	}
 	return f()
 }
@@ -97,10 +144,49 @@ func hoverOf(control ui.Element) *ui.Signal[bool] {
 	return hover
 }
 
-// movingIcon shows the icon name in color, playing its motion as the
+// movingIcon shows the line icon name in color, playing its motion as the
 // pointer comes over the control around it, which hover follows.
 func movingIcon(name string, size float32, color s.Color, hover *ui.Signal[bool]) ui.Element {
 	return lineIcon(name).View(line.Options{Size: size, Color: color, Hovered: hover.Get, Still: true})
+}
+
+// contentIcon shows the icon name in its own color. It plays its motion as
+// the pointer comes over the control around it, which hover follows, and
+// stays still without one (nil). A bare glyph, as "plus", is a line in the
+// text's color.
+func contentIcon(name string, size float32, hover *ui.Signal[bool]) ui.Element {
+	art := icons[name]
+	if art.duo == nil {
+		art.color.ink = colorsOf().text
+	}
+	return drawIcon(name, size, art.color, hover)
+}
+
+// toneIcon shows the icon name, still, in the color of the card or badge of
+// tone around it, which says more than its own.
+func toneIcon(name string, size float32, tone badgeTone) ui.Element {
+	return drawIcon(name, size, toneInks[tone], nil)
+}
+
+// toneInks are the colors of toneIcon, by tone.
+var toneInks = func() (out [toneDanger + 1]iconColor) {
+	for tone := range out {
+		out[tone] = iconColorOf(tonePalette(false, badgeTone(tone)).fg, tonePalette(true, badgeTone(tone)).fg)
+	}
+	return out
+}()
+
+// drawIcon shows the icon name in color, as a line when it has no duotone
+// drawing.
+func drawIcon(name string, size float32, color iconColor, hover *ui.Signal[bool]) ui.Element {
+	var hovered func() bool
+	if hover != nil {
+		hovered = hover.Get
+	}
+	if duo := icons[name].duo; duo != nil {
+		return duo().View(duotone.Options{Size: size, Color: color.ink, Light: color.body, Hovered: hovered, Still: true})
+	}
+	return lineIcon(name).View(line.Options{Size: size, Color: color.ink, Hovered: hovered, Still: true})
 }
 
 // mutedOpacity makes an icon in the text's color as light as iconMuted. A
