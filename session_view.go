@@ -418,12 +418,12 @@ func (a *app) sessionTitle(k *colors, t *tab) {
 			a.cfg.Stats = !a.cfg.Stats
 			a.saveConfig()
 		}))
-		fsIcon, fsTip := "maximize-2", locales.TipFullscreen()
+		fsIcon, fsTip := "maximize", locales.TipFullscreen()
 		if a.cfg.FullScreen {
-			fsIcon, fsTip = "minimize-2", locales.TipExitFullscreen()
+			fsIcon, fsTip = "minimize", locales.TipExitFullscreen()
 		}
 		sessionToolButton(fsIcon, fsTip, tipWithShortcut(fsTip, a.shortcutHint("Enter")), a.is(func() bool { return a.cfg.FullScreen }), a.on(a.toggleFullScreen))
-		menuBtn := sessionToolButton("ellipsis", locales.SessionMenu(), tipWithShortcut(locales.SessionMenu(), a.shortcutHint("M")),
+		menuBtn := sessionToolButton("more-horizontal", locales.SessionMenu(), tipWithShortcut(locales.SessionMenu(), a.shortcutHint("M")),
 			a.is(func() bool { return t.menuOpen }), a.on(func() { a.toggleMenu(t) }))
 		a.panelPopover(k, menuBtn, t)
 		ui.Box().Style(s.Width(1), s.Height(16), s.Margin(0, 3), s.Background(k.tabSep))
@@ -637,7 +637,7 @@ func (a *app) panel(k *colors, t *tab) {
 				})
 			})
 			a.show(live(func() bool { return t.hpFailed && !t.sess.IsCompanion() }), func() {
-				menuItem(k, "refresh-cw", locales.RetryHighPerformance(), k.accent).OnClick(a.on(func() {
+				menuItem(k, "sync", locales.RetryHighPerformance(), k.accent).OnClick(a.on(func() {
 					t.retryMedia()
 					t.menuOpen = false
 				}))
@@ -724,7 +724,7 @@ func (a *app) panel(k *colors, t *tab) {
 		})
 		a.show(func() bool { return len(t.xfers.List) > 0 }, func() { a.transfersView(k, t) })
 		panelDivider(k)
-		menuItem(k, "sliders-horizontal", locales.TipSettings(), s.Color{}).OnClick(a.on(a.openSettingsFromSession))
+		menuItem(k, "sliders", locales.TipSettings(), s.Color{}).OnClick(a.on(a.openSettingsFromSession))
 		menuItem(k, "keyboard", locales.SendCtrlAltDel(), s.Color{}).OnClick(a.on(func() {
 			a.ctrlAltDel()
 			t.menuOpen = false

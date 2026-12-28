@@ -89,14 +89,14 @@ func (a *app) windowControls(k *colors) {
 	a.show(func() bool { return !win.IsFullScreen() }, func() {
 		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			ui.Box().Style(s.Width(1), s.Height(16), s.Margin(0, 6), s.Background(k.tabSep))
-			barTip(iconButton(k, "minus", locales.WindowMinimize(), 30, 16), locales.WindowMinimize(), beside, false).OnClick(win.Minimize)
+			barTip(captionButton(k, "minus", locales.WindowMinimize(), 16), locales.WindowMinimize(), beside, false).OnClick(win.Minimize)
 			keyed(a, win.IsMaximized, func(maximized bool) {
 				glyph, label := "square", locales.WindowMaximize()
 				if maximized {
 					glyph, label = "copy", locales.WindowRestore()
 				}
 				// MaximizeButton shows Windows 11's snap layouts over the button.
-				barTip(iconButton(k, glyph, label, 30, 13), label, beside, false).MaximizeButton().OnClick(a.on(func() {
+				barTip(captionButton(k, glyph, label, 13), label, beside, false).MaximizeButton().OnClick(a.on(func() {
 					if maximized {
 						win.Unmaximize()
 					} else {
@@ -128,14 +128,30 @@ func buttonStates(k *colors) s.Attr {
 // iconButton is a borderless, keyboard-accessible button of an icon, with a
 // calm hover, press, and focus state; label names it for screen readers.
 func iconButton(k *colors, name, label string, size, iconSize float32) ui.Element {
-	b := ui.ButtonBase().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(size/2.6),
-		s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130)).
-		Role(ui.RoleButton).Label(label).Group()
+	b := iconButtonBase(k, label, size)
+	hover := hoverOf(b)
+	b.Children(func() {
+		movingIcon(name, iconSize, k.text, hover).Style(mutedIcon())
+	})
+	return b
+}
+
+// captionButton is an iconButton that minimizes or maximizes the window:
+// its icon stays still, as the system's do.
+func captionButton(k *colors, name, label string, iconSize float32) ui.Element {
+	b := iconButtonBase(k, label, 30)
 	b.Children(func() {
 		ui.Icon(icon(name)).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(k.iconMuted),
 			s.GroupHover(s.TextColor(k.text)), s.GroupPressed(s.TextColor(k.text)), s.GroupFocusWithin(s.TextColor(k.text)))
 	})
 	return b
+}
+
+// iconButtonBase is an icon button without its icon.
+func iconButtonBase(k *colors, label string, size float32) ui.Element {
+	return ui.ButtonBase().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(size/2.6),
+		s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130)).
+		Role(ui.RoleButton).Label(label).Group()
 }
 
 // sessionToolButton is a compact, tactile icon button for the session title
@@ -153,12 +169,18 @@ func sessionToolButton[V ui.StringValue](iconName string, label, tip V, active f
 		s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(s.Transparent), buttonStates(k), colorsAnim(130),
 		s.When(active, s.Background(t.bg), s.BorderColor(t.border),
 			s.Hover(s.Background(toolHover)), s.FocusVisible(s.Background(toolHover)), s.Pressed(s.Background(toolPressed))))
+	hover := hoverOf(b)
 	b.Children(func() {
-		if iconName != "" {
-			ui.Icon(icon(iconName)).Style(s.Width(16), s.Height(16), s.TextColor(k.iconMuted),
-				s.GroupHover(s.TextColor(k.text)), s.GroupPressed(s.TextColor(k.text)), s.GroupFocusWithin(s.TextColor(k.text)),
-				s.When(active, s.TextColor(t.fg), s.GroupHover(s.TextColor(t.fg)), s.GroupPressed(s.TextColor(t.fg)), s.GroupFocusWithin(s.TextColor(t.fg))))
+		if iconName == "" {
+			return
 		}
+		ui.DynamicOn(active, func(on bool) {
+			if on {
+				movingIcon(iconName, 16, t.fg, hover)
+			} else {
+				movingIcon(iconName, 16, k.text, hover).Style(mutedIcon())
+			}
+		})
 	})
 	if onClick != nil {
 		b.OnClick(onClick)
@@ -233,8 +255,9 @@ func menuItem(k *colors, glyph, label string, color s.Color) ui.Element {
 	if !color.IsSet() {
 		color = k.text
 	}
+	hover := hoverOf(b)
 	b.Children(func() {
-		ui.Icon(icon(glyph)).Style(s.Width(16), s.Height(16), s.TextColor(color))
+		movingIcon(glyph, 16, color, hover)
 		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(color), s.Grow(1), s.MinWidth(0))
 	})
 	return b

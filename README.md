@@ -170,4 +170,4 @@ Portions derived from TigerVNC, Copyright (C) 1999-2025 TigerVNC Team and many o
 
 ## Acknowledgements
 
-TigerVNC (viewer core), remotex (ARD media), MyGo (UI), GoRex (look), purego, go-text/typesetting, golang.org/x/image & x/text, Lucide (icons), FFmpeg, PyCryptodome, Parsec (UX inspiration). Full attribution in [README.third-party.md](README.third-party.md).
+TigerVNC (viewer core), remotex (ARD media), MyGo (UI), GoRex (look), purego, go-text/typesetting, golang.org/x/image & x/text, Kubai Icons (icons), FFmpeg, PyCryptodome, Parsec (UX inspiration). Full attribution in [README.third-party.md](README.third-party.md).

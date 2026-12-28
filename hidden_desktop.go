@@ -461,7 +461,7 @@ func (a *app) hiddenDesktopView(k *colors) {
 	}, func(_ string) {
 		switch {
 		case a.hd.errText != "":
-			calmNoticeCard(toneDanger, "alert-circle", locales.HiddenDesktopErrorTitle(), a.hd.errText)
+			calmNoticeCard(toneDanger, "circle-alert", locales.HiddenDesktopErrorTitle(), a.hd.errText)
 		case a.hd.running:
 			calmNoticeCard(
 				toneGood,

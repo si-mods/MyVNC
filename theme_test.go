@@ -1,10 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"math"
 	"runtime"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -78,36 +79,46 @@ func TestBadgeToneContrast(t *testing.T) {
 	}
 }
 
-func TestAllEmbeddedIconsParse(t *testing.T) {
-	entries, err := iconFiles.ReadDir("assets/icons")
-	if err != nil {
-		t.Fatal(err)
-	}
-	count := 0
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".svg") {
-			continue
+func TestIconsDraw(t *testing.T) {
+	for name := range lineIcons {
+		if w, h := icon(name).Size(); w <= 0 || h <= 0 {
+			t.Errorf("icon %q has the size %vx%v", name, w, h)
 		}
-		name := strings.TrimSuffix(e.Name(), ".svg")
-		s := icon(name)
-		w, h := s.Size()
-		if w <= 0 || h <= 0 {
-			t.Errorf("icon %q has non-positive size %vx%v", name, w, h)
-		}
-		count++
 	}
-	if count < 40 {
-		t.Errorf("expected at least 40 embedded SVG icons, got %d", count)
-	}
-	for _, want := range []string{
-		"search", "pencil", "trash-2", "maximize-2", "minimize-2",
-		"activity", "power", "log-out", "rotate-ccw", "alert-circle",
-		"check", "chevron-down", "chevron-right", "undo-2", "sliders-horizontal",
-		"eye", "wifi-off", "key-round",
-	} {
-		if s := icon(want); s == nil {
-			t.Errorf("required icon %q is nil", want)
+}
+
+// An icon moves while the pointer is anywhere over its button, comes to
+// rest by itself, and stays still under reduced motion.
+func TestIconMovesWithItsButton(t *testing.T) {
+	for _, reduce := range []bool{false, true} {
+		tt := ui.NewTester(func() {
+			ui.Current().SetTheme(themeFor(false, 1))
+			k := colorsOf()
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16)).Children(func() {
+				iconButton(k, "settings", "Settings", 60, 24)
+			})
+		}, 120, 100)
+		tt.SetReduceMotion(reduce)
+		tt.Frame()
+		r, ok := tt.Find("Settings")
+		if !ok {
+			t.Fatal("no button")
 		}
+		// The colors settle once the pointer has been over it a while, so what
+		// differs after that is the icon's motion.
+		pixels := func() []byte { return bytes.Clone(tt.Image().Pix) }
+		tt.MoveTo(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
+		tt.Advance(200 * time.Millisecond)
+		early := pixels()
+		tt.Advance(5 * time.Second)
+		rest := pixels()
+		if moved := !bytes.Equal(early, rest); moved == reduce {
+			t.Errorf("reduced motion %v: moved %v", reduce, moved)
+		}
+		if tt.FrameRequested() {
+			t.Errorf("reduced motion %v: still drawing frames at rest", reduce)
+		}
+		tt.Close()
 	}
 }
 
@@ -201,10 +212,10 @@ func TestUXComponents(t *testing.T) {
 				pillBadge("monitor", "VNC", toneNeutral)
 				pillBadge("eye", "View only", toneWarn)
 				pillBadge("check", "Encrypted", toneGood)
-				pillBadge("alert-circle", "Error", toneDanger)
-				pillBadge("sliders-horizontal", "Custom", toneAccent)
+				pillBadge("circle-alert", "Error", toneDanger)
+				pillBadge("sliders", "Custom", toneAccent)
 			})
-			settingsSummaryCard("sliders-horizontal", "Video", "Automatic · Smooth & crisp", live)
+			settingsSummaryCard("sliders", "Video", "Automatic · Smooth & crisp", live)
 			stepProgress([]string{"Connect", "Authenticate", "First frame"}, step.Get)
 			calmNoticeCard(toneDanger, "wifi-off", "Could not reach host", "Your saved computers and credentials are kept.",
 				noticeAction{Label: "Try again", Primary: true, OnClick: func() { retryClicks++ }},

@@ -6,7 +6,8 @@ tool github.com/egoist/mygo/cmd/mygo
 
 require (
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.9.1
+	github.com/egoist/mygo v1.0.0-beta.13
+	github.com/kubai087/kubai-icons/packages/mygo v0.36.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	golang.org/x/sys v0.50.0
 )
@@ -32,3 +33,6 @@ require (
 )
 
 replace github.com/egoist/mygo => github.com/si-mods/mygo v0.10.2-0.20261228125346-c863088418cf
+
+// The module for MyGo 1.0, until https://github.com/kubai087/kubai-icons/pull/255 is released.
+replace github.com/kubai087/kubai-icons/packages/mygo => github.com/sunny0826/kubai-icons/packages/mygo v0.28.1-0.20261217102912-3b0616686650
