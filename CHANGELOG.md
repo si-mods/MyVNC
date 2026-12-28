@@ -3,6 +3,19 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 1.0.0-beta.2
+
+- New icons (Kubai): two-tone, each in its own color, and they move when you point at their button.
+- Passwords: turning off "Remember password" asks before it deletes the saved ones. Removing a computer also deletes its passwords once Undo is over. Forget can be undone.
+- Security questions: Enter no longer accepts an unknown certificate or host key. When a computer's identity changed, MyVNC says so and does not try again by itself.
+- Fixed: the click that closes the session menu, and clicks on a message, also clicked on the remote computer.
+- Fixed: without the Windows keyboard hook, as on a Mac, typing did not reach the remote computer until you clicked its screen.
+- File transfers say when they are done or have failed. Closing a tab or the window asks before it stops one.
+- Tabs: the + button and the window buttons stay in view, and the active tab scrolls into view. Full screen stays while a session reconnects.
+- Hidden Desktop and Share This Mac: changed settings wait for "Restart Now" and no longer end running apps or sessions at once.
+- Fixed: after too many wrong pairing codes, the button to reset the lockout never showed on the Mac.
+- Dialogs fit small windows, text follows the text size of Windows, and light mode is easier to read.
+
 ## 1.0.0-beta.1
 
 - New: choose Stable or Beta under Settings → Updates → Update channel. A beta you install follows the beta channel until you choose. After you go back to Stable, this version stays until a newer stable one is out. Versions up to 0.10.14 do not have this setting, so install the first beta by hand.
