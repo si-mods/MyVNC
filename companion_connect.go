@@ -60,14 +60,18 @@ type mdpState struct {
 func (m *mdpState) isSwitching() bool    { return m.phase == mdpSwitching }
 func (m *mdpState) isLockedBridge() bool { return m.phase == mdpLockedBridge }
 func (m *mdpState) hasOffer() bool       { return m.offer.addr != "" }
+func (m *mdpState) offerPaired() bool    { return m.offer.paired }
 func (m *mdpState) showOfferBanner() bool {
 	return m.offer.addr != "" && !m.offer.dismiss
 }
-func (m *mdpState) canReconnectMDP(mode string) bool {
-	return m.phase == mdpUpgraded && m.addr != "" && mode != "off"
+func (m *mdpState) reconnectMDPAddr(enabled bool) (string, bool) {
+	if !enabled || m.phase != mdpUpgraded || m.addr == "" {
+		return "", false
+	}
+	return m.addr, true
 }
 func (m *mdpState) canAutoUpgradeFromBridge() bool {
-	return m.phase == mdpLockedBridge && !m.autoPaused
+	return m.phase == mdpLockedBridge
 }
 
 func (m *mdpState) setOffer(addr string, info *companion.ProbeInfo, target viewer.Target, paired bool) {
@@ -81,19 +85,19 @@ func (m *mdpState) dismissOffer() {
 	m.offer.dismiss = true
 }
 
-func (m *mdpState) takeOffer() (addr string, info *companion.ProbeInfo, target viewer.Target, ok bool) {
+func (m *mdpState) currentOffer() (addr string, info *companion.ProbeInfo, target viewer.Target, ok bool) {
 	if m.offer.addr == "" {
 		return "", nil, viewer.Target{}, false
 	}
 	return m.offer.addr, m.offer.info, m.offer.target, true
 }
 
-func (m *mdpState) beginSwitch(target viewer.Target, now time.Time) {
+func (m *mdpState) beginSwitch(target viewer.Target) {
 	m.phase = mdpSwitching
 	m.addr = ""
 	m.offer = mdpOffer{target: target}
 	m.autoPaused = false
-	m.upgradedAt = now
+	m.upgradedAt = time.Time{}
 }
 
 func (m *mdpState) cancelSwitch() viewer.Target {
@@ -104,10 +108,19 @@ func (m *mdpState) cancelSwitch() viewer.Target {
 	return target
 }
 
-func (m *mdpState) onCompanionConnected(addr string) {
+func (m *mdpState) onCompanionConnected(addr string, now time.Time) {
+	if m.phase == mdpSwitching {
+		m.upgradedAt = now
+	}
 	m.phase = mdpUpgraded
 	m.addr = addr
 	m.offer = mdpOffer{}
+}
+
+func (m *mdpState) onRFBConnectStart() {
+	if m.phase == mdpLockedBridge {
+		m.phase = mdpIdle
+	}
 }
 
 func (m *mdpState) onRFBConnected() {
@@ -116,6 +129,12 @@ func (m *mdpState) onRFBConnected() {
 	}
 	m.addr = ""
 	m.offer.addr, m.offer.info = "", nil
+}
+
+func (m *mdpState) onConnectFailed() {
+	if m.phase == mdpLockedBridge || m.phase == mdpSwitching {
+		m.phase = mdpIdle
+	}
 }
 
 func (m *mdpState) onFallbackToARD() {
@@ -252,16 +271,13 @@ func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr st
 			a.bridgeLockedToARD(ctx, t, target, server, compAddr, fallbackToARD, compParams, rfbParams)
 			return
 		}
-		outcome := a.runCompanion(ctx, t, server, compAddr, info, fallbackToARD, true, compParams)
-		if outcome == companionOutcomeFallbackARD {
+		switch a.runCompanion(ctx, t, server, compAddr, info, fallbackToARD, true, compParams) {
+		case companionOutcomeFallbackARD:
 			a.post(func() {
 				if a.has(t) {
 					t.mdp.onFallbackToARD()
 				}
 			})
-		}
-		switch outcome {
-		case companionOutcomeFallbackARD:
 			if fallbackToARD {
 				a.runRFB(ctx, t, server, rfbParams)
 			}
@@ -466,7 +482,7 @@ func (a *app) upgradeTabToMDP(t *tab) {
 	if t == nil || !a.has(t) || t.sess == nil || t.sess.IsCompanion() {
 		return
 	}
-	compAddr, info, target, ok := t.mdp.takeOffer()
+	compAddr, info, target, ok := t.mdp.currentOffer()
 	if !ok {
 		return
 	}
@@ -479,8 +495,8 @@ func (a *app) upgradeTabToMDP(t *tab) {
 	a.releaseKeys(t)
 	a.endSession(t)
 	old.Close()
-	t.mdp.beginSwitch(target, time.Now())
-	a.connectCompanion(t, target, server, compAddr, info, true, false)
+	t.mdp.beginSwitch(target)
+	a.connectCompanion(t, target, server, compAddr, info, true, true)
 }
 
 // switchBack reconnects t the way it was before upgradeTabToMDP, after the

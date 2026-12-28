@@ -1162,7 +1162,7 @@ func TestMDPStateTransitions(t *testing.T) {
 	}
 
 	// beginSwitch -> cancelSwitch restores target, clears addr, keeps banner dismissed.
-	m.beginSwitch(target, now)
+	m.beginSwitch(target)
 	if !m.isSwitching() || m.hasOffer() {
 		t.Fatalf("expected switching phase with offer cleared: %+v", m)
 	}
@@ -1171,20 +1171,41 @@ func TestMDPStateTransitions(t *testing.T) {
 		t.Fatalf("cancelSwitch: target=%+v state=%+v", gotTarget, m)
 	}
 
-	// Companion connect -> endSession preserves upgraded state for reconnect / Use Here.
-	m.onCompanionConnected("mac.local:5910")
-	if !m.canReconnectMDP("auto") || m.canReconnectMDP("off") {
-		t.Fatalf("canReconnectMDP mismatch: %+v", m)
+	// Manual switch hitting a LockBlocked host immediately does not falsely trip the bounce guard.
+	m.beginSwitch(target)
+	if paused := m.enterLockBridge(now); paused || !m.isLockedBridge() {
+		t.Fatalf("lock bridge right after beginSwitch should not trip bounce guard: paused=%v state=%+v", paused, m)
+	}
+	// A failed/canceled lock-bridge connect clears mdpLockedBridge so a normal RFB retry doesn't inherit it.
+	m.onConnectFailed()
+	if m.isLockedBridge() || m.phase != mdpIdle {
+		t.Fatalf("onConnectFailed must clear mdpLockedBridge: %+v", m)
+	}
+
+	// Companion connect after beginSwitch records upgradedAt and endSession preserves upgraded addr.
+	m.beginSwitch(target)
+	m.onCompanionConnected("mac.local:5910", now)
+	if addr, ok := m.reconnectMDPAddr(true); !ok || addr != "mac.local:5910" {
+		t.Fatalf("reconnectMDPAddr(true) = (%q, %v), want (mac.local:5910, true)", addr, ok)
+	}
+	if _, ok := m.reconnectMDPAddr(false); ok {
+		t.Fatalf("reconnectMDPAddr(false) should be false: %+v", m)
+	}
+	if m.upgradedAt != now {
+		t.Fatalf("expected upgradedAt recorded on companion connect after switch: %+v", m)
 	}
 	m.onSessionEnded()
-	if !m.canReconnectMDP("auto") {
+	if _, ok := m.reconnectMDPAddr(true); !ok {
 		t.Fatalf("onSessionEnded dropped upgraded MDP addr: %+v", m)
 	}
 
 	// Fallback to ARD clears upgraded addr atomically.
 	m.onFallbackToARD()
-	if m.phase != mdpIdle || m.addr != "" || m.canReconnectMDP("auto") {
+	if m.phase != mdpIdle || m.addr != "" {
 		t.Fatalf("onFallbackToARD left stale state: %+v", m)
+	}
+	if _, ok := m.reconnectMDPAddr(true); ok {
+		t.Fatalf("onFallbackToARD should disable reconnectMDPAddr: %+v", m)
 	}
 
 	// Lock bridge enters bridge phase, preserves it across RFB connect, and bounce-guards rapid re-lock.
@@ -1200,4 +1221,22 @@ func TestMDPStateTransitions(t *testing.T) {
 	if paused := m.enterLockBridge(now.Add(2*time.Minute + 10*time.Second)); !paused || m.isLockedBridge() || !m.autoPaused {
 		t.Fatalf("rapid re-lock should pause auto-upgrade: paused=%v state=%+v", paused, m)
 	}
+}
+
+func TestDirectMDPWorksWhenCompanionModeOff(t *testing.T) {
+	cs := startTestCompanionServer(t, "direct-off-tok")
+
+	a := newTestApp(t)
+	a.cfg.CompanionMode = "off"
+	a.cfg.Remember = true
+	if err := a.known.AddCert(cs.addr, cs.certDER); err != nil {
+		t.Fatal(err)
+	}
+	a.saveCredential(cs.addr, credCompanion, credential{Pass: "direct-off-tok"})
+
+	a.open("mdp://" + cs.addr)
+	a.until("direct mdp:// connected with CompanionMode=off", func() bool {
+		return a.active != nil && a.active.sess != nil && a.active.sess.IsCompanion()
+	})
+	a.disconnect()
 }

@@ -421,9 +421,11 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 		a.connectCompanion(t, target, server, target.Addr(), nil, false, again)
 	default: // VNC / ARD connect directly; MDP is offered calmly in-session.
 		a.disconnectRDP(t)
-		if again && t.mdp.canReconnectMDP(a.cfg.EffectiveCompanionMode()) {
-			a.connectCompanion(t, target, server, t.mdp.addr, nil, true, true)
-			return
+		if again {
+			if addr, ok := t.mdp.reconnectMDPAddr(a.cfg.EffectiveCompanionMode() != "off"); ok {
+				a.connectCompanion(t, target, server, addr, nil, true, true)
+				return
+			}
 		}
 		a.connectRFB(t, target, server, again)
 	}
@@ -507,6 +509,7 @@ func (a *app) connectRFB(t *tab, target viewer.Target, server string, again bool
 		a.cfg.Username = a.user
 		a.saveConfig()
 	}
+	t.mdp.onRFBConnectStart()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.connecting, t.cancel = true, cancel
 	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
@@ -801,6 +804,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	// reconnect writes nothing of it.
 	saved := slices.Contains(a.cfg.Servers, server)
 	if err != nil {
+		t.mdp.onConnectFailed()
 		if c := a.cfg.Computers[server]; saved && c.Last.IsZero() && c.Name == "" && !c.Never {
 			c.Never = true // it did not connect once
 			a.cfg.Computers[server] = c
@@ -827,13 +831,14 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		return
 	}
 	if s == nil {
+		t.mdp.onConnectFailed()
 		t.cancelReconnect()
 		return // canceled
 	}
 	t.cancelReconnect()
 	if s.IsCompanion() {
 		t.sess, t.addr, t.compToken, t.secType = s, addr, pass, s.SecurityType()
-		t.mdp.onCompanionConnected(addr)
+		t.mdp.onCompanionConnected(addr, time.Now())
 	} else {
 		t.sess, t.addr, t.user, t.pass, t.secType = s, addr, user, pass, s.SecurityType()
 		t.mdp.onRFBConnected()

@@ -344,7 +344,7 @@ func (a *app) sessionView(t *tab) {
 								"monitor-play",
 								locales.MdpUpgradeAvailableTitle(),
 								a.str(func() string {
-									if t.mdp.offer.paired {
+									if t.mdp.offerPaired() {
 										return locales.MdpUpgradeAvailableDetail()
 									}
 									return locales.MdpUpgradeAvailableDetail() + "\n" + locales.MdpUpgradePairingNote()
