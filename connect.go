@@ -562,7 +562,9 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 	// used is the password, usedUser the account.
 	var used, usedUser string
 	var fromStore, typed, warned bool
-	useStore, rejected := cfg.Remember, p.rejected
+	// Once a sign-in was refused the user is asked: a stored record would
+	// replace the account name typed, and send its password again.
+	useStore, rejected := cfg.Remember && !p.rejected, p.rejected
 	var secType atomic.Uint32
 	clientName, _ := os.Hostname()
 	opt := rfb.Options{
@@ -847,7 +849,9 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		pairingThrottled := errors.Is(err, companion.ErrPairingCooldown) || errors.Is(err, companion.ErrPairingLocked)
 		compAuthFail := errors.Is(err, companion.ErrAuthFailed) && !pairingThrottled
 		authFail := errors.As(err, &ae) || rdp.IsCredentialProblem(err) || errors.Is(err, companion.ErrAuthFailed)
-		t.authRejected = authFail && !compAuthFail && !pairingThrottled
+		if authFail { // another failure says nothing about the last sign-in
+			t.authRejected = !compAuthFail && !pairingThrottled
+		}
 		if authFail && !pairingThrottled {
 			if compAuthFail {
 				t.compToken = "" // Retry asks again

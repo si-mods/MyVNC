@@ -244,9 +244,7 @@ func (a *app) editView(k *colors) {
 				ui.TextInput(bind(a, &a.editForm.user)).Placeholder(locales.UsernamePlaceholder()).OnSubmit(submit)
 			})
 		})
-		ui.Field(locales.Password(), func() {
-			a.savedPassword(&a.editForm.pass, func() bool { return a.editForm.hasPass }).OnSubmit(submit)
-		})
+		a.savedPassword(&a.editForm.pass, func() bool { return a.editForm.hasPass }, submit)
 		a.show(func() bool { return !isRDP() && !isComp() }, func() {
 			ui.Field(locales.Authentication(), func() {
 				selectOf(a, &a.editForm.auth, authChoices, authName, nil)
@@ -442,10 +440,7 @@ func (a *app) saveEdit() {
 		t.server = newServer
 		if t.failed() {
 			t.target = newServer
-			t.user = c.Username
-			t.pass = ""
-			t.compToken = ""
-			t.authRejected = false
+			t.signInAs(c.Username)
 		}
 		if t.rdp != nil || (t.sess == nil && newTarget.Scheme == viewer.SchemeRDP) {
 			t.name = rdpTabName(newServer, c)

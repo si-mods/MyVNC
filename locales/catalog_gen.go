@@ -893,18 +893,18 @@ func (msgs Messages) KeepPassword() string {
 	return Catalog.Format(msgs.locale, "keepPassword", nil)
 }
 
-// PasswordNotKept says "Turn on Remember password in Settings first"
+// PasswordNotKept says "Turn on Remember password to save one"
 // in the language the app shows.
 //
-// Placeholder of a password field that is off, as passwords are not saved.
+// Hint under a password field that is off, as passwords are not saved.
 func PasswordNotKept() string {
 	return Catalog.Say("passwordNotKept", nil)
 }
 
-// PasswordNotKept says "Turn on Remember password in Settings first"
+// PasswordNotKept says "Turn on Remember password to save one"
 // in the language of msgs.
 //
-// Placeholder of a password field that is off, as passwords are not saved.
+// Hint under a password field that is off, as passwords are not saved.
 func (msgs Messages) PasswordNotKept() string {
 	return Catalog.Format(msgs.locale, "passwordNotKept", nil)
 }

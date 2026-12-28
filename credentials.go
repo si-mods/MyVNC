@@ -291,6 +291,11 @@ func (a *app) saveCredEdit() {
 		a.forgetAllCredentials(addr) // only the account name is kept
 	}
 	a.cfg.Computers[a.credFor] = c
+	for _, t := range a.tabs {
+		if t.server == a.credFor && t.failed() {
+			t.signInAs(c.Username)
+		}
+	}
 	a.credOpen, a.credPass, a.credErr, a.credRows = false, "", "", nil
 	a.saveConfig()
 }
@@ -329,7 +334,8 @@ func (a *app) forgetAllPasswords() {
 }
 
 // forgetServerWithUndo drops the account name and the passwords kept for
-// server, and offers to put them back for as long as its toast shows.
+// server, and offers to put back what was not saved anew for as long as its
+// toast shows.
 func (a *app) forgetServerWithUndo(server string) {
 	kept := map[credRecord]credential{}
 	for _, r := range a.credRecords(server) {
@@ -354,8 +360,18 @@ func (a *app) forgetServerWithUndo(server string) {
 		Action:  locales.Undo(),
 		Timeout: 6 * time.Second,
 		OnAction: a.on(func() {
+			// What was saved since stays, as a password typed in the meantime.
+			if now := a.cfg.Computers[server].Username; now != "" {
+				user = now
+			}
 			if a.cfg.Remember { // else it was turned off since, which deletes them all
 				for r, c := range kept {
+					if _, ok := a.loadCredential(r.addr, r.kind); ok {
+						continue
+					}
+					if r.kind == credAccount && user != "" {
+						c.User = user
+					}
 					if err := a.saveCredential(r.addr, r.kind, c); err != nil {
 						a.notifyError(locales.CredentialNotSaved(err.Error()))
 						return

@@ -93,7 +93,7 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 		defer cancel()
 		var used, usedUser string
 		var fromStore bool
-		useStore := cfg.Remember
+		useStore := cfg.Remember && !rejected // as in runRFB
 
 		if pass == "" && useStore {
 			if c, ok := a.loadCredential(addr, credAccount); ok {

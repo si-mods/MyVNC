@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -194,7 +195,7 @@ func TestCredentialEditorSaysWhatItCannotSave(t *testing.T) {
 	a.cfg.Servers = []string{server}
 	a.cfg.Remember = false
 	a.click("Settings", "Credentials", "Edit credentials for "+server)
-	if in, ok := a.tt.AccessByRole(ui.RoleTextField, "Password"); !ok || !in.Disabled || in.Placeholder != "Turn on Remember password in Settings first" {
+	if in, ok := a.tt.AccessByRole(ui.RoleTextField, "Password"); !ok || !in.Disabled || in.Description != "Turn on Remember password to save one" {
 		t.Errorf("the password field takes a password that is not kept: %+v", in)
 	}
 	a.tt.Type("yibo")
@@ -213,5 +214,37 @@ func TestCredentialEditorSaysWhatItCannotSave(t *testing.T) {
 	a.click("Save")
 	if !a.credOpen || a.credPass != "secret" || !a.tt.HasText("Could not save the password: store locked") {
 		t.Errorf("open %v, texts %q", a.credOpen, a.tt.Texts())
+	}
+}
+
+// Undo of Forget brings back what is gone, not over what was saved since.
+func TestForgetUndoKeepsNewerCredentials(t *testing.T) {
+	a := newTestApp(t)
+	const server = "192.0.2.10"
+	a.cfg.Servers = []string{server}
+	a.cfg.Computers[server] = viewer.Computer{Username: "old"}
+	a.cfg.Remember = true
+	addr := addrOf(server)
+	a.saveCredential(addr, credAccount, credential{User: "old", Pass: "one"})
+	a.saveCredential(addr, credVNC, credential{Pass: "two"})
+	forget := func(user, pass string) (account, vnc credential) {
+		a.click("Forget credentials for " + server)
+		a.editCredential(credRow{server: server})
+		a.credUser, a.credPass = user, pass
+		a.saveCredEdit()
+		a.tt.Frame()
+		a.click("Undo")
+		account, _ = a.loadCredential(addr, credAccount)
+		vnc, _ = a.loadCredential(addr, credVNC)
+		return account, vnc
+	}
+	a.click("Settings", "Credentials")
+	if acc, vnc := forget("new", "typed"); acc != (credential{"new", "typed"}) || vnc.Pass != "two" || a.cfg.Computers[server].Username != "new" {
+		t.Errorf("after a new password: %+v, %+v, user %q", acc, vnc, a.cfg.Computers[server].Username)
+	}
+	a.tt.Advance(20 * time.Second)
+	// A new name alone goes with the password that comes back.
+	if acc, _ := forget("newer", ""); acc != (credential{"newer", "typed"}) || a.cfg.Computers[server].Username != "newer" {
+		t.Errorf("after a new name: %+v, user %q", acc, a.cfg.Computers[server].Username)
 	}
 }

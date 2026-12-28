@@ -151,6 +151,12 @@ func (t *tab) failed() bool {
 	return !t.connecting && t.sess == nil && t.rdp == nil && !t.rc.active
 }
 
+// signInAs has a failed tab sign in anew as user, with nothing kept from
+// its last try: the user changed the computer's credentials.
+func (t *tab) signInAs(user string) {
+	t.user, t.pass, t.compToken, t.authRejected = user, "", "", false
+}
+
 // live reports whether t holds a session or is getting one.
 func (t *tab) live() bool { return !t.failed() }
 

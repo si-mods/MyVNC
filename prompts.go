@@ -138,9 +138,7 @@ func (a *app) prompts() {
 		ui.Field(locales.Username(), func() {
 			ui.TextInput(bind(a, &a.credUser)).OnSubmit(save).AutoFocus()
 		})
-		ui.Field(locales.Password(), func() {
-			a.savedPassword(&a.credPass, func() bool { return a.credHas }).OnSubmit(save)
-		}).Error(a.str(func() string { return a.credErr }))
+		a.savedPassword(&a.credPass, func() bool { return a.credHas }, save).Error(a.str(func() string { return a.credErr }))
 		ui.Text(locales.CredentialsHelp()).Style(s.FontSize(scaled(12)), s.Wrap(true))
 		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { a.credOpen = false }))
@@ -154,21 +152,24 @@ func (a *app) prompts() {
 	})
 }
 
-// savedPassword is the input of a password to store. While passwords are not
-// remembered nothing typed would be kept: it is off, and says why.
-func (a *app) savedPassword(value *string, has func() bool) *ui.TextInputElement {
-	in := ui.TextInput(bind(a, value)).Password(true).
-		Placeholder(a.str(func() string {
-			switch {
-			case !a.cfg.Remember:
-				return locales.PasswordNotKept()
-			case has():
-				return locales.KeepPassword()
-			}
-			return ""
-		}))
-	in.Disabled(a.is(func() bool { return !a.cfg.Remember }))
-	return in
+// savedPassword is the field of a password to store. While passwords are not
+// remembered nothing typed would be kept: it is off, and says why under it.
+func (a *app) savedPassword(value *string, has func() bool, submit func()) *ui.FieldElement {
+	off := a.is(func() bool { return !a.cfg.Remember })
+	return ui.Field(locales.Password(), func() {
+		ui.TextInput(bind(a, value)).Password(true).OnSubmit(submit).
+			Placeholder(func() string {
+				if !off() && has() {
+					return locales.KeepPassword()
+				}
+				return ""
+			}).Disabled(off)
+	}).Description(func() string {
+		if off() {
+			return locales.PasswordNotKept()
+		}
+		return ""
+	})
 }
 
 // authPrompt asks for the account and password of t's connection.

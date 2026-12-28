@@ -111,7 +111,7 @@ func TestEditDialogPasswordNeedsRemember(t *testing.T) {
 	}
 	a.cfg.Remember = false
 	a.tt.Frame()
-	if in, _ := a.tt.AccessByRole(ui.RoleTextField, "Password"); !in.Disabled || in.Placeholder != "Turn on Remember password in Settings first" {
+	if in, _ := a.tt.AccessByRole(ui.RoleTextField, "Password"); !in.Disabled || in.Description != "Turn on Remember password to save one" {
 		t.Errorf("Password while not remembered: %+v", in)
 	}
 	a.editOpen = false
