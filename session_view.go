@@ -1324,9 +1324,8 @@ func (a *app) screenView(t *tab) {
 	type screenKey struct {
 		scaling string
 		sess    *viewer.Session
-		hooked  bool
 	}
-	keyed(a, func() screenKey { return screenKey{a.scaling(), t.sess, a.winHooked} }, func(key screenKey) {
+	keyed(a, func() screenKey { return screenKey{a.scaling(), t.sess} }, func(key screenKey) {
 		sess, scaling := key.sess, key.scaling
 		if sess == nil {
 			return
@@ -1368,14 +1367,11 @@ func (a *app) screenView(t *tab) {
 			}
 			return 0
 		}))
-		if !key.hooked {
-			// Without the keyboard hook (macOS) the window types characters
-			// only into an element that takes text: the session screen is a
-			// text input client, whose text the InputText observer below
-			// sends. The remote desktop's own IME composes, so the local one
-			// stays off.
-			box.TextInputClient(screenText{})
-		}
+		// The session screen is a text input client with NoInputMethod so the
+		// remote desktop's own IME composes while local IME stays off on both
+		// macOS (where InputText drives keyInput) and Windows (where mygo
+		// cleanly detaches IMM32 on focus without drifting from its IME cache).
+		box.TextInputClient(screenText{})
 		box.OnPointer(func(pe ui.PointerEvent) {
 			ev := ptrEvent{X: pe.X, Y: pe.Y, Button: pe.Button}
 			switch pe.Kind {

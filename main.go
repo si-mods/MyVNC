@@ -265,7 +265,10 @@ type app struct {
 	newRDP                  func() (*win32.RDP, error)
 	rdpConnect              func(r *win32.RDP, host string, port int, user, pass, domain string) error
 	setFullScreen           func(bool)
-	grab                    func(on bool) // the keyboard grab of Win, Alt+Tab…
+	setGrab                 func(on bool) // toggles low-level keyboard grab of Win, Alt+Tab…
+	closeKeyboard           func()        // uninstalls the Win32 keyboard hook & grab on shutdown
+	grabbed                 bool          // last grab state applied via setGrab
+	remoteKeyOwned          bool          // whether a remote session owned keyboard input on last sync
 	beep                    func()
 	localLED                func() uint32
 	setLED                  func(uint32) error
@@ -718,6 +721,9 @@ func main() {
 			a.stopHiddenDesktop()
 			a.stopMacHost()
 			a.flushConfigSave()
+			if a.closeKeyboard != nil {
+				a.closeKeyboard()
+			}
 			win32.UnregisterFileDrop()
 			for _, t := range a.tabs {
 				t.xfers.Close() // staged downloads go; nothing is kept across runs

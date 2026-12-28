@@ -31,6 +31,7 @@ func (a *app) bump() {
 	if a.rev != nil {
 		a.rev.Set(a.rev.Peek() + 1)
 	}
+	a.syncKeyboardCapture()
 	a.syncTray()
 }
 
@@ -213,7 +214,6 @@ func (a *app) view() {
 	})
 	ui.Watch(a.rev.Get, func(int, int) {
 		a.flushPendingToasts(c)
-		a.updateGrab()
 	})
 	// Settings cover an embedded Remote Desktop control, a native window.
 	ui.Watch(func() *tab {

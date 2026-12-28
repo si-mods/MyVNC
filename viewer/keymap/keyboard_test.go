@@ -64,7 +64,7 @@ func (l *fakeLayout) VKToChar(vk uint16) uint32 {
 var fakeScans = map[uint16]uint16{
 	0x1e: 'A', 0x30: 'B', 0x2e: 'C', 0x22: 'G', 0x32: 'M',
 	0x39: VK_SPACE, 0x1c: VK_RETURN, 0xe01c: VK_RETURN,
-	0x1d: VK_CONTROL, 0x38: VK_MENU, 0x2a: VK_SHIFT,
+	0x1d: VK_CONTROL, 0xe01d: VK_RCONTROL, 0x38: VK_MENU, 0x2a: VK_SHIFT, 0x36: VK_RSHIFT,
 	0x02: '1', 0x0a: '9', 0x14: 'T', 0xe049: VK_PRIOR, 0xe051: VK_NEXT,
 }
 
@@ -482,6 +482,31 @@ func TestModifierAutorepeat(t *testing.T) {
 			{down('A', 0x1e, false), []Event{press(0x1e, 'a')}},
 			{up('A', 0x1e, false), []Event{release(0x1e, 'a')}},
 		})
+	})
+}
+
+func TestProcessKeyRecoversVKFromScan(t *testing.T) {
+	k := NewKeyboard(usLayout())
+	run(t, k, []step{
+		// Windows Chinese/CJK IME sends VK_PROCESSKEY (0xE5) with real scan codes
+		// when Grab is inactive; recovering VK from ScanToVK keeps ARD letters working.
+		{down(VK_PROCESSKEY, 0x1e, false), []Event{press(0x1e, 'a')}},
+		{up(VK_PROCESSKEY, 0x1e, false), []Event{release(0x1e, 'a')}},
+		{down(VK_PROCESSKEY, 0x1e, false, VK_LSHIFT), []Event{press(0x1e, 'A')}},
+		{up('A', 0x1e, false), []Event{release(0x1e, 'A')}},
+		{down(VK_PROCESSKEY, 0x02, false), []Event{press(0x02, '1')}},
+		{up(VK_PROCESSKEY, 0x02, false), []Event{release(0x02, '1')}},
+		{down(VK_PROCESSKEY, 0x39, false), []Event{press(0x39, XK_space)}},
+		{up(VK_PROCESSKEY, 0x39, false), []Event{release(0x39, XK_space)}},
+		{down(VK_PROCESSKEY, 0x1c, true), []Event{press(0x9c, XK_KP_Enter)}},
+		{up(VK_PROCESSKEY, 0x1c, true), []Event{release(0x9c, XK_KP_Enter)}},
+		// Sided modifiers returned by ScanToVK normalize to the right X11 keysym.
+		{down(VK_PROCESSKEY, 0x36, false), []Event{press(0x36, XK_Shift_R)}},
+		{up(VK_PROCESSKEY, 0x36, false), []Event{release(0x36, XK_Shift_R)}},
+		{down(VK_PROCESSKEY, 0x1d, true), []Event{press(0x9d, XK_Control_R)}},
+		{up(VK_PROCESSKEY, 0x1d, true), []Event{release(0x9d, XK_Control_R)}},
+		// VK_PROCESSKEY with no scan code is ignored cleanly.
+		{down(VK_PROCESSKEY, 0, false), nil},
 	})
 }
 

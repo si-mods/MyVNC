@@ -172,6 +172,7 @@ const (
 	VK_LAUNCH_MEDIA_SELECT = 0xb5
 	VK_LAUNCH_APP1         = 0xb6
 	VK_LAUNCH_APP2         = 0xb7
+	VK_PROCESSKEY          = 0xe5
 	VK_PACKET              = 0xe7
 	VK_OEM_ATTN            = 0xf0
 	VK_OEM_FINISH          = 0xf1

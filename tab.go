@@ -198,7 +198,7 @@ func (a *app) activate(t *tab) {
 	if a.win == nil || a.win.IsFullScreen() != full {
 		a.fullScreen(full)
 	}
-	a.updateGrab()
+	a.syncKeyboardCapture()
 }
 
 // leave puts the active tab t in the background.

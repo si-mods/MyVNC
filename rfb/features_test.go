@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"errors"
 	"image"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/si-mods/MyVNC/rfb/ard"
 	"github.com/si-mods/MyVNC/rfb/decode"
 	"github.com/si-mods/MyVNC/rfb/pixel"
 )
@@ -91,6 +93,53 @@ func TestQEMUKeyEvent(t *testing.T) {
 		[]byte{255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x1e}) // keysym-less key still goes out
 	call(t, s, func() error { return c.KeyEvent(0x62, false) }, // code 0: keysym path
 		[]byte{msgKeyEvent, 0, 0, 0, 0, 0, 0, 0x62})
+}
+
+func TestARDKeyEventHandlesZeroAndUnicodeKeysyms(t *testing.T) {
+	var out bytes.Buffer
+	key := [16]byte{1, 2, 3, 4}
+	c := &Client{out: &out, appleARD: true, ardKey: &key}
+	if err := c.KeyEventCode(0x1e, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("wrote %d bytes for zero keysym on pre-encryption ARD; want 0", out.Len())
+	}
+	const cjkZhong = 0x01004e2d // '中'
+	for _, ks := range []uint32{'a', cjkZhong} {
+		out.Reset()
+		if err := c.KeyEventCode(0x1e, ks, true); err != nil {
+			t.Fatal(err)
+		}
+		got := out.Bytes()
+		if len(got) != 18 || got[0] != 0x10 || got[1] != 0 {
+			t.Fatalf("pre-encryption ARD packet for %#x: len=%d hdr=%x", ks, len(got), got[:min(len(got), 2)])
+		}
+		var blk [16]byte
+		copy(blk[:], got[2:])
+		plain := ard.DecryptBlock(key, blk)
+		if plain[0] != 0xff || plain[1] != 1 || binary.BigEndian.Uint32(plain[2:6]) != ks {
+			t.Fatalf("pre-encryption ARD decrypted %x, want keysym %#x down=1", plain[:6], ks)
+		}
+	}
+	// Once session encryption is active, KeyEventCode sends standard RFB 0x04
+	// (wrapped by the session stream) for both ASCII and CJK Unicode keysyms,
+	// and still drops zero keysyms even when a scan code is present.
+	c.ardEnabled = true
+	out.Reset()
+	if err := c.KeyEventCode(0x1e, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("wrote %d bytes for zero keysym on encrypted ARD; want 0", out.Len())
+	}
+	if err := c.KeyEventCode(0, cjkZhong, true); err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{msgKeyEvent, 1, 0, 0, 0x01, 0x00, 0x4e, 0x2d}
+	if !bytes.Equal(out.Bytes(), want) {
+		t.Fatalf("encrypted ARD CJK packet = %x, want %x", out.Bytes(), want)
+	}
 }
 
 func TestContinuousUpdatesAndFence(t *testing.T) {
