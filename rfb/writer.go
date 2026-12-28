@@ -498,10 +498,6 @@ func (c *Client) KeyEventCode(code, keysym uint32, down bool) error {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.appleARD && !c.ardEnabled && c.ardKey != nil {
-		blk := ard.KeyEventBlock(*c.ardKey, keysym, down, keyStamp())
-		return c.writeLocked(append([]byte{0x10, 0}, blk[:]...))
-	}
 	if c.qemuKeys && code != 0 && !c.appleARD {
 		b := be.AppendUint16([]byte{msgQEMUClient, qemuExtendedKeyEvent}, uint16(bool8(down)))
 		b = be.AppendUint32(b, keysym)
@@ -509,6 +505,10 @@ func (c *Client) KeyEventCode(code, keysym uint32, down bool) error {
 	}
 	if keysym == 0 {
 		return nil // meaningless without a keysym
+	}
+	if c.appleARD && !c.ardEnabled && c.ardKey != nil {
+		blk := ard.KeyEventBlock(*c.ardKey, keysym, down, keyStamp())
+		return c.writeLocked(append([]byte{0x10, 0}, blk[:]...))
 	}
 	return c.writeLocked(be.AppendUint32([]byte{msgKeyEvent, bool8(down), 0, 0}, keysym))
 }

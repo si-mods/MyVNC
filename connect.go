@@ -920,7 +920,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	}
 	a.sendClipboard(t)
 	a.fullScreen(a.cfg.FullScreen)
-	a.updateGrab()
+	a.syncKeyboardCapture()
 }
 
 // disconnect closes the active tab.
@@ -1040,7 +1040,7 @@ func (a *app) connectRDP(t *tab, target viewer.Target, server string) {
 		a.disconnectRDP(t)
 		return
 	}
-	a.updateGrab()
+	a.syncKeyboardCapture()
 }
 
 func (a *app) rdpLoginComplete(t *tab, r *win32.RDP, server, addr, account, pass string) {
@@ -1156,7 +1156,7 @@ func (a *app) disconnectRDP(t *tab) {
 	}
 	t.rdpAddr = ""
 	a.setTitle(t, false)
-	a.updateGrab()
+	a.syncKeyboardCapture()
 }
 
 // releaseKeys lets go of the keys held in t, whose session is about to be
@@ -1179,7 +1179,7 @@ func (a *app) endSession(t *tab) {
 	t.gatherAsked = false
 	t.mdp.onSessionEnded()
 	a.setTitle(t, false)
-	a.updateGrab()
+	a.syncKeyboardCapture()
 }
 
 func (a *app) disconnected(t *tab, s *viewer.Session, err error) {

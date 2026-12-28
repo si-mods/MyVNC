@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/si-mods/MyVNC/viewer/keymap"
@@ -23,7 +24,7 @@ var seen []uint32
 
 func testWndProc(hwnd, m, wp, lp uintptr) uintptr {
 	switch m {
-	case wmKeyDown, wmKeyUp, 0x0102: // WM_CHAR
+	case wmKeyDown, wmKeyUp, wmChar:
 		seen = append(seen, uint32(m))
 	}
 	r, _, _ := procDefWindowProcW.Call(hwnd, m, wp, lp)
@@ -41,7 +42,7 @@ func pump() {
 	}
 }
 
-func TestInstall(t *testing.T) {
+func TestInstallKeyboard(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -63,17 +64,28 @@ func TestInstall(t *testing.T) {
 		t.Skip("no child window")
 	}
 
+	seen = nil
 	var got []keymap.WinKey
+	var gotText []rune
 	take := true
-	uninstall, err := Install(top, func(ev keymap.WinKey) bool {
-		got = append(got, ev)
-		return take
+	wantsText := false
+	hook, err := InstallKeyboard(top, KeyboardCallbacks{
+		OnKey: func(ev keymap.WinKey) bool {
+			got = append(got, ev)
+			return take
+		},
+		WantsText: func() bool { return wantsText },
+		OnText: func(r rune) bool {
+			gotText = append(gotText, r)
+			return true
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Install(top, nil); err == nil {
-		t.Error("second Install succeeded")
+	defer hook.Close()
+	if _, err := InstallKeyboard(top, KeyboardCallbacks{OnKey: func(keymap.WinKey) bool { return false }}); err == nil {
+		t.Error("second InstallKeyboard succeeded")
 	}
 
 	// 'A', scan 0x1e, as the focused child window gets it.
@@ -93,7 +105,31 @@ func TestInstall(t *testing.T) {
 		t.Errorf("taken keys reached the window: %x", seen)
 	}
 
+	// Posted WM_CHAR (CJK and surrogate pairs) is captured only when WantsText is true.
+	wantsText = true
+	r1, r2 := utf16.EncodeRune('😀')
+	procPostMessageW.Call(child, wmChar, '中', 0)
+	procPostMessageW.Call(child, wmChar, uintptr(r1), 0)
+	procPostMessageW.Call(child, wmChar, uintptr(r2), 0)
+	pump()
+	if want := []rune{'中', '😀'}; !slices.Equal(gotText, want) {
+		t.Errorf("gotText = %q, want %q", gotText, want)
+	}
+	if len(seen) != 0 {
+		t.Errorf("taken WM_CHAR reached the window: %x", seen)
+	}
+
+	// When WantsText is false (e.g. modal open), WM_CHAR passes through untouched.
+	wantsText = false
+	gotText = nil
+	procPostMessageW.Call(child, wmChar, '文', 0)
+	pump()
+	if len(gotText) != 0 || !slices.Equal(seen, []uint32{wmChar}) {
+		t.Errorf("untaken WM_CHAR: gotText=%q seen=%x", gotText, seen)
+	}
+
 	// Keys the callback leaves go on, and get translated.
+	seen = nil
 	take = false
 	procPostMessageW.Call(child, wmKeyDown, 'A', 0x1e<<16|1)
 	pump()
@@ -101,12 +137,13 @@ func TestInstall(t *testing.T) {
 		t.Errorf("untaken key: window got %x", seen)
 	}
 
-	uninstall()
+	hook.Close()
+	hook.Close() // idempotent
 	got, seen = nil, nil
 	procPostMessageW.Call(child, wmKeyDown, 'A', 0x1e<<16|1)
 	pump()
 	if len(got) != 0 || len(seen) == 0 {
-		t.Errorf("after uninstall: callback %d, window %x", len(got), seen)
+		t.Errorf("after Close: callback %d, window %x", len(got), seen)
 	}
 }
 
@@ -143,23 +180,33 @@ func TestLayout(t *testing.T) {
 
 func TestGrabStartStop(t *testing.T) {
 	// No window is the foreground window 1, so nothing is intercepted.
-	release, err := Grab(1)
-	if err != nil {
+	h := &KeyboardHook{hwnd: 1}
+	if err := h.SetGrab(true); err != nil {
 		t.Skipf("low-level hook: %v", err)
 	}
-	if _, err := Grab(1); err == nil {
-		t.Error("second Grab succeeded")
+	if !h.Grabbing() {
+		t.Fatal("expected Grabbing() to be true")
 	}
-	release()
-	release() // idempotent
-	if grabbing.Load() || grabTarget.Load() != 0 {
+	// Idempotent second enable succeeds without error.
+	if err := h.SetGrab(true); err != nil {
+		t.Fatalf("idempotent SetGrab(true): %v", err)
+	}
+	if err := h.SetGrab(false); err != nil {
+		t.Fatalf("SetGrab(false): %v", err)
+	}
+	if err := h.SetGrab(false); err != nil {
+		t.Fatalf("idempotent SetGrab(false): %v", err)
+	}
+	if h.Grabbing() || activeGrabTarget.Load() != 0 {
 		t.Fatal("grab still active")
 	}
-	release, err = Grab(1)
-	if err != nil {
+	if err := h.SetGrab(true); err != nil {
 		t.Fatal(err)
 	}
-	release()
+	h.Close()
+	if h.Grabbing() || activeGrabTarget.Load() != 0 {
+		t.Fatal("grab still active after Close")
+	}
 }
 
 var (
@@ -313,19 +360,19 @@ func TestGrabInjected(t *testing.T) {
 	}
 
 	var got []keymap.WinKey
-	uninstall, err := Install(hwnd, func(ev keymap.WinKey) bool {
-		got = append(got, ev)
-		return true
+	hook, err := InstallKeyboard(hwnd, KeyboardCallbacks{
+		OnKey: func(ev keymap.WinKey) bool {
+			got = append(got, ev)
+			return true
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer uninstall()
-	release, err := Grab(hwnd)
-	if err != nil {
+	defer hook.Close()
+	if err := hook.SetGrab(true); err != nil {
 		t.Fatal(err)
 	}
-	defer release()
 
 	key := func(vk, scan uint16, flags uint32) input {
 		return input{Type: inputKeyboard, Ki: keybdInput{VK: vk, Scan: scan, Flags: flags}}
@@ -361,5 +408,61 @@ func TestGrabInjected(t *testing.T) {
 	}
 	if len(seen) != 0 {
 		t.Errorf("grabbed keys reached the window procedure: %x", seen)
+	}
+}
+
+func TestProcessKeyResolvesLetterWithRealWin32Layout(t *testing.T) {
+	k := keymap.NewKeyboard(&Layout{})
+	evs := k.Handle(keymap.WinKey{VK: keymap.VK_PROCESSKEY, Scan: 0x1e})
+	if len(evs) != 1 || !evs[0].Down || evs[0].Code != 0x1e || evs[0].KeySym == keymap.NoSymbol {
+		t.Fatalf("VK_PROCESSKEY scan 0x1e = %+v, want non-zero KeySym", evs)
+	}
+	upEvs := k.Handle(keymap.WinKey{Up: true, VK: keymap.VK_PROCESSKEY, Scan: 0x1e})
+	if len(upEvs) != 1 || upEvs[0].Down || upEvs[0].KeySym != evs[0].KeySym {
+		t.Fatalf("VK_PROCESSKEY keyUp = %+v, want release of %#x", upEvs, evs[0].KeySym)
+	}
+}
+
+func TestDecodeKeyMessageNeverMutatesOriginalMessage(t *testing.T) {
+	cases := []struct {
+		name      string
+		vk        uintptr
+		lparam    uintptr
+		grab      bool
+		wantVK    uint16
+		wantExt   bool
+		wantShift bool
+	}{
+		{
+			name:   "VK_PROCESSKEY preserved",
+			vk:     keymap.VK_PROCESSKEY,
+			lparam: 0x1e << 16,
+			grab:   false,
+			wantVK: keymap.VK_PROCESSKEY,
+		},
+		{
+			name:      "sided right shift normalized without mutating msg",
+			vk:        keymap.VK_RSHIFT,
+			lparam:    0x36<<16 | 1<<24,
+			grab:      true,
+			wantVK:    keymap.VK_SHIFT,
+			wantExt:   false,
+			wantShift: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := msg{Message: wmKeyDown, WParam: tc.vk, LParam: tc.lparam}
+			ev := decodeKeyMessage(&m, tc.grab)
+			if m.WParam != tc.vk || m.LParam != tc.lparam {
+				t.Fatalf("message mutated: WParam=%#x LParam=%#x, want %#x %#x", m.WParam, m.LParam, tc.vk, tc.lparam)
+			}
+			if ev.VK != tc.wantVK || ev.Extended != tc.wantExt {
+				t.Fatalf("decoded VK=%#x Ext=%v, want %#x %v", ev.VK, ev.Extended, tc.wantVK, tc.wantExt)
+			}
+			if tc.wantShift && ev.State[keymap.VK_SHIFT]&0x80 == 0 {
+				t.Fatalf("generic VK_SHIFT not set in state for sided shift")
+			}
+		})
 	}
 }

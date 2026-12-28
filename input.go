@@ -24,6 +24,7 @@ func (a *app) openMenu() {
 		a.sendKeys(a.sc.Reset())
 	}
 	t.menuOpen = true
+	a.syncKeyboardCapture()
 }
 
 // ctrlAltDel presses and releases Ctrl+Alt+Del, as TigerVNC's menu.
@@ -324,12 +325,12 @@ func (a *app) keys(evs []keymap.Event) {
 		if t != nil {
 			t.ungrabbed = false
 		}
-		a.updateGrab()
+		a.syncKeyboardCapture()
 	case keymap.ActionUngrab:
 		if t != nil {
 			t.ungrabbed = true // until the user grabs again, as TigerVNC
 		}
-		a.updateGrab()
+		a.syncKeyboardCapture()
 	case keymap.ActionFullScreen:
 		a.toggleFullScreen()
 	case keymap.ActionMenu:
@@ -363,17 +364,47 @@ func (a *app) modal() bool {
 	return a.settingsOpen || a.closeAsk || a.editOpen || a.addOpen || a.credOpen || t != nil && (t.menuOpen || t.authOpen || t.keyOpen || t.warnOpen || t.certOpen || t.sessOpen || t.dlOpen || t.xfers.Asking() != nil)
 }
 
-// updateGrab grabs the system keys while a session has the keyboard.
-func (a *app) updateGrab() {
-	if a.grab != nil {
-		t := a.active
-		a.grab(t != nil && t.rdp == nil && t.sess != nil && !a.cfg.ViewOnly && a.focused && !t.ungrabbed && !a.modal())
+// wantRemoteKeys reports whether the active remote session (non-RDP,
+// non-view-only, no modal dialog open) currently owns keyboard input.
+func (a *app) wantRemoteKeys() bool {
+	if a.modal() || a.cfg.ViewOnly {
+		return false
+	}
+	t := a.active
+	return t != nil && t.rdp == nil && t.sess != nil
+}
+
+// wantKeyboardGrab reports whether the Windows low-level system-key grab
+// should be active right now.
+func (a *app) wantKeyboardGrab() bool {
+	return a.wantRemoteKeys() && a.focused && !a.active.ungrabbed
+}
+
+// syncKeyboardCapture reconciles the low-level system-key grab and remote
+// modifier state with the current app, focus, tab, and modal state.
+func (a *app) syncKeyboardCapture() {
+	remote := a.wantRemoteKeys()
+	if a.remoteKeyOwned && !remote && a.sc != nil {
+		if t := a.active; t != nil && t.sess != nil {
+			a.sendKeys(a.sc.Reset())
+		} else {
+			a.sc.Reset()
+		}
+	}
+	a.remoteKeyOwned = remote
+
+	wantGrab := a.wantKeyboardGrab()
+	if wantGrab != a.grabbed {
+		a.grabbed = wantGrab
+		if a.setGrab != nil {
+			a.setGrab(wantGrab)
+		}
 	}
 }
 
 func (a *app) focus() {
 	a.focused = true
-	a.updateGrab()
+	a.syncKeyboardCapture()
 	t := a.active
 	if t == nil || t.sess == nil || a.cfg.ViewOnly {
 		return
@@ -389,7 +420,7 @@ func (a *app) blur() {
 		a.sendKeys(a.sc.Reset())
 	}
 	a.focused = false
-	a.updateGrab()
+	a.syncKeyboardCapture()
 	// The user may be about to paste elsewhere.
 	a.requestClipboard()
 }
@@ -433,7 +464,7 @@ func (a *app) hookKey(k keymap.WinKey) bool {
 		}
 		return false
 	}
-	if t == nil || t.sess == nil || a.cfg.ViewOnly {
+	if !a.wantRemoteKeys() {
 		return false
 	}
 	// A tab change forgets the keys held for the shortcut handler, and a
@@ -454,6 +485,23 @@ func (a *app) hookKey(k keymap.WinKey) bool {
 	return true
 }
 
+// hookText forwards a direct Unicode character (posted WM_CHAR) to the active
+// remote session as a keysym press+release pair.
+func (a *app) hookText(r rune) bool {
+	if !a.wantRemoteKeys() {
+		return false
+	}
+	ks := keymap.UCSToKeysym(uint32(r))
+	if ks == keymap.NoSymbol {
+		return false
+	}
+	a.keys([]keymap.Event{
+		{Down: true, KeySym: ks},
+		{Down: false, KeySym: ks},
+	})
+	return true
+}
+
 // wireKeyboard sends the window's keys to the session while one runs,
 // before mygo sees them.
 func wireKeyboard(a *app, win *mygo.Window) {
@@ -461,12 +509,22 @@ func wireKeyboard(a *app, win *mygo.Window) {
 	a.sc = keymap.NewShortcuts(a.kb, a.mods)
 	a.localLED, a.setLED = win32.LEDState, win32.SetLEDState
 	hwnd := win.NativeHandle()
-	_, err := win32.Install(hwnd, func(k keymap.WinKey) bool {
-		took := a.hookKey(k)
-		if took {
-			a.refresh() // a shortcut can change what shows
-		}
-		return took
+	hook, err := win32.InstallKeyboard(hwnd, win32.KeyboardCallbacks{
+		OnKey: func(k keymap.WinKey) bool {
+			took := a.hookKey(k)
+			if took {
+				a.refresh() // a shortcut can change what shows
+			}
+			return took
+		},
+		WantsText: a.wantRemoteKeys,
+		OnText: func(r rune) bool {
+			took := a.hookText(r)
+			if took {
+				a.refresh()
+			}
+			return took
+		},
 	})
 	if err != nil {
 		a.log.Warn("keyboard hook", "err", err)
@@ -474,21 +532,19 @@ func wireKeyboard(a *app, win *mygo.Window) {
 	}
 	a.winHooked = true
 	// Only while connected, so that Alt+Tab works in the connect view.
-	var release func()
 	failed := false
-	a.grab = func(on bool) {
-		switch {
-		case on && release == nil && !failed:
-			release, err = win32.Grab(hwnd)
-			if err != nil {
-				failed = true // no retrying each frame
-				a.log.Warn("keyboard grab", "err", err)
-			}
-		case !on && release != nil:
-			release()
-			release = nil
+	a.setGrab = func(on bool) {
+		if on && failed {
+			return
+		}
+		if err := hook.SetGrab(on); err != nil {
+			failed = true // no retrying each frame
+			a.grabbed = false
+			a.log.Warn("keyboard grab", "err", err)
 		}
 	}
+	a.focused = win.IsFocused()
+	a.syncKeyboardCapture()
 	win.OnFocus(func() {
 		a.focus()
 		a.refresh()

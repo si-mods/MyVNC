@@ -1,10 +1,9 @@
 // Derived from TigerVNC vncviewer/win32.c and vncviewer/KeyboardWin32.cxx
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Package win32 feeds a window's keyboard messages to a callback before
-// mygo sees them, can grab system keys (Win, Alt+Tab) while the window has
-// focus, and reads and sets the lock key LEDs. On other systems it is a
-// stub that does nothing.
+// Package win32 owns a window's keyboard capture (WH_GETMESSAGE thread hook
+// plus optional WH_KEYBOARD_LL system-key grab) and reads and sets lock key
+// LEDs. On other systems it is a stub that does nothing.
 package win32
 
 import (
@@ -14,13 +13,17 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 
 	"github.com/si-mods/MyVNC/viewer/keymap"
 )
 
 var (
+	imm32 = syscall.NewLazyDLL("imm32.dll")
 	ntdll = syscall.NewLazyDLL("ntdll.dll")
+
+	procImmGetVirtualKey = imm32.NewProc("ImmGetVirtualKey")
 
 	procGetAsyncKeyState    = user32.NewProc("GetAsyncKeyState")
 	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
@@ -46,6 +49,7 @@ const (
 	wmNull       = 0x0000
 	wmQuit       = 0x0012
 	wmKeyDown    = 0x0100
+	wmChar       = 0x0102
 	wmSysKeyDown = 0x0104
 )
 
@@ -64,32 +68,68 @@ type kbdLLHookStruct struct {
 	ExtraInfo                     uintptr
 }
 
-// The installed hook. Only touched on the thread of the window.
+// KeyboardCallbacks receives keyboard and direct character messages intercepted
+// by KeyboardHook before TranslateMessage. Returning true drops the message
+// (WM_NULL) so mygo, local IMEs, and system menus never see it.
+type KeyboardCallbacks struct {
+	// OnKey handles WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, and WM_SYSKEYUP.
+	OnKey func(keymap.WinKey) bool
+	// WantsText reports whether posted printable WM_CHAR messages should be
+	// intercepted for OnText. When nil or false, WM_CHAR passes through
+	// untouched so local UI and IME composition are never disturbed.
+	WantsText func() bool
+	// OnText receives decoded printable Unicode runes (with UTF-16 surrogate
+	// pairs assembled) from posted WM_CHAR messages when WantsText is true.
+	OnText func(rune) bool
+}
+
+// KeyboardHook owns the thread WH_GETMESSAGE hook and optional WH_KEYBOARD_LL
+// system-key grab for one top-level window. Install and control it on the
+// window's UI thread.
+type KeyboardHook struct {
+	hwnd     uintptr
+	msgHook  uintptr
+	cb       KeyboardCallbacks
+	highSurr uint16
+
+	grabbing atomic.Bool
+	grabStop func()
+	closed   bool
+}
+
+// Hook callback dispatch state: activeHook is touched only on the window
+// thread; activeGrabTarget and activeGrabState coordinate with the grab thread.
 var (
-	msgHookOnce sync.Once
-	msgHookCB   uintptr
-	msgHook     uintptr
-	root        uintptr
-	keyCB       func(keymap.WinKey) bool
+	hookInitOnce     sync.Once
+	msgHookCB        uintptr
+	llHookCB         uintptr
+	activeHook       *KeyboardHook
+	activeGrabTarget atomic.Uintptr
+	activeGrabState  [256]byte // keys down when grab started; grab thread only
 )
 
-// Install calls cb for every key message of hwnd and its child windows,
-// before the message loop translates it into characters. When cb returns
-// true the message is dropped: no WM_CHAR, no system menu for Alt or F10,
-// and mygo never sees the key. Call it on the thread of hwnd (the mygo main
-// thread); cb runs there too and must not block. One window at a time.
-func Install(hwnd uintptr, cb func(keymap.WinKey) bool) (uninstall func(), err error) {
-	if keyCB != nil {
+// InstallKeyboard installs a thread keyboard hook on hwnd and its child
+// windows, before TranslateMessage runs. Call on the thread of hwnd; callbacks
+// run there too and must not block. One window at a time.
+func InstallKeyboard(hwnd uintptr, cb KeyboardCallbacks) (*KeyboardHook, error) {
+	if activeHook != nil {
 		return nil, errors.New("win32: keyboard hook already installed")
+	}
+	if cb.OnKey == nil {
+		return nil, errors.New("win32: OnKey callback is required")
 	}
 	tid, _, _ := procGetWindowThreadProcessId.Call(hwnd, 0)
 	if tid == 0 {
 		return nil, errors.New("win32: not a window")
 	}
 	if tid != currentThread() {
-		return nil, errors.New("win32: Install must run on the thread of the window")
+		return nil, errors.New("win32: InstallKeyboard must run on the thread of the window")
 	}
-	msgHookOnce.Do(func() { msgHookCB = syscall.NewCallback(getMessageProc) })
+	hookInitOnce.Do(func() {
+		msgHookCB = syscall.NewCallback(getMessageProc)
+		llHookCB = syscall.NewCallback(lowLevelProc)
+		_ = procImmGetVirtualKey.Find() // warm up imm32.dll off the hook hot path
+	})
 	// A thread hook sees messages as GetMessage/PeekMessage remove them,
 	// before TranslateMessage, so dead keys and WM_SYSCHAR menus are not
 	// triggered for keys the callback takes. A WndProc subclass would come
@@ -98,20 +138,69 @@ func Install(hwnd uintptr, cb func(keymap.WinKey) bool) (uninstall func(), err e
 	if h == 0 {
 		return nil, e
 	}
-	msgHook, root, keyCB = h, hwnd, cb
-	return sync.OnceFunc(func() {
-		procUnhookWindowsHookEx.Call(msgHook)
-		msgHook, root, keyCB = 0, 0, nil
-	}), nil
+	kh := &KeyboardHook{hwnd: hwnd, msgHook: h, cb: cb}
+	activeHook = kh
+	return kh, nil
+}
+
+// Close releases any active system-key grab and uninstalls the message hook.
+// Safe to call more than once.
+func (h *KeyboardHook) Close() {
+	if h == nil || h.closed {
+		return
+	}
+	_ = h.SetGrab(false)
+	h.closed = true
+	if h.msgHook != 0 {
+		procUnhookWindowsHookEx.Call(h.msgHook)
+		h.msgHook = 0
+	}
+	if activeHook == h {
+		activeHook = nil
+	}
+}
+
+// SetGrab enables or disables the low-level hook (WH_KEYBOARD_LL) that
+// intercepts system keys (Win, Alt+Tab, Ctrl+Esc) while h's window is in the
+// foreground and reposts them to the window so OnKey receives them. Lock keys
+// and VK_PACKET pass through Windows intact. Idempotent.
+func (h *KeyboardHook) SetGrab(on bool) error {
+	if h == nil || h.closed {
+		return nil
+	}
+	if on {
+		if h.grabStop != nil {
+			return nil
+		}
+		stop, err := startGrab(h.hwnd)
+		if err != nil {
+			return err
+		}
+		h.grabStop = stop
+		h.grabbing.Store(true)
+		return nil
+	}
+	if h.grabStop == nil {
+		return nil
+	}
+	stop := h.grabStop
+	h.grabStop = nil
+	h.grabbing.Store(false)
+	stop()
+	return nil
+}
+
+// Grabbing reports whether the low-level system-key grab is currently active.
+func (h *KeyboardHook) Grabbing() bool {
+	return h != nil && h.grabbing.Load()
 }
 
 func getMessageProc(code, wp, lp uintptr) uintptr {
-	if int32(code) >= 0 && wp == pmRemove && keyCB != nil {
-		m := (*msg)(native(lp))
-		switch m.Message {
-		case wmKeyDown, wmKeyUp, wmSysKeyDown, wmSysKeyUp:
-			if m.Hwnd == root || isChild(root, m.Hwnd) {
-				if keyMessage(m) {
+	if int32(code) >= 0 && wp == pmRemove {
+		if h := activeHook; h != nil {
+			m := (*msg)(native(lp))
+			if m.Hwnd == h.hwnd || isChild(h.hwnd, m.Hwnd) {
+				if h.handleMessage(m) {
 					m.Message = wmNull
 				}
 			}
@@ -121,7 +210,45 @@ func getMessageProc(code, wp, lp uintptr) uintptr {
 	return r
 }
 
-func keyMessage(m *msg) bool {
+func (h *KeyboardHook) handleMessage(m *msg) bool {
+	switch m.Message {
+	case wmKeyDown, wmKeyUp, wmSysKeyDown, wmSysKeyUp:
+		h.highSurr = 0
+		return h.cb.OnKey(decodeKeyMessage(m, h.grabbing.Load()))
+	case wmChar:
+		return h.handleCharMessage(uint16(m.WParam))
+	}
+	return false
+}
+
+func (h *KeyboardHook) handleCharMessage(unit uint16) bool {
+	if h.cb.OnText == nil || h.cb.WantsText == nil || !h.cb.WantsText() {
+		h.highSurr = 0
+		return false
+	}
+	if unit < 0x20 || unit == 0x7f {
+		h.highSurr = 0
+		return false
+	}
+	if unit >= 0xd800 && unit <= 0xdbff {
+		h.highSurr = unit
+		return true
+	}
+	if unit >= 0xdc00 && unit <= 0xdfff {
+		hi := h.highSurr
+		h.highSurr = 0
+		if hi == 0 {
+			return true
+		}
+		return h.cb.OnText(utf16.DecodeRune(rune(hi), rune(unit)))
+	}
+	h.highSurr = 0
+	return h.cb.OnText(rune(unit))
+}
+
+// decodeKeyMessage builds a keymap.WinKey from m without mutating m.WParam or
+// m.LParam, so rejected messages reach mygo, local IMEs, and RDP untouched.
+func decodeKeyMessage(m *msg, grab bool) keymap.WinKey {
 	ev := keymap.WinKey{
 		Up:       m.Message == wmKeyUp || m.Message == wmSysKeyUp,
 		VK:       uint16(m.WParam),
@@ -129,27 +256,30 @@ func keyMessage(m *msg) bool {
 		Extended: m.LParam&(1<<24) != 0,
 		Time:     m.Time,
 	}
+	// When an IME turns a key into VK_PROCESSKEY (0xE5), unmask the original
+	// virtual key for ev while keeping m.WParam intact.
+	if ev.VK == keymap.VK_PROCESSKEY {
+		if orig := immGetVirtualKey(m.Hwnd); orig != 0 && orig != keymap.VK_PROCESSKEY {
+			ev.VK = orig
+		}
+	}
 	procGetKeyboardState.Call(uintptr(unsafe.Pointer(&ev.State)))
 	// The thread's key state may not include this message yet, and keys
 	// the grab intercepts never reach it.
 	setKey(&ev.State, ev.VK, !ev.Up)
-	if grabbing.Load() {
+	if grab {
 		procSetKeyboardState.Call(uintptr(unsafe.Pointer(&ev.State)))
-		// The low-level hook posts the sided keys; the rest of the code
-		// expects the generic ones.
-		switch ev.VK {
-		case keymap.VK_LSHIFT, keymap.VK_RSHIFT:
-			ev.VK = keymap.VK_SHIFT
-			ev.Extended = false // missing for right Shift too
-			m.LParam &^= 1 << 24
-		case keymap.VK_LCONTROL, keymap.VK_RCONTROL:
-			ev.VK = keymap.VK_CONTROL
-		case keymap.VK_LMENU, keymap.VK_RMENU:
-			ev.VK = keymap.VK_MENU
-		}
-		m.WParam = uintptr(ev.VK)
 	}
-	return keyCB(ev)
+	ev.VK, ev.Extended = keymap.NormalizeWinVK(ev.VK, ev.Extended)
+	return ev
+}
+
+func immGetVirtualKey(hwnd uintptr) uint16 {
+	if hwnd == 0 || procImmGetVirtualKey.Find() != nil {
+		return 0
+	}
+	r, _, _ := procImmGetVirtualKey.Call(hwnd)
+	return uint16(r)
 }
 
 // setKey marks vk as down or up and updates the generic modifier keys.
@@ -176,27 +306,15 @@ func setKey(s *[256]byte, vk uint16, down bool) {
 	}
 }
 
-// The keyboard grab.
-var (
-	llHookOnce sync.Once
-	llHookCB   uintptr
-	grabbing   atomic.Bool
-	grabTarget atomic.Uintptr
-	grabState  [256]byte // keys down when the grab started; hook thread only
-)
-
-// Grab intercepts all keys, including Win, Alt+Tab and Ctrl+Esc, with a
-// low-level hook while hwnd is the foreground window, and reposts them to
-// hwnd so the Install callback gets them. Lock keys still reach Windows.
-// Injected keys (LLKHF_INJECTED: on-screen keyboards, input tools) are
-// grabbed like hardware keys, as TigerVNC does, so they reach the server.
-// Call it when the window gains focus and release it when it loses focus,
-// on the thread of hwnd, after Install.
-func Grab(hwnd uintptr) (release func(), err error) {
-	if !grabbing.CompareAndSwap(false, true) {
+func startGrab(hwnd uintptr) (stop func(), err error) {
+	if !activeGrabTarget.CompareAndSwap(0, hwnd) {
 		return nil, errors.New("win32: keyboard already grabbed")
 	}
-	llHookOnce.Do(func() { llHookCB = syscall.NewCallback(lowLevelProc) })
+	hookInitOnce.Do(func() {
+		msgHookCB = syscall.NewCallback(getMessageProc)
+		llHookCB = syscall.NewCallback(lowLevelProc)
+		_ = procImmGetVirtualKey.Find()
+	})
 	type started struct {
 		tid uintptr
 		err error
@@ -210,18 +328,17 @@ func Grab(hwnd uintptr) (release func(), err error) {
 		var m msg
 		procPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, pmNoRemove) // create the queue
 		// Keys already down must be let through when released.
-		for vk := range grabState {
+		for vk := range activeGrabState {
 			r, _, _ := procGetAsyncKeyState.Call(uintptr(vk))
-			grabState[vk] = 0
+			activeGrabState[vk] = 0
 			if r&0x8000 != 0 {
-				grabState[vk] = 0x80
+				activeGrabState[vk] = 0x80
 			}
 		}
-		grabTarget.Store(hwnd)
 		mod, _, _ := procGetModuleHandleW.Call(0)
 		h, _, e := procSetWindowsHookExW.Call(whKeyboardLL, llHookCB, mod, 0)
 		if h == 0 {
-			grabTarget.Store(0)
+			activeGrabTarget.Store(0)
 			ready <- started{err: e}
 			return
 		}
@@ -232,35 +349,35 @@ func Grab(hwnd uintptr) (release func(), err error) {
 			}
 		}
 		procUnhookWindowsHookEx.Call(h)
-		grabTarget.Store(0)
+		activeGrabTarget.Store(0)
 	}()
 	s := <-ready
 	if s.err != nil {
-		grabbing.Store(false)
 		return nil, s.err
 	}
 	return sync.OnceFunc(func() {
 		procPostThreadMessageW.Call(s.tid, wmQuit, 0, 0)
 		<-done // GetMessage returns at once; this does not block for long
-		grabbing.Store(false)
 	}), nil
 }
 
 func lowLevelProc(code, wp, lp uintptr) uintptr {
-	target := grabTarget.Load()
+	target := activeGrabTarget.Load()
 	if int32(code) >= 0 && target != 0 {
 		k := (*kbdLLHookStruct)(native(lp))
 		fg, _, _ := procGetForegroundWindow.Call()
 		vk := k.VKCode & 0xff
 		intercept := fg == target
 		// Keys pressed before the grab must return to their neutral state.
-		if (wp == wmKeyUp || wp == wmSysKeyUp) && grabState[vk]&0x80 != 0 {
+		if (wp == wmKeyUp || wp == wmSysKeyUp) && activeGrabState[vk]&0x80 != 0 {
 			intercept = false
-			grabState[vk] &^= 0x80
+			activeGrabState[vk] &^= 0x80
 		}
-		// The global lock key state can't be changed, so let them through.
+		// Lock keys maintain global state in Windows, and VK_PACKET carries a
+		// 16-bit UTF-16 code unit that PostMessageW would strip; let Windows
+		// deliver them intact to getMessageProc.
 		switch vk {
-		case keymap.VK_CAPITAL, keymap.VK_NUMLOCK, keymap.VK_SCROLL:
+		case keymap.VK_CAPITAL, keymap.VK_NUMLOCK, keymap.VK_SCROLL, keymap.VK_PACKET:
 			intercept = false
 		}
 		if intercept {

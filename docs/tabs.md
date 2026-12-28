@@ -218,8 +218,10 @@ a.prompts(c, a.active)
   The pointer and wheel state is per tab, so a switch in the middle of a
   drag does not carry buttons into the other session. On switch-away the
   old session gets a pointer event with no buttons.
-- **Grab.** `updateGrab` looks at the active tab: grab while it is a VNC
-  session that is not view-only and not ungrabbed. `ungrabbed` is per tab.
+- **Grab.** `syncKeyboardCapture` derives the low-level grab from the active
+  tab, focus, and modal state: grab while it is a live non-RDP session that is
+  not view-only, not ungrabbed, and not covered by a modal. `ungrabbed` is per
+  tab.
 - **Clipboard.** A local clipboard change goes to the active tab only. On
   activation the tab gets the current local clipboard (as `focus` does).
   Server clipboard text from a background tab is ignored; only the active

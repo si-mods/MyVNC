@@ -715,6 +715,104 @@ func TestSessionScreenTakesTextWithoutHook(t *testing.T) {
 	}
 }
 
+func TestKeyboardCaptureSyncsAcrossModalsFocusAndDirectText(t *testing.T) {
+	sent := make(chan []byte, 1024)
+	server, _ := fakeServerWith(t, 1, 64, 32, func(r io.Reader) {
+		for {
+			b := make([]byte, 256)
+			n, err := r.Read(b)
+			if n > 0 {
+				sent <- b[:n]
+			}
+			if err != nil {
+				return
+			}
+		}
+	})
+	a := newTestApp(t)
+	a.winHooked = true
+	var grabLog []bool
+	a.setGrab = func(on bool) { grabLog = append(grabLog, on) }
+
+	a.add(server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+	if !a.grabbed || len(grabLog) == 0 || !grabLog[len(grabLog)-1] {
+		t.Fatalf("expected grab active after connect; grabbed=%v log=%v", a.grabbed, grabLog)
+	}
+
+	// Clicking the session screen even with winHooked=true disables local IME
+	// through mygo's NoInputMethod contract.
+	a.tt.Press(ui.Point{X: 400, Y: 300}, 0)
+	a.tt.Release(ui.Point{X: 400, Y: 300})
+	if active, noIME := a.tt.TextInputActive(); !active || !noIME {
+		t.Errorf("hooked screen text input active=%v noIME=%v; want true, true", active, noIME)
+	}
+
+	// Opening any modal via bump() immediately releases grab; closing restores it.
+	a.openMenu()
+	if a.grabbed {
+		t.Fatalf("grab stayed active while session menu opened: log=%v", grabLog)
+	}
+	a.active.menuOpen = false
+	a.bump()
+	if !a.grabbed {
+		t.Fatalf("grab did not restore after closing session menu: log=%v", grabLog)
+	}
+
+	a.settingsOpen = true
+	a.bump()
+	if a.grabbed {
+		t.Fatalf("grab stayed active while settings opened: log=%v", grabLog)
+	}
+	a.settingsOpen = false
+	a.bump()
+	if !a.grabbed {
+		t.Fatalf("grab did not restore after closing settings: log=%v", grabLog)
+	}
+
+	// Blur releases grab; focus restores it.
+	a.blur()
+	if a.grabbed {
+		t.Fatalf("grab stayed active on blur: log=%v", grabLog)
+	}
+	a.focus()
+	if !a.grabbed {
+		t.Fatalf("grab did not restore on focus: log=%v", grabLog)
+	}
+
+	// Direct Unicode text (posted WM_CHAR) forwards CJK as Unicode keysym down+up.
+	if !a.hookText('中') {
+		t.Fatal("hookText('中') returned false for active session")
+	}
+	want := []byte{
+		4, 1, 0, 0, 0x01, 0x00, 0x4e, 0x2d,
+		4, 0, 0, 0, 0x01, 0x00, 0x4e, 0x2d,
+	}
+	var stream []byte
+	deadline := time.After(10 * time.Second)
+	for !bytes.Contains(stream, want) {
+		select {
+		case b := <-sent:
+			stream = append(stream, b...)
+		case f := <-a.posted:
+			f()
+			a.tt.Frame()
+		case <-deadline:
+			t.Fatalf("no CJK keysym pair for '中'; sent % x", stream)
+		}
+	}
+
+	// While a modal is open, hookText does not intercept characters.
+	a.active.dlOpen = true
+	a.bump()
+	if a.grabbed {
+		t.Fatal("grab stayed active while download modal opened")
+	}
+	if a.hookText('中') {
+		t.Fatal("hookText intercepted character while modal was open")
+	}
+}
+
 func solidRGBA(w, h int, c color.RGBA) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for y := range h {

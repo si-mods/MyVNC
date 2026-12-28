@@ -13,13 +13,29 @@ import (
 
 var errNotWindows = errors.New("win32: not supported on this system")
 
-// Install fails: there are no Windows key messages.
-func Install(hwnd uintptr, cb func(keymap.WinKey) bool) (uninstall func(), err error) {
+// KeyboardCallbacks mirrors the Windows hook callback set.
+type KeyboardCallbacks struct {
+	OnKey     func(keymap.WinKey) bool
+	WantsText func() bool
+	OnText    func(rune) bool
+}
+
+// KeyboardHook is a no-op stub outside Windows.
+type KeyboardHook struct{}
+
+// InstallKeyboard fails: there are no Windows key messages.
+func InstallKeyboard(hwnd uintptr, cb KeyboardCallbacks) (*KeyboardHook, error) {
 	return nil, errNotWindows
 }
 
-// Grab fails: there is no low-level keyboard hook.
-func Grab(hwnd uintptr) (release func(), err error) { return nil, errNotWindows }
+// SetGrab fails: there is no low-level keyboard hook.
+func (h *KeyboardHook) SetGrab(on bool) error { return errNotWindows }
+
+// Grabbing always reports false outside Windows.
+func (h *KeyboardHook) Grabbing() bool { return false }
+
+// Close does nothing outside Windows.
+func (h *KeyboardHook) Close() {}
 
 // LEDState is unknown.
 func LEDState() uint32 { return keymap.LEDUnknown }

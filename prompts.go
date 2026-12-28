@@ -59,7 +59,7 @@ func (a *app) askClose() bool {
 		return false
 	}
 	a.closeAsk = true
-	a.updateGrab()
+	a.syncKeyboardCapture()
 	a.refresh()
 	return true
 }

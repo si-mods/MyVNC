@@ -216,6 +216,19 @@ func (k *Keyboard) keyDown(ev WinKey) []Event {
 	if sys != scanVKPacket && sys&^0x7f != 0 {
 		return out
 	}
+	// When an active Windows IME intercepts a key while Grab is off, Windows
+	// delivers VK_PROCESSKEY (0xE5) alongside the real hardware scan code.
+	// Recover the underlying virtual key so keysym-only servers (notably Apple
+	// Remote Desktop) still receive real characters instead of NoSymbol (0).
+	if vk == VK_PROCESSKEY {
+		scan := uint16(sys)
+		if ext {
+			scan |= 0xe000
+		}
+		if mapped := k.layout.ScanToVK(scan); mapped != 0 {
+			vk, ext = NormalizeWinVK(mapped, ext)
+		}
+	}
 	if ext {
 		sys |= 0x80
 	}
@@ -333,6 +346,22 @@ func (k *Keyboard) keyUp(ev WinKey) []Event {
 
 func clearCtrl(state *[256]byte) {
 	state[VK_CONTROL], state[VK_LCONTROL], state[VK_RCONTROL] = 0, 0, 0
+}
+
+// NormalizeWinVK maps sided Windows modifier virtual keys (as produced by
+// WH_KEYBOARD_LL, ImmGetVirtualKey, or MapVirtualKeyW MAPVK_VSC_TO_VK_EX)
+// to the generic modifier VKs expected by Keyboard, clearing Extended for
+// Shift where Windows omits it on right Shift.
+func NormalizeWinVK(vk uint16, ext bool) (uint16, bool) {
+	switch vk {
+	case VK_LSHIFT, VK_RSHIFT:
+		return VK_SHIFT, false
+	case VK_LCONTROL, VK_RCONTROL:
+		return VK_CONTROL, ext
+	case VK_LMENU, VK_RMENU:
+		return VK_MENU, ext
+	}
+	return vk, ext
 }
 
 // fixSystemKeyCode gives stable codes for keys that Windows changes with
