@@ -515,6 +515,9 @@ func (a *app) importError(err error) {
 		a.notifyError(msg)
 		return
 	}
+	if a.errText == a.addErr {
+		a.errText = "" // the refused address msg takes the place of
+	}
 	a.addErr, a.addErrFile = msg, true
 	a.svc.Announce(msg)
 }

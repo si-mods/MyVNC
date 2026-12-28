@@ -471,3 +471,26 @@ func TestRetryKeepsUsername(t *testing.T) {
 		t.Error("the password does not have the focus")
 	}
 }
+
+// A file that cannot be imported takes the place of the refused address,
+// which is not left on the home page as the dialog closes.
+func TestImportErrorReplacesRefusedAddress(t *testing.T) {
+	a := newTestApp(t)
+	a.importRDP = func() { a.importError(errors.New("not an .rdp file")) }
+	a.click("Add computer")
+	a.typeInto("Server", "a b")
+	a.click("Connect")
+	refused := a.addErr
+	if refused == "" || a.errText != refused {
+		t.Fatalf("not refused: %q, %q", a.addErr, a.errText)
+	}
+	a.click("Import .rdp…")
+	if !strings.Contains(a.addErr, "not an .rdp file") {
+		t.Fatalf("import error %q", a.addErr)
+	}
+	a.click("Cancel")
+	a.tt.Advance(time.Second)
+	if a.addOpen || a.errText != "" || a.tt.HasText(refused) {
+		t.Errorf("open %v, error %q, texts %q", a.addOpen, a.errText, a.tt.Texts())
+	}
+}
