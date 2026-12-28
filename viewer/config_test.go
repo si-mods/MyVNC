@@ -239,7 +239,7 @@ func TestConfigCompanionDefaultsAndNormalization(t *testing.T) {
 		{"", "auto", 0, 5910, 0, 120},
 		{" AUTO ", "auto", -5, 5910, 15, 30},
 		{"off", "off", 70000, 5910, 60, 60},
-		{"Only", "only", 5912, 5912, 90, 90},
+		{"Only", "auto", 5912, 5912, 90, 90},
 		{"bogus", "auto", 1, 5910, 240, 120},
 	} {
 		// port=1 is valid; fix test expectation inline below.

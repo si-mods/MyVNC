@@ -1,5 +1,5 @@
-// Mac Companion (MYC1 v1 over TLS 1.3) auto-upgrade, fallback, and
-// connection orchestration.
+// Mac Companion (MDP / MYC1 v1 over TLS 1.3) connection, in-session upgrade,
+// lock-screen bridge, and tab lifecycle state machine.
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 package main
@@ -11,7 +11,6 @@ import (
 	"image"
 	"net"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +20,6 @@ import (
 )
 
 const (
-	companionProbeTimeout       = 1200 * time.Millisecond
 	companionDirectProbeTimeout = 1500 * time.Millisecond
 	companionUnlockPollInterval = 2 * time.Second
 	companionStableUnlockProbes = 2
@@ -29,6 +27,129 @@ const (
 	companionOfferInitialDelay  = 1 * time.Second
 	companionOfferPollInterval  = 8 * time.Second
 )
+
+// mdpPhase tracks where a tab sits in the VNC/ARD <-> MDP lifecycle.
+type mdpPhase uint8
+
+const (
+	mdpIdle         mdpPhase = iota // plain VNC/ARD or direct mdp:// with no handoff active
+	mdpSwitching                    // upgradeTabToMDP is moving a live VNC/ARD tab to MDP
+	mdpUpgraded                     // tab ran MDP (kept across drops for reconnect / Use Here)
+	mdpLockedBridge                 // temporary Standard RFB/ARD session opened to unlock a LockBlocked MDP host
+)
+
+// mdpOffer holds a discovered MDP host offered calmly during a live VNC/ARD session.
+type mdpOffer struct {
+	addr    string
+	info    *companion.ProbeInfo
+	target  viewer.Target
+	paired  bool
+	dismiss bool
+}
+
+// mdpState owns every piece of MDP upgrade, lock-bridge, and bounce-guard state
+// on a tab so transitions update related fields atomically in one place.
+type mdpState struct {
+	phase      mdpPhase
+	addr       string    // active/last MDP host:port while phase == mdpUpgraded
+	offer      mdpOffer  // in-session "Switch to MDP" offer on a live VNC/ARD tab
+	upgradedAt time.Time // last handoff to MDP (lock-bounce guard)
+	autoPaused bool      // lock-bridge auto-upgrade paused after a rapid re-lock
+}
+
+func (m *mdpState) isSwitching() bool    { return m.phase == mdpSwitching }
+func (m *mdpState) isLockedBridge() bool { return m.phase == mdpLockedBridge }
+func (m *mdpState) hasOffer() bool       { return m.offer.addr != "" }
+func (m *mdpState) showOfferBanner() bool {
+	return m.offer.addr != "" && !m.offer.dismiss
+}
+func (m *mdpState) canReconnectMDP(mode string) bool {
+	return m.phase == mdpUpgraded && m.addr != "" && mode != "off"
+}
+func (m *mdpState) canAutoUpgradeFromBridge() bool {
+	return m.phase == mdpLockedBridge && !m.autoPaused
+}
+
+func (m *mdpState) setOffer(addr string, info *companion.ProbeInfo, target viewer.Target, paired bool) {
+	m.offer.addr = addr
+	m.offer.info = info
+	m.offer.target = target
+	m.offer.paired = paired
+}
+
+func (m *mdpState) dismissOffer() {
+	m.offer.dismiss = true
+}
+
+func (m *mdpState) takeOffer() (addr string, info *companion.ProbeInfo, target viewer.Target, ok bool) {
+	if m.offer.addr == "" {
+		return "", nil, viewer.Target{}, false
+	}
+	return m.offer.addr, m.offer.info, m.offer.target, true
+}
+
+func (m *mdpState) beginSwitch(target viewer.Target, now time.Time) {
+	m.phase = mdpSwitching
+	m.addr = ""
+	m.offer = mdpOffer{target: target}
+	m.autoPaused = false
+	m.upgradedAt = now
+}
+
+func (m *mdpState) cancelSwitch() viewer.Target {
+	target := m.offer.target
+	m.phase = mdpIdle
+	m.addr = ""
+	m.offer.addr, m.offer.info, m.offer.dismiss = "", nil, true
+	return target
+}
+
+func (m *mdpState) onCompanionConnected(addr string) {
+	m.phase = mdpUpgraded
+	m.addr = addr
+	m.offer = mdpOffer{}
+}
+
+func (m *mdpState) onRFBConnected() {
+	if m.phase != mdpLockedBridge {
+		m.phase = mdpIdle
+	}
+	m.addr = ""
+	m.offer.addr, m.offer.info = "", nil
+}
+
+func (m *mdpState) onFallbackToARD() {
+	if m.phase == mdpSwitching {
+		m.offer.dismiss = true
+	}
+	m.phase = mdpIdle
+	m.addr = ""
+}
+
+func (m *mdpState) onSessionEnded() {
+	m.offer.addr, m.offer.info = "", nil
+	if m.phase == mdpLockedBridge || m.phase == mdpSwitching {
+		m.phase = mdpIdle
+	}
+}
+
+func (m *mdpState) enterLockBridge(now time.Time) (paused bool) {
+	if !m.upgradedAt.IsZero() && now.Sub(m.upgradedAt) < companionBounceWindow {
+		m.autoPaused = true
+	}
+	m.addr = ""
+	if m.autoPaused {
+		m.phase = mdpIdle
+		return true
+	}
+	m.phase = mdpLockedBridge
+	return false
+}
+
+func (m *mdpState) markAutoUpgraded(now time.Time) {
+	m.phase = mdpIdle
+	m.upgradedAt = now
+}
 
 type companionOutcome uint8
 
@@ -77,81 +198,7 @@ func (a *app) prepareCompanion(t *tab, cfg viewer.Config) companionConnectParams
 	}
 }
 
-// probeAndConnect probes addr:CompanionPort on a background goroutine before
-// choosing between Mac Companion and standard VNC/ARD.
-func (a *app) probeAndConnect(t *tab, target viewer.Target, server, mode string, again bool) {
-	if !again {
-		a.cfg.AddServer(server)
-		a.cfg.Username = a.user
-		a.saveConfig()
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.connecting, t.cancel = true, cancel
-	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
-	if !again {
-		t.errText = ""
-		t.errKind = errKindNone
-	}
-
-	compAddr := net.JoinHostPort(target.Host, strconv.Itoa(a.cfg.EffectiveCompanionPort()))
-	compParams := a.prepareCompanion(t, a.cfg)
-	rfbParams := a.prepareRFB(t, target, server, again)
-	t.openSize, t.openDensity = rfbParams.initSize, rfbParams.initDensity
-	lg := a.log.With("addr", target.Addr(), "companion", compAddr)
-
-	go func() {
-		defer cancel()
-		pctx, pcancel := context.WithTimeout(ctx, companionProbeTimeout)
-		info, perr := compParams.probeFn(pctx, compAddr, companion.Options{
-			ClientName:    compParams.clientName,
-			LogicalWidth:  compParams.logicalW,
-			LogicalHeight: compParams.logicalH,
-			ScaleMilli:    compParams.scaleMilli,
-			MaxFPS:        compParams.maxFPS,
-			DialContext:   compParams.dialFn,
-		})
-		pcancel()
-
-		if ctx.Err() != nil {
-			a.post(func() { a.connected(t, nil, server, target.Addr(), "", "", nil) })
-			return
-		}
-		if perr == nil && info != nil {
-			if info.Welcome.Caps.LockBlocked() {
-				lg.Info("companion host screen is locked; bridging via VNC/ARD to unlock")
-				a.bridgeLockedToARD(ctx, t, target, server, compAddr, mode == "auto", compParams, rfbParams)
-				return
-			}
-			lg.Info("companion probe succeeded; upgrading connection")
-			switch a.runCompanion(ctx, t, server, compAddr, info, mode == "auto", true, compParams) {
-			case companionOutcomeFallbackARD:
-				lg.Info("companion declined; falling back to VNC/ARD")
-				a.post(func() {
-					if a.has(t) {
-						t.mdpOfferDismiss = true
-					}
-				})
-				a.runRFB(ctx, t, server, rfbParams)
-			case companionOutcomeScreenLocked:
-				lg.Info("companion host locked during handshake; bridging via VNC/ARD to unlock")
-				a.bridgeLockedToARD(ctx, t, target, server, compAddr, mode == "auto", compParams, rfbParams)
-			}
-			return
-		}
-		if mode == "only" {
-			if perr == nil {
-				perr = errors.New(locales.CompanionUnreachable())
-			}
-			lg.Info("companion probe failed in companion-only mode", "err", perr)
-			a.post(func() { a.connected(t, nil, server, compAddr, "", "", perr) })
-			return
-		}
-		lg.Debug("companion probe failed; proceeding with VNC/ARD", "err", perr)
-		a.runRFB(ctx, t, server, rfbParams)
-	}()
-}
-
-// connectCompanion connects t directly to an MDP (MyVNC Display Protocol) host (mdp://).
+// connectCompanion connects t directly to an MDP (MyVNC Display Protocol) host.
 func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr string, probed *companion.ProbeInfo, fallbackToARD bool, again bool) {
 	a.disconnectRDP(t)
 	if !again {
@@ -206,13 +253,10 @@ func (a *app) connectCompanion(t *tab, target viewer.Target, server, compAddr st
 			return
 		}
 		outcome := a.runCompanion(ctx, t, server, compAddr, info, fallbackToARD, true, compParams)
-		if outcome != companionOutcomeDone {
+		if outcome == companionOutcomeFallbackARD {
 			a.post(func() {
-				if t.mdpSwitching { // back to the connection the user came from
-					t.mdpSwitching, t.mdpOfferDismiss = false, true
-				}
-				if outcome == companionOutcomeFallbackARD {
-					t.mdpUpgradedAddr = ""
+				if a.has(t) {
+					t.mdp.onFallbackToARD()
 				}
 			})
 		}
@@ -251,12 +295,7 @@ func (a *app) bridgeLockedToARD(ctx context.Context, t *tab, target viewer.Targe
 			pauseCh <- true
 			return
 		}
-		if !t.mdpAutoUpgradedAt.IsZero() && time.Since(t.mdpAutoUpgradedAt) < companionBounceWindow {
-			t.mdpAutoUpgradePaused = true
-		}
-		paused := t.mdpAutoUpgradePaused
-		t.lockedBridge = !paused
-		pauseCh <- paused
+		pauseCh <- t.mdp.enterLockBridge(time.Now())
 	})
 	var paused bool
 	select {
@@ -294,7 +333,7 @@ func (a *app) watchCompanionUnlock(ctx context.Context, t *tab, target viewer.Ta
 		case <-ticker.C:
 			readyCh := make(chan bool, 1)
 			a.post(func() {
-				readyCh <- a.has(t) && t.sess != nil && !t.sess.IsCompanion() && !t.mdpAutoUpgradePaused
+				readyCh <- a.has(t) && t.sess != nil && !t.sess.IsCompanion() && t.mdp.canAutoUpgradeFromBridge()
 			})
 			select {
 			case ready := <-readyCh:
@@ -331,14 +370,14 @@ func (a *app) watchCompanionUnlock(ctx context.Context, t *tab, target viewer.Ta
 			// The Mac is now stably unlocked; upgrade the temporary Standard ARD session to MDP.
 			done := make(chan bool, 1)
 			a.post(func() {
-				if !a.has(t) || t.sess == nil || t.sess.IsCompanion() || t.mdpAutoUpgradePaused {
+				if !a.has(t) || t.sess == nil || t.sess.IsCompanion() || !t.mdp.canAutoUpgradeFromBridge() {
 					done <- false
 					return
 				}
 				old := t.sess
-				t.mdpAutoUpgradedAt = time.Now()
 				a.releaseKeys(t)
 				a.endSession(t)
+				t.mdp.markAutoUpgraded(time.Now())
 				old.Close()
 				a.notify(locales.CompanionUnlockedUpgrading())
 				a.connectCompanion(t, target, server, compAddr, info, fallbackToARD, false)
@@ -378,7 +417,7 @@ func (a *app) watchMDPUpgradeOffer(ctx context.Context, t *tab, target viewer.Ta
 		case <-timer.C:
 			checkCh := make(chan bool, 1)
 			a.post(func() {
-				checkCh <- a.has(t) && t.sess != nil && !t.sess.IsCompanion() && !t.sess.IsRDP() && t.mdpOfferAddr == ""
+				checkCh <- a.has(t) && t.sess != nil && !t.sess.IsCompanion() && !t.sess.IsRDP() && !t.mdp.hasOffer()
 			})
 			select {
 			case ok := <-checkCh:
@@ -413,10 +452,7 @@ func (a *app) watchMDPUpgradeOffer(ctx context.Context, t *tab, target viewer.Ta
 				if !a.has(t) || t.sess == nil || t.sess.IsCompanion() || t.sess.IsRDP() {
 					return
 				}
-				t.mdpOfferPaired = paired
-				t.mdpOfferAddr = compAddr
-				t.mdpOfferInfo = info
-				t.mdpOfferTarget = target
+				t.mdp.setOffer(compAddr, info, target, paired)
 			})
 			return
 		}
@@ -427,25 +463,23 @@ func (a *app) watchMDPUpgradeOffer(ctx context.Context, t *tab, target viewer.Ta
 // MDP host on the same machine. When that fails or the user cancels, the tab
 // returns to the connection it had (switchBack).
 func (a *app) upgradeTabToMDP(t *tab) {
-	if t == nil || !a.has(t) || t.sess == nil || t.sess.IsCompanion() || t.mdpOfferAddr == "" {
+	if t == nil || !a.has(t) || t.sess == nil || t.sess.IsCompanion() {
+		return
+	}
+	compAddr, info, target, ok := t.mdp.takeOffer()
+	if !ok {
 		return
 	}
 	server := t.target
 	if server == "" {
 		server = t.server
 	}
-	compAddr := t.mdpOfferAddr
-	info := t.mdpOfferInfo
-	target := t.mdpOfferTarget
-	t.mdpOfferAddr, t.mdpOfferInfo, t.mdpOfferDismiss = "", nil, false
-	t.mdpAutoUpgradePaused = false
-	t.mdpAutoUpgradedAt = time.Now()
 	t.menuOpen = false
 	old := t.sess
 	a.releaseKeys(t)
 	a.endSession(t)
 	old.Close()
-	t.mdpSwitching = true
+	t.mdp.beginSwitch(target, time.Now())
 	a.connectCompanion(t, target, server, compAddr, info, true, false)
 }
 
@@ -453,15 +487,14 @@ func (a *app) upgradeTabToMDP(t *tab) {
 // switch failed with err or, with nil, was canceled. The offer stays in the
 // session panel but does not pop up again.
 func (a *app) switchBack(t *tab, server string, err error) {
-	t.mdpSwitching, t.mdpOfferDismiss = false, true
-	t.mdpUpgradedAddr = ""
+	target := t.mdp.cancelSwitch()
 	if err != nil {
 		if errors.Is(err, companion.ErrAuthFailed) {
 			t.compToken = "" // the next switch asks again
 		}
 		a.notify(locales.MdpSwitchFailed(errorText(err)))
 	}
-	a.connectRFB(t, t.mdpOfferTarget, server, true)
+	a.connectRFB(t, target, server, true)
 }
 
 // runCompanion runs the Mac Companion connect, auth prompt, retry, and session

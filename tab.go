@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/si-mods/MyVNC/companion"
 	"github.com/si-mods/MyVNC/internal/win32"
 	"github.com/si-mods/MyVNC/locales"
 	"github.com/si-mods/MyVNC/viewer"
@@ -71,20 +70,11 @@ type tab struct {
 	dynHint              bool                 // the session panel says so, until dismissed
 	hpNote               string               // why High Performance fell back, shown until dismissed
 	hpFailed             bool                 // it fell back: the panel offers a retry
-	localHidden          bool                 // local loopback preview of this machine's hidden desktop
-	lockedBridge         bool                 // temporary Standard VNC/ARD session opened solely to unlock macOS Lock Screen
-	mdpAutoUpgradedAt    time.Time            // last time this tab upgraded from ARD to MDP (bounce guard)
-	mdpAutoUpgradePaused bool                 // paused automatic unlock->MDP handoff after a rapid post-upgrade re-lock
-	mdpOfferAddr         string               // unlocked MDP host discovered during an active VNC/ARD session
-	mdpOfferInfo         *companion.ProbeInfo // probe metadata for mdpOfferAddr
-	mdpOfferTarget       viewer.Target        // parsed target of this tab for upgrading
-	mdpOfferDismiss      bool                 // user dismissed the in-session MDP upgrade prompt
-	mdpOfferPaired       bool                 // a pairing code for mdpOfferAddr is known
-	mdpSwitching         bool                 // upgradeTabToMDP is moving this tab to MDP; failure returns it to VNC/ARD
-	mdpUpgradedAddr      string               // last Companion addr connected on this tab, kept for reconnect/Use Here on explicit schemes
-	gatherAsked          bool                 // the user asked for Gather or Restore windows and waits for the result
-	takenOverBy          string               // non-empty when another authenticated device took over this MDP session
-	ardConflictNote      string               // non-empty when host reports Apple High Performance Screen Sharing conflict
+	localHidden     bool     // local loopback preview of this machine's hidden desktop
+	mdp             mdpState // MDP upgrade, lock-bridge, and bounce-guard lifecycle state
+	gatherAsked     bool     // the user asked for Gather or Restore windows and waits for the result
+	takenOverBy     string   // non-empty when another authenticated device took over this MDP session
+	ardConflictNote string   // non-empty when host reports Apple High Performance Screen Sharing conflict
 
 	// An embedded Remote Desktop session, if one runs.
 	rdp        *win32.RDP

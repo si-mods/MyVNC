@@ -101,7 +101,7 @@ func (a *app) initialDisplaySize(cfg viewer.Config) (size image.Point, density i
 // Screen Sharing's dynamic resolution; a Mac gets a virtual display at the
 // monitor's density.
 func (a *app) followWindow(t *tab, p *ui.Painter, r ui.Rect) {
-	if !a.cfg.DynamicResolution || t.dynRefused || t.lockedBridge || a.cfg.ViewOnly || a.cfg.Orientation != 0 {
+	if !a.cfg.DynamicResolution || t.dynRefused || t.mdp.isLockedBridge() || a.cfg.ViewOnly || a.cfg.Orientation != 0 {
 		return
 	}
 	if t.sess != nil && t.sess.IsRDP() && t.rdpFixW > 0 && t.rdpFixH > 0 {
@@ -409,34 +409,24 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 		return
 	}
 	a.proto = target.Scheme // the Add computer dialog starts there next time
-	if target.Scheme == viewer.SchemeRDP {
+	switch target.Scheme {
+	case viewer.SchemeRDP:
 		if a.useNativeRDP() {
 			a.connectRDP(t, target, server)
 		} else {
 			a.connectPureRDP(t, target, server, again)
 		}
-		return
-	}
-	a.disconnectRDP(t)
-	if target.Scheme == viewer.SchemeCompanion {
+	case viewer.SchemeCompanion:
+		a.disconnectRDP(t)
 		a.connectCompanion(t, target, server, target.Addr(), nil, false, again)
-		return
-	}
-	if again && target.ExplicitScheme && t.mdpUpgradedAddr != "" && a.cfg.EffectiveCompanionMode() != "off" {
-		a.connectCompanion(t, target, server, t.mdpUpgradedAddr, nil, true, true)
-		return
-	}
-	// An explicit ard:// or vnc:// scheme pins that protocol rather than
-	// silently upgrading to Mac Companion (MDP) before connecting; an active
-	// RFB/ARD session still offers a calm in-session switch to MDP when
-	// CompanionMode is enabled.
-	if !t.localHidden && !target.ExplicitScheme {
-		if mode := a.cfg.EffectiveCompanionMode(); mode != "off" {
-			a.probeAndConnect(t, target, server, mode, again)
+	default: // VNC / ARD connect directly; MDP is offered calmly in-session.
+		a.disconnectRDP(t)
+		if again && t.mdp.canReconnectMDP(a.cfg.EffectiveCompanionMode()) {
+			a.connectCompanion(t, target, server, t.mdp.addr, nil, true, true)
 			return
 		}
+		a.connectRFB(t, target, server, again)
 	}
-	a.connectRFB(t, target, server, again)
 }
 
 type rfbConnectParams struct {
@@ -801,7 +791,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	t.connecting, t.cancel = false, nil
 	t.authOpen, t.keyOpen, t.warnOpen, t.certOpen = false, false, false, false
 	t.authPairing = false
-	if t.mdpSwitching && s == nil {
+	if t.mdp.isSwitching() && s == nil {
 		a.switchBack(t, server, err)
 		return
 	}
@@ -843,10 +833,10 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	t.cancelReconnect()
 	if s.IsCompanion() {
 		t.sess, t.addr, t.compToken, t.secType = s, addr, pass, s.SecurityType()
-		t.mdpUpgradedAddr = addr
+		t.mdp.onCompanionConnected(addr)
 	} else {
 		t.sess, t.addr, t.user, t.pass, t.secType = s, addr, user, pass, s.SecurityType()
-		t.mdpUpgradedAddr = ""
+		t.mdp.onRFBConnected()
 	}
 	s.SetRotation(a.cfg.Orientation)
 	t.stage, t.step = stageFirstFrame, locales.StepFirstFrame
@@ -884,12 +874,8 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		t.openSize, t.openDensity = image.Point{}, 0
 	}
 	t.hpNote, t.hpFailed = "", false
-	t.mdpOfferAddr, t.mdpOfferInfo = "", nil
-	if s.IsCompanion() {
-		t.mdpOfferDismiss = false
-		if s.CompanionCaps()&companion.CapARDConflict != 0 {
-			t.ardConflictNote = locales.MdpArdConflictNotice()
-		}
+	if s.IsCompanion() && s.CompanionCaps()&companion.CapARDConflict != 0 {
+		t.ardConflictNote = locales.MdpArdConflictNotice()
 	}
 	a.setTitle(t, s.Encrypted())
 	s.OnName = func(name string) { a.setName(t, name) }
@@ -1185,8 +1171,8 @@ func (a *app) endSession(t *tab) {
 		a.sc.Reset() // the server is gone: nothing to release
 	}
 	t.menuOpen = false
-	t.lockedBridge, t.mdpSwitching, t.gatherAsked = false, false, false
-	t.mdpOfferAddr, t.mdpOfferInfo = "", nil
+	t.gatherAsked = false
+	t.mdp.onSessionEnded()
 	a.setTitle(t, false)
 	a.updateGrab()
 }

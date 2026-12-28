@@ -2580,8 +2580,8 @@ func (msgs Messages) ArdCodecH264() string {
 // CompanionMode says "Mac Companion"
 // in the language the app shows.
 //
-// Settings: automatic upgrade mode for MyVNC Mac Companion; applies on next
-// connection.
+// Settings: in-session Mac Companion (MDP) discovery mode during VNC/ARD
+// sessions; applies on next connection.
 func CompanionMode() string {
 	return i18n.Say(func(l string) string { return In(l).CompanionMode() })
 }
@@ -2589,8 +2589,8 @@ func CompanionMode() string {
 // CompanionMode says "Mac Companion"
 // in the language of msgs.
 //
-// Settings: automatic upgrade mode for MyVNC Mac Companion; applies on next
-// connection.
+// Settings: in-session Mac Companion (MDP) discovery mode during VNC/ARD
+// sessions; applies on next connection.
 func (msgs Messages) CompanionMode() string {
 	return Catalog.Format(msgs.locale, "companionMode", nil)
 }
@@ -2617,18 +2617,6 @@ func CompanionModeOff() string {
 // in the language of msgs.
 func (msgs Messages) CompanionModeOff() string {
 	return Catalog.Format(msgs.locale, "companionModeOff", nil)
-}
-
-// CompanionModeOnly says "Companion only"
-// in the language the app shows.
-func CompanionModeOnly() string {
-	return i18n.Say(func(l string) string { return In(l).CompanionModeOnly() })
-}
-
-// CompanionModeOnly says "Companion only"
-// in the language of msgs.
-func (msgs Messages) CompanionModeOnly() string {
-	return Catalog.Format(msgs.locale, "companionModeOnly", nil)
 }
 
 // CompanionMaxFPS says "Companion max frame rate"
@@ -2701,22 +2689,6 @@ func CompanionTokenRejected() string {
 // Prompt text shown when a stored Mac Companion pairing token is rejected.
 func (msgs Messages) CompanionTokenRejected() string {
 	return Catalog.Format(msgs.locale, "companionTokenRejected", nil)
-}
-
-// CompanionUnreachable says "Mac Companion is not reachable on this host."
-// in the language the app shows.
-//
-// Error text when Companion only mode cannot reach the Mac Companion port.
-func CompanionUnreachable() string {
-	return i18n.Say(func(l string) string { return In(l).CompanionUnreachable() })
-}
-
-// CompanionUnreachable says "Mac Companion is not reachable on this host."
-// in the language of msgs.
-//
-// Error text when Companion only mode cannot reach the Mac Companion port.
-func (msgs Messages) CompanionUnreachable() string {
-	return Catalog.Format(msgs.locale, "companionUnreachable", nil)
 }
 
 // ModeCompanion says "Companion · {detail}"
