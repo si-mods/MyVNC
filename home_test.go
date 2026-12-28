@@ -79,7 +79,7 @@ func TestAddDialogRememberPassword(t *testing.T) {
 	a.typeInto("Server", "127.0.0.1::1")
 	a.must(a.tt.Click("Connect"))
 	a.tt.Frame()
-	if !a.tt.HasText("Delete all saved passwords?") || len(a.tabs) != 0 {
+	if !a.tt.HasText("Forget saved passwords?") || len(a.tabs) != 0 {
 		t.Fatalf("no question: %q", a.tt.Texts())
 	}
 	a.tt.Key(0, ui.KeyEnter) // the safe answer
@@ -88,7 +88,7 @@ func TestAddDialogRememberPassword(t *testing.T) {
 		t.Fatalf("after no: dialog %v, Remember %v, stored %v", a.addOpen, a.cfg.Remember, a.stored(s1))
 	}
 	a.must(a.tt.Click("Connect"))
-	a.must(a.tt.Click("Delete passwords"))
+	a.must(a.tt.Click("Forget Passwords"))
 	a.tt.Frame()
 	if a.addOpen || a.cfg.Remember || a.stored(s1) || a.stored(s2) || len(a.tabs) != 1 {
 		t.Errorf("after yes: dialog %v, Remember %v, stored %v %v, %d tabs", a.addOpen, a.cfg.Remember, a.stored(s1), a.stored(s2), len(a.tabs))

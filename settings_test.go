@@ -303,7 +303,6 @@ func TestSettingsPersistenceAndSliderDebounce(t *testing.T) {
 		{locales.Input(), locales.EmulateMiddleButton(), func(c viewer.Config) bool { return c.EmulateMiddleButton }},
 		{locales.Connection(), locales.Shared(), func(c viewer.Config) bool { return c.Shared }},
 		{locales.Connection(), locales.Reconnect(), func(c viewer.Config) bool { return c.Reconnect }},
-		{locales.Connection(), locales.HighPerformance(), func(c viewer.Config) bool { return c.HighPerformance }},
 		{locales.Connection(), locales.SecureOnly(), func(c viewer.Config) bool { return c.SecureOnly }},
 		{locales.Window(), locales.FullScreen(), func(c viewer.Config) bool { return c.FullScreen }},
 		{locales.Window(), locales.DynamicResolution(), func(c viewer.Config) bool { return c.DynamicResolution }},
@@ -609,5 +608,95 @@ func TestSettingsReturnToHome(t *testing.T) {
 	}
 	if !a.tt.Focused("Settings") {
 		t.Error("the Settings button does not get the focus back")
+	}
+}
+
+func TestSettingsPagesOpenAtTheirTop(t *testing.T) {
+	a := newTestApp(t)
+	a.tt.Resize(1000, 500)
+	a.click("Settings", "Video")
+	a.tt.Scroll(ui.Point{X: 500, Y: 400}, 0, 400)
+	a.tt.Advance(time.Second)
+	if r, _ := a.tt.Find("Video quality"); r.Y > -20 {
+		t.Fatalf("the page did not scroll: %+v", r)
+	}
+	a.click("Credentials")
+	if r, ok := a.tt.Find(locales.CredentialsHelp()); !ok || r.Y < 60 {
+		t.Errorf("the page opens scrolled: %+v", r)
+	}
+}
+
+// Screen readers hear what a control sets, and which choice is on; the
+// arrow keys move between the pages and between the presets.
+func TestSettingsControlsAreNamed(t *testing.T) {
+	a := newTestApp(t)
+	a.tt.Resize(900, 1800)
+	a.click("Settings")
+	for _, name := range []string{"Appearance", "Language", "Scaling"} {
+		if in, ok := a.tt.AccessByRole(ui.RolePopUpButton, name); !ok || in.Value == "" {
+			t.Errorf("no select named %q: %+v", name, in)
+		}
+	}
+	if err := a.tt.Focus("Interface"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Key(0, ui.KeyDown)
+	a.tt.Frame()
+	if a.settingsPage != "video" || !a.tt.Focused("Video") {
+		t.Fatalf("Down in the sidebar: page %q", a.settingsPage)
+	}
+	checked := func(name string) bool {
+		in, ok := a.tt.AccessByRole(ui.RoleRadio, name)
+		if !ok {
+			t.Fatalf("no radio button %q", name)
+		}
+		return in.Checked
+	}
+	if !checked("Automatic") || checked("Crisper text") {
+		t.Error("the preset on is not the one checked")
+	}
+	if err := a.tt.Focus("Automatic"); err != nil {
+		t.Fatal(err)
+	}
+	a.tt.Key(0, ui.KeyDown)
+	a.tt.Frame()
+	if detectVideoPreset(a.cfg) != presetCrisp || !checked("Crisper text") {
+		t.Errorf("Down in the presets: %v", detectVideoPreset(a.cfg))
+	}
+}
+
+// In a narrow window a control goes below its label instead of squeezing
+// it, and nothing leaves the window.
+func TestSettingsFitANarrowWindow(t *testing.T) {
+	a := newTestApp(t)
+	a.hd.supported = true
+	a.cfg.GOP = 77 // the Custom badge shows
+	// From 560 to 640 the sidebar gets its labels, which leaves less room.
+	for _, w := range []float32{420, 480, 560, 640, 700} {
+		a.tt.Resize(w, 1800)
+		for page, labels := range map[string][]string{
+			"video":  {"Preset", "Video mode", "Orientation"},
+			"hidden": {"VNC password", "Startup app", "Port"},
+		} {
+			a.settingsPage = page
+			a.openSettings()
+			a.tt.Frame()
+			a.tt.Advance(100 * time.Millisecond)
+			for _, l := range labels {
+				if r, ok := a.tt.Find(l); !ok || r.H > 24 || r.W < 30 {
+					t.Errorf("%v wide: %q is %+v", w, l, r)
+				}
+			}
+			for _, in := range a.tt.AccessAll() {
+				if b := in.Bounds; b.X+b.W > w+1 {
+					t.Errorf("%v wide: %q reaches %v", w, in.Name, b.X+b.W)
+				}
+			}
+			if page == "video" {
+				if _, menu := a.tt.AccessByRole(ui.RolePopUpButton, "Video mode"); menu != (w < 500 || w == 640) {
+					t.Errorf("%v wide: video mode is a menu: %v", w, menu)
+				}
+			}
+		}
 	}
 }

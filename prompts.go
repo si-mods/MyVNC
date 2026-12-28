@@ -126,7 +126,7 @@ func (a *app) prompts() {
 				closeWindow()
 			}
 		})})
-	ui.AlertDialog(a.dialogOpen(&a.forgetAsk, nil), locales.ForgetPasswordsTitle(), locales.ForgetPasswordsMessage(),
+	ui.AlertDialog(a.dialogOpen(&a.forgetAsk, nil), locales.ForgetPasswordsTitle(), a.str(func() string { return locales.ForgetPasswordsMessage(a.forgetCount) }),
 		ui.AlertButton{Label: locales.Cancel()},
 		ui.AlertButton{Label: locales.ForgetPasswords(), Destructive: true, OnClick: a.on(func() {
 			a.forgetAsk = false
@@ -140,7 +140,7 @@ func (a *app) prompts() {
 		})
 		ui.Field(locales.Password(), func() {
 			a.savedPassword(&a.credPass, func() bool { return a.credHas }).OnSubmit(save)
-		})
+		}).Error(a.str(func() string { return a.credErr }))
 		ui.Text(locales.CredentialsHelp()).Style(s.FontSize(scaled(12)), s.Wrap(true))
 		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { a.credOpen = false }))

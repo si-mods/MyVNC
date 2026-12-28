@@ -840,7 +840,7 @@ func (a *app) panelTabs(k *colors) {
 				Role(ui.RoleTab).AccessSelected(a.is(active)).Checked(a.is(active)).Focusable().Label(name).Description(a.str(t.stateText))
 			row.Children(func() {
 				tabMark(a, k, t)
-				ui.Text(name).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				ui.Text(name).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 				iconButton(k, "x", locales.CloseTab(name()), 24, 13).Label(a.str(func() string { return locales.CloseTab(t.sessionName()) })).
 					OnClick(a.on(func() { a.askCloseTab(t) }))
 			})
@@ -884,7 +884,7 @@ func (a *app) transferRow(k *colors, t *tab, j *viewer.Transfer) {
 	ui.Column().Style(s.Gap(4), s.Padding(4, 8)).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			contentIcon(transferGlyph(j), 14, nil)
-			ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(13)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(13)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 			type buttons struct {
 				state  viewer.TransferState
 				resume bool
@@ -1073,7 +1073,7 @@ func (a *app) endedTransfer(j *viewer.Transfer, white func(alpha float32) s.Attr
 		ui.Row().Style(s.Width(s.Percent(100)), s.Gap(8), s.Align(s.Start)).Children(func() {
 			if st == viewer.TransferDone {
 				ui.Icon(icon("check")).Style(s.Width(14), s.Height(14), s.Margin(1, 0, 0, 0), s.NoShrink(true), s.TextColor(s.Hex("#69db7c")))
-				ui.Text(transferEnd(j)).Style(s.FontSize(scaled(12)), s.FontWeight(500), white(0.96), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				ui.Text(transferEnd(j)).Style(s.FontSize(scaled(12)), s.FontWeight(500), white(0.96), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 				return
 			}
 			ink := pillInk
@@ -1082,7 +1082,7 @@ func (a *app) endedTransfer(j *viewer.Transfer, white func(alpha float32) s.Attr
 			}
 			drawIcon("circle-alert", 14, ink, nil).Style(s.Margin(1, 0, 0, 0), s.NoShrink(true))
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(transferName(j)).Style(s.FontSize(scaled(12)), s.FontWeight(500), white(0.96), s.SingleLine(true), s.Ellipsis("…"))
+				ui.Text(transferName(j)).Style(s.FontSize(scaled(12)), s.FontWeight(500), white(0.96), s.SingleLine(true), s.Ellipsis("…")).TooltipTruncated()
 				ui.Text(transferState(j)).Style(s.FontSize(scaled(11.5)), white(0.72), s.MaxLines(2), s.Ellipsis("…"))
 			})
 		})
@@ -1098,7 +1098,7 @@ func (a *app) runningTransfer(j *viewer.Transfer, white func(alpha float32) s.At
 			})
 			ui.Text(a.str(func() string { return transferDirectionLabel(j) })).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), white(0.72), s.SingleLine(true), s.NoShrink(true))
 			ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(12)), s.FontWeight(500), white(0.96),
-				s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+				s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 			ui.Text(a.str(func() string {
 				if p := j.Progress(); p >= 0 && j.State == viewer.TransferRunning {
 					return strconv.Itoa(int(p*100)) + "%"
@@ -1539,7 +1539,7 @@ func (a *app) screenView(t *tab) {
 				box = ui.Box().Style(s.NoShrink(true), s.Width(func() float32 { return place().W }), s.Height(func() float32 { return place().H }))
 			})
 		}
-		t.screen = box
+		t.screen = box.Role(ui.RoleGroup).Label(a.str(func() string { return locales.RemoteScreen(t.sessionName()) }))
 		ui.OnCleanup(func() {
 			if t.screen == box {
 				t.screen = ui.Element{}

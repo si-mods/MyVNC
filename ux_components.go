@@ -16,10 +16,11 @@ import (
 
 // noticeAction is an action button shown inside calmNoticeCard.
 type noticeAction struct {
-	Label    string
-	Primary  bool
-	OnClick  func()
-	Disabled func() bool // nil for never
+	Label   string
+	Primary bool
+	OnClick func()
+	// Disabled turns the button off while it is true, nil for never.
+	Disabled func() bool
 }
 
 // colorsTo animates an element's colors, and its shadows with shadows,

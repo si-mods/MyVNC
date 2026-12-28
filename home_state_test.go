@@ -12,13 +12,14 @@ import (
 )
 
 // A file that cannot be imported is said in the dialog it was chosen from,
-// and on the home page above what scrolls.
+// and in a toast once that is closed. The home page's own message stays above
+// what scrolls.
 func TestImportFailureShows(t *testing.T) {
 	a := newTestApp(t)
 	for i := range 30 {
 		a.cfg.Servers = append(a.cfg.Servers, fmt.Sprintf("192.0.2.%d", i+1))
 	}
-	a.importRDP = func() { a.importFailed(errors.New("no address in it")) }
+	a.importRDP = func() { a.importError(errors.New("no address in it")) }
 	a.must(a.tt.Click("Add computer"))
 	a.must(a.tt.Click("Import .rdp…"))
 	a.tt.Frame()
@@ -27,11 +28,39 @@ func TestImportFailureShows(t *testing.T) {
 		t.Fatalf("texts %q", a.tt.Texts())
 	}
 	a.must(a.tt.Click("Cancel"))
-	a.errText = text
+	a.tt.Frame()
+	if a.tt.HasText(text) {
+		t.Error("the message outlives the dialog")
+	}
+	a.importRDP()
+	a.tt.Frame()
+	if !a.tt.HasText(text) {
+		t.Errorf("no toast: %q", a.tt.Texts())
+	}
+	const bad = "This is not a valid host name or IP address."
+	a.errText = bad
 	a.tt.Scroll(ui.Point{X: 400, Y: 400}, 0, 900)
 	a.tt.Frame()
-	if r, ok := a.tt.Find(text); !ok || r.Y < 0 {
+	if r, ok := a.tt.Find(bad); !ok || r.Y < 0 {
 		t.Errorf("the message is out of view: %+v", r)
+	}
+}
+
+// Forgetting all passwords counts and deletes those of a computer whose Undo
+// is not over: Undo brings back the computer, not a password the user agreed
+// to lose.
+func TestForgetAllTakesRemovedComputers(t *testing.T) {
+	a := newTestApp(t)
+	a.store("192.0.2.10", "192.0.2.11")
+	a.removeServerWithUndo("192.0.2.10")
+	a.setRemember(false, func() {})
+	a.tt.Frame()
+	if !a.tt.HasText("The saved passwords of 2 computers are deleted. This cannot be undone.") {
+		t.Fatalf("texts %q", a.tt.Texts())
+	}
+	a.click("Forget Passwords")
+	if a.cfg.Remember || a.stored("192.0.2.10") || a.stored("192.0.2.11") {
+		t.Errorf("Remember %v, stored %v %v", a.cfg.Remember, a.stored("192.0.2.10"), a.stored("192.0.2.11"))
 	}
 }
 

@@ -416,7 +416,7 @@ func (a *app) saveEdit() {
 		// A renamed computer takes both records with it; the other
 		// authentication's password would otherwise be left behind.
 		moved, haveMoved := credential{}, false
-		if oldAddr != "" && oldAddr != newAddr && !a.addrInUse(oldAddr) {
+		if oldAddr != "" && oldAddr != newAddr && !a.addrUsed(oldAddr, a.cfg.Servers) {
 			moved, haveMoved = a.loadCredential(oldAddr, other)
 			a.forgetAllCredentials(oldAddr)
 		}
@@ -428,7 +428,7 @@ func (a *app) saveEdit() {
 		}
 	} else {
 		a.forgetAllCredentials(newAddr)
-		if oldAddr != "" && oldAddr != newAddr && !a.addrInUse(oldAddr) {
+		if oldAddr != "" && oldAddr != newAddr && !a.addrUsed(oldAddr, a.cfg.Servers) {
 			a.forgetAllCredentials(oldAddr)
 		}
 	}

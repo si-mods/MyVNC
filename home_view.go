@@ -43,16 +43,6 @@ func (a *app) refuseAdd(reason string) {
 	a.svc.Announce(reason)
 }
 
-// importFailed shows why a .rdp file was not imported: in the Add computer
-// dialog while it is open, over the home page's own message, else there.
-func (a *app) importFailed(err error) {
-	a.errText = locales.ErrImportRDP(err.Error())
-	if a.addOpen {
-		a.addErr, a.addErrFile = a.errText, true
-	}
-	a.svc.Announce(a.errText)
-}
-
 func (a *app) filteredServers(query string) []string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
@@ -245,7 +235,7 @@ func (a *app) computerCard(k *colors, ci cardInfo) {
 					ui.Text(title).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 					more := ui.ButtonBase().Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(7),
 						s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130)).
-						Label(locales.MoreActions()).Tooltip(locales.MoreActions())
+						Label(locales.MoreActionsFor(title)).Tooltip(locales.MoreActions())
 					moreHover := hoverOf(more)
 					more.Children(func() {
 						movingIcon("more-horizontal", 14, k.iconMuted, moreHover)

@@ -225,7 +225,7 @@ type app struct {
 	orient0            int
 	zoom, clipKiB      float64
 	wheelLines         float64
-	errText            string                // the home page's own error: a bad address, an import
+	errText            string                // the home page's own error: a bad address
 	thumbs             map[string]*ui.Bitmap // by server, nil for none
 	pendingToasts      []pendingToast
 
@@ -263,12 +263,17 @@ type app struct {
 	credUser string
 	credPass string // empty keeps the stored password
 	credHas  bool   // a password is stored for credFor
+	credErr  string // why the store refused the password
 
 	// removed are the computers removed from Home whose picture and
 	// passwords are still kept: true once the time to Undo is over.
-	removed   map[string]bool
-	forgetAsk bool   // "Delete all saved passwords?" shows
-	forgetYes func() // what goes on once the user says yes
+	removed map[string]bool
+
+	// The question before Remember password goes off: how many computers
+	// lose their passwords, and what goes on once the user says yes.
+	forgetAsk   bool
+	forgetCount int
+	forgetYes   func()
 
 	// Platform hooks; nil in tests but post.
 	// confirmStart tells the updater that this version started well; set
@@ -358,8 +363,8 @@ func newApp(dir string) *app {
 			a.proto = t.Scheme // the dialog opens on the protocol last saved
 		}
 	}
-	a.hd = newHiddenDesktopCtrl(runtime.GOOS == "windows", a.cfg.HiddenDesktopPort)
-	a.mh = newMacHostCtrl(runtime.GOOS == "darwin", a.cfg.MacHostPort)
+	a.hd = newHiddenDesktopCtrl(runtime.GOOS == "windows", &a.cfg.HiddenDesktopPort)
+	a.mh = newMacHostCtrl(runtime.GOOS == "darwin", &a.cfg.MacHostPort)
 	a.mh.adaptiveFPS = a.cfg.EffectiveMacHostAdaptiveFPS()
 	a.mh.curtain = a.cfg.EffectiveMacHostCurtain()
 	a.settingsSnap = cfgSnapshot(a.cfg)
@@ -460,6 +465,68 @@ func (a *app) notifyAction(msg, action string, onAct func()) {
 	}
 	a.pendingToasts = append(a.pendingToasts, pendingToast{msg: msg, action: action, onAct: onAct})
 	a.refresh()
+}
+
+// importTiger takes the settings and the computer of a .tigervnc file.
+func (a *app) importTiger(path string) {
+	p := tigerParams(&a.cfg)
+	server, err := a.loadTiger(p, path)
+	if err != nil {
+		a.importError(err)
+		return
+	}
+	a.applyParams(p)
+	if server != "" {
+		a.cfg.AddServer(server)
+		a.server = server
+		a.credRows = nil
+	}
+	a.saveConfig()
+	if a.settingsOpen {
+		a.openSettings() // its controls keep values of their own
+	}
+	a.imported(filepath.Base(path), server)
+}
+
+// imported says that a file was read, and offers to connect to the
+// computer in it.
+func (a *app) imported(name, server string) {
+	if server == "" {
+		a.notify(locales.ImportedFile(name))
+		return
+	}
+	a.notifyAction(locales.ImportedFile(name), locales.Connect(), func() {
+		if a.settingsOpen {
+			a.closeSettings()
+		}
+		a.server = server
+		a.connect()
+	})
+}
+
+// importError says why a file was not imported, nil for a dialog the user
+// canceled: in the Add computer dialog while it is open, else in a toast.
+func (a *app) importError(err error) {
+	if err == nil {
+		return
+	}
+	msg := locales.ImportFailed(err.Error())
+	if !a.addOpen {
+		a.notifyError(msg)
+		return
+	}
+	a.addErr, a.addErrFile = msg, true
+	a.svc.Announce(msg)
+}
+
+// exported says how writing path went; "" is a dialog the user canceled.
+func (a *app) exported(path string, err error) {
+	switch {
+	case err != nil:
+		a.notifyError(locales.ExportFailed(err.Error()))
+	case path != "":
+		a.notify(locales.ExportedFile(filepath.Base(path)))
+	}
 }
 
 // openSettingsFromSession opens Settings while keeping active sessions alive.
@@ -839,22 +906,10 @@ func main() {
 			go func() {
 				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: locales.ImportTigerTitle(), Filters: filters})
 				if err != nil || len(paths) == 0 {
+					a.post(func() { a.importError(err) })
 					return
 				}
-				a.post(func() {
-					p := tigerParams(&a.cfg)
-					server, err := a.loadTiger(p, paths[0])
-					if err != nil {
-						a.errText = err.Error()
-						return
-					}
-					a.applyParams(p)
-					if server != "" {
-						a.cfg.AddServer(server)
-						a.server = server
-					}
-					a.saveConfig()
-				})
+				a.post(func() { a.importTiger(paths[0]) })
 			}()
 		}
 		a.exportFile = func() {
@@ -862,18 +917,14 @@ func main() {
 			go func() {
 				path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: locales.ExportTigerTitle(),
 					DefaultPath: "MyVNC.tigervnc", Filters: filters})
-				if err != nil || path == "" {
-					return
-				}
 				a.post(func() {
-					var b strings.Builder
-					err := tigerParams(&a.cfg).Save(&b, server)
-					if err == nil {
-						err = os.WriteFile(path, []byte(b.String()), 0o600)
+					if err == nil && path != "" {
+						var b strings.Builder
+						if err = tigerParams(&a.cfg).Save(&b, server); err == nil {
+							err = os.WriteFile(path, []byte(b.String()), 0o600)
+						}
 					}
-					if err != nil {
-						a.errText = err.Error()
-					}
+					a.exported(path, err)
 				})
 			}()
 		}
@@ -882,16 +933,17 @@ func main() {
 			go func() {
 				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: locales.ImportRDPTitle(), Filters: rdpFilters})
 				if err != nil || len(paths) == 0 {
+					a.post(func() { a.importError(err) })
 					return
 				}
 				data, err := os.ReadFile(paths[0])
 				if err != nil {
-					a.post(func() { a.importFailed(err) })
+					a.post(func() { a.importError(err) })
 					return
 				}
 				parsed, err := viewer.ParseRDPFile(data)
 				if err != nil {
-					a.post(func() { a.importFailed(err) })
+					a.post(func() { a.importError(err) })
 					return
 				}
 				name := filepath.Base(paths[0])
@@ -901,6 +953,7 @@ func main() {
 					a.errText = ""
 					a.addOpen = false
 					a.saveConfig()
+					a.imported(name, server)
 				})
 			}()
 		}
@@ -908,19 +961,17 @@ func main() {
 			comp := a.cfg.Computers[server]
 			content, err := viewer.FormatRDPFile(server, comp)
 			if err != nil {
-				a.errText = err.Error()
+				a.exported("", err)
 				return
 			}
 			defName := viewer.RDPDefaultFilename(server, comp)
 			go func() {
 				path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: locales.ExportRDPTitle(),
 					DefaultPath: defName, Filters: rdpFilters})
-				if err != nil || path == "" {
-					return
+				if err == nil && path != "" {
+					err = os.WriteFile(path, []byte(content), 0o600)
 				}
-				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-					a.post(func() { a.errText = err.Error() })
-				}
+				a.post(func() { a.exported(path, err) })
 			}()
 		}
 		wireKeyboard(a, win)

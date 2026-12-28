@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/viewer"
 )
 
@@ -125,5 +126,92 @@ func TestRememberOffForgetsPasswords(t *testing.T) {
 		if _, ok := a.loadCredential(addr, credAccount); ok {
 			t.Errorf("%s kept its password", s)
 		}
+	}
+}
+
+// The passwords go only once the user agrees, and the switch says what
+// holds until then.
+func TestRememberSwitchAsksBeforeForgetting(t *testing.T) {
+	a := newTestApp(t)
+	a.cfg.Servers = []string{"192.0.2.10", "192.0.2.11"}
+	a.cfg.Remember = true
+	for _, s := range a.cfg.Servers {
+		addr, _ := viewer.Addr(s)
+		a.saveCredential(addr, credVNC, credential{Pass: "secret"})
+	}
+	a.click("Settings", "Credentials", "Remember password")
+	on := func() bool {
+		sw, _ := a.tt.AccessByRole(ui.RoleSwitch, "Remember password")
+		return sw.Checked
+	}
+	if a.savedPasswords() != 2 || !a.cfg.Remember || !a.tt.HasText("The saved passwords of 2 computers are deleted. This cannot be undone.") {
+		t.Fatalf("no question: %d passwords, texts %q", a.savedPasswords(), a.tt.Texts())
+	}
+	a.click("Cancel")
+	if a.savedPasswords() != 2 || !a.cfg.Remember || !on() {
+		t.Fatalf("after Cancel: %d passwords, remember %v, switch %v", a.savedPasswords(), a.cfg.Remember, on())
+	}
+	a.click("Remember password", "Forget Passwords")
+	if a.savedPasswords() != 0 || a.cfg.Remember || on() {
+		t.Fatalf("after agreeing: %d passwords, remember %v, switch %v", a.savedPasswords(), a.cfg.Remember, on())
+	}
+	// With nothing to lose it just turns.
+	a.click("Remember password", "Remember password")
+	if a.cfg.Remember || a.forgetAsk {
+		t.Errorf("remember %v, asking %v", a.cfg.Remember, a.forgetAsk)
+	}
+}
+
+func TestForgetCredentialsUndo(t *testing.T) {
+	a := newTestApp(t)
+	const server = "192.0.2.10"
+	a.cfg.Servers = []string{server, "192.0.2.11"}
+	a.cfg.Computers[server] = viewer.Computer{Username: "yibo"}
+	a.cfg.Remember = true
+	addr, _ := viewer.Addr(server)
+	a.saveCredential(addr, credAccount, credential{User: "yibo", Pass: "one"})
+	a.saveCredential(addr, credVNC, credential{Pass: "two"})
+	a.click("Settings", "Credentials", "Forget credentials for "+server)
+	if a.hasCredentials(server) || a.cfg.Computers[server].Username != "" {
+		t.Fatal("Forget kept something")
+	}
+	for _, s := range a.cfg.Servers {
+		if b, ok := a.tt.AccessNamed("Forget credentials for " + s); !ok || !b.Disabled {
+			t.Errorf("nothing to forget for %s, but %+v", s, b)
+		}
+	}
+	a.click("Undo")
+	acc, _ := a.loadCredential(addr, credAccount)
+	vnc, _ := a.loadCredential(addr, credVNC)
+	if acc != (credential{"yibo", "one"}) || vnc.Pass != "two" || a.cfg.Computers[server].Username != "yibo" {
+		t.Errorf("restored %+v, %+v, %+v", acc, vnc, a.cfg.Computers[server])
+	}
+}
+
+func TestCredentialEditorSaysWhatItCannotSave(t *testing.T) {
+	a := newTestApp(t)
+	const server = "192.0.2.10"
+	a.cfg.Servers = []string{server}
+	a.cfg.Remember = false
+	a.click("Settings", "Credentials", "Edit credentials for "+server)
+	if in, ok := a.tt.AccessByRole(ui.RoleTextField, "Password"); !ok || !in.Disabled || in.Placeholder != "Turn on Remember password in Settings first" {
+		t.Errorf("the password field takes a password that is not kept: %+v", in)
+	}
+	a.tt.Type("yibo")
+	a.tt.Key(0, ui.KeyEnter)
+	a.tt.Frame()
+	if a.credOpen || a.cfg.Computers[server].Username != "yibo" {
+		t.Fatalf("Enter did not save: open %v, %+v", a.credOpen, a.cfg.Computers[server])
+	}
+
+	a.cfg.Remember = true
+	a.credRows = nil
+	a.secrets = failingSecrets{memSecrets{}}
+	a.tt.Frame()
+	a.click("Edit credentials for "+server, "Password")
+	a.tt.Type("secret")
+	a.click("Save")
+	if !a.credOpen || a.credPass != "secret" || !a.tt.HasText("Could not save the password: store locked") {
+		t.Errorf("open %v, texts %q", a.credOpen, a.tt.Texts())
 	}
 }
