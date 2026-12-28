@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,6 +76,34 @@ func TestBadgeToneContrast(t *testing.T) {
 			ratio := contrastRatio(tc.fg, bg)
 			if ratio < 4.5 {
 				t.Errorf("dark=%v tone=%v contrast %.2f < 4.5 (fg=%+v bg=%+v)", dark, tone, ratio, tc.fg, bg)
+			}
+		}
+	}
+}
+
+// Everything that has to be read stands out from what it is on: the cards
+// and panels over each part of the window's gradient, and the title bar.
+func TestTextContrast(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		k := palette(dark)
+		on := map[string]style.Color{"title bar": k.bgTop}
+		for i, bg := range []style.Color{k.bgTop, k.bgMid, k.bgLow, k.bgBottom} {
+			on[fmt.Sprint("card ", i)] = k.card.Over(bg)
+			on[fmt.Sprint("panel ", i)] = k.panel.Over(bg)
+			on[fmt.Sprint("hovered panel ", i)] = k.hover.Over(k.panel.Over(bg))
+		}
+		for where, bg := range on {
+			for name, fg := range map[string]style.Color{"text": k.text, "textMuted": k.textMuted, "textFaint": k.textFaint} {
+				if name == "textFaint" && strings.HasPrefix(where, "hovered") {
+					continue // the panels' rows have none
+				}
+				if r := contrastRatio(fg, bg); r < 4.5 {
+					t.Errorf("dark=%v: %s on the %s has the contrast %.2f, want 4.5", dark, name, where, r)
+				}
+			}
+			ring := themeFor(dark, 1).Focus.Over(bg)
+			if r := contrastRatio(ring, bg); r < 3 {
+				t.Errorf("dark=%v: the focus ring on the %s has the contrast %.2f, want 3", dark, where, r)
 			}
 		}
 	}

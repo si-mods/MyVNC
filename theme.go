@@ -76,7 +76,7 @@ var lightColors = colors{
 
 	text:      s.Hex("#1d1d1f"),
 	textMuted: s.Hex("#5c5c60"),
-	textFaint: s.Hex("#86868b"),
+	textFaint: s.Hex("#66666b"),
 	iconMuted: s.Hex("#828287"),
 	hover:     s.RGBA(0, 0, 0, 0.055),
 	pressed:   s.RGBA(0, 0, 0, 0.1),
@@ -341,7 +341,11 @@ func widgetTheme(base *ui.Theme, k *colors) *ui.Theme {
 	if t.Dark {
 		t.AccentText = s.Hex("#10151c")
 	}
-	t.Selection, t.Focus = k.accent.Alpha(0.3), k.accent.Alpha(0.55)
+	// The focus ring has to stand out from cards, panels and the gradient.
+	t.Selection, t.Focus = k.accent.Alpha(0.3), k.accent
+	if t.Dark {
+		t.Focus = k.accent.Alpha(0.8)
+	}
 	t.Radius = 9
 	return &t
 }
