@@ -3,6 +3,14 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 1.0.0-beta.1
+
+- New: choose Stable or Beta under Settings → Updates → Update channel. A beta you install follows the beta channel until you choose. After you go back to Stable, this version stays until a newer stable one is out. Versions up to 0.10.14 do not have this setting, so install the first beta by hand.
+- MyVNC now runs on the 1.0 beta of its UI framework, MyGo. An update that cannot start is undone: the next start brings the previous version back.
+- Fixed: on standard VNC servers every notch of the wheel also scrolled one step to the left.
+- Fixed: `MyVNC vnc://host` on the command line failed with a file error. Parameters before an `ard://`, `rdp://` or `mdp://` address, such as `-ViewOnly`, are no longer ignored.
+- Fixed: on Windows, installing a second update without restarting MyVNC in between failed with "Access is denied".
+
 ## 0.10.14
 
 - Fixed: typing English letters and Chinese/Unicode text from Windows into macOS over ARD (`ard://`) no longer gets dropped when a Windows IME is enabled or after opening and closing menus or dialogs.
