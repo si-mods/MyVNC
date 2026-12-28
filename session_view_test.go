@@ -465,11 +465,11 @@ func TestCalmErrorClassificationAndFailedViewRecovery(t *testing.T) {
 		{"ctx-deadline", context.DeadlineExceeded, false, errKindTimeout},
 		{"refused", errors.New("dial tcp 127.0.0.1:5900: connect: connection refused"), false, errKindRefused},
 		{"rfb-auth", &rfb.AuthError{Reason: "bad password"}, false, errKindAuth},
-		{"auth-canceled", errAuthCanceled, false, errKindAuth},
+		{"auth-canceled", errAuthCanceled, false, errKindCanceled},
 		{"rdp-cred", fmt.Errorf("wrap: %w", rdp.ErrAuthenticationFailed), false, errKindAuth},
-		{"security-unencrypted", errUnencryptedCanceled, false, errKindSecurity},
-		{"security-cert", errCertRejected, false, errKindSecurity},
-		{"security-hostkey", &viewer.HostKeyMismatchError{}, false, errKindSecurity},
+		{"security-unencrypted", errUnencryptedCanceled, false, errKindCanceled},
+		{"security-cert", errCertRejected, false, errKindCanceled},
+		{"security-hostkey", &viewer.HostKeyMismatchError{}, false, errKindIdentity},
 		{"generic", errors.New("unexpected wire state"), false, errKindGeneric},
 	} {
 		if got := classifyError(tc.err, tc.dropped); got != tc.want {
@@ -542,11 +542,12 @@ func TestReconnectNowCancelsBackoffAndRetriesImmediately(t *testing.T) {
 	tb.errKind = errKindDropped
 	tb.errText = locales.Disconnected("connection reset")
 	a.scheduleReconnect(tb)
+	tb.rc.due = time.Now().Add(11500 * time.Millisecond)
 	a.tt.Frame()
 
 	for _, want := range []string{
 		locales.ReconnectingCalmTitle(server),
-		locales.ReconnectingCalmDetail(2, viewer.ReconnectAttempts),
+		locales.ReconnectingCalmDetail(2, viewer.ReconnectAttempts, 12),
 		locales.Disconnected("connection reset"),
 		locales.ReconnectNow(),
 		locales.Cancel(),
@@ -981,5 +982,24 @@ func TestAppFramePostFallbacks(t *testing.T) {
 	if !ran || customPosts != 1 || withPost.frameRev.Peek() != 1 {
 		t.Fatalf("custom post fallback: ran=%v posts=%d frameRev=%d, want true/1/1",
 			ran, customPosts, withPost.frameRev.Peek())
+	}
+}
+
+// A menu button names its computer, and a remote screen its session, as
+// several of them can be on the screen.
+func TestComputersAndScreensAreNamed(t *testing.T) {
+	server, _ := fakeServer(t, 1, 64, 32)
+	a := newTestApp(t)
+	a.cfg.Servers = []string{"192.0.2.10", "192.0.2.11"}
+	a.tt.Frame()
+	for _, s := range a.cfg.Servers {
+		if _, ok := a.tt.AccessNamed("More actions for " + s); !ok {
+			t.Errorf("no menu button for %s", s)
+		}
+	}
+	a.add(server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+	if _, ok := a.tt.AccessNamed("Remote screen of " + a.active.sessionName()); !ok {
+		t.Error("the remote screen has no name")
 	}
 }

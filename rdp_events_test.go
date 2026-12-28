@@ -7,6 +7,7 @@ import (
 	"net"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/si-mods/MyVNC/internal/win32"
 	"github.com/si-mods/MyVNC/rdp"
@@ -207,32 +208,35 @@ func TestRDPUsernamePrecedenceAndAddDialog(t *testing.T) {
 	}
 }
 
+// nlaDial is a.rdpDial to a computer that wants a sign-in first (NLA).
+func nlaDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	cPipe, sPipe := net.Pipe()
+	go func() {
+		defer sPipe.Close()
+		hdr := make([]byte, 4)
+		if _, err := sPipe.Read(hdr); err != nil {
+			return
+		}
+		// Consume rest of TPKT body
+		n := int(hdr[2])<<8 | int(hdr[3]) - 4
+		if n > 0 {
+			buf := make([]byte, n)
+			_, _ = sPipe.Read(buf)
+		}
+		// Demand NLA so pure-Go RDP invokes PasswordFunc (promptCreds).
+		fail := []byte{14, 0xD0, 0, 0, 0, 0, 0, 0x03, 0x00, 8, 0, byte(rdp.NegHybridRequired), 0, 0, 0}
+		tpkt := make([]byte, 4+len(fail))
+		tpkt[0], tpkt[1], tpkt[2], tpkt[3] = 0x03, 0x00, byte(len(tpkt)>>8), byte(len(tpkt))
+		copy(tpkt[4:], fail)
+		_, _ = sPipe.Write(tpkt)
+	}()
+	return cPipe, nil
+}
+
 func TestPureRDPAuthPromptShowsUsername(t *testing.T) {
 	a := newTestApp(t)
 	a.forcePureRDP = true
-	a.rdpDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		cPipe, sPipe := net.Pipe()
-		go func() {
-			defer sPipe.Close()
-			hdr := make([]byte, 4)
-			if _, err := sPipe.Read(hdr); err != nil {
-				return
-			}
-			// Consume rest of TPKT body
-			n := int(hdr[2])<<8 | int(hdr[3]) - 4
-			if n > 0 {
-				buf := make([]byte, n)
-				_, _ = sPipe.Read(buf)
-			}
-			// Demand NLA so pure-Go RDP invokes PasswordFunc (promptCreds).
-			fail := []byte{14, 0xD0, 0, 0, 0, 0, 0, 0x03, 0x00, 8, 0, byte(rdp.NegHybridRequired), 0, 0, 0}
-			tpkt := make([]byte, 4+len(fail))
-			tpkt[0], tpkt[1], tpkt[2], tpkt[3] = 0x03, 0x00, byte(len(tpkt)>>8), byte(len(tpkt))
-			copy(tpkt[4:], fail)
-			_, _ = sPipe.Write(tpkt)
-		}()
-		return cPipe, nil
-	}
+	a.rdpDial = nlaDial
 
 	a.open("rdp://192.0.2.40")
 	tb := a.active
@@ -248,4 +252,86 @@ func TestPureRDPAuthPromptShowsUsername(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.until("pure RDP attempt finishes", func() bool { return !tb.connecting })
+}
+
+// A Remote Desktop session ended on the remote side closes its tab; one
+// that never logged in did not drop.
+func TestRDPEndings(t *testing.T) {
+	a, _ := fakeRDPApp(t)
+	a.open("rdp://192.0.2.8")
+	tb := a.active
+	tb.rdp.OnDisconnected(3)
+	a.until("the error", tb.failed)
+	if tb.errKind == errKindDropped {
+		t.Error("a connection that never logged in is called dropped")
+	}
+	a.retry(tb)
+	tb.rdp.OnLoginComplete()
+	a.flush()
+	r := tb.rdp
+	r.OnDisconnected(2) // by the user there
+	a.until("the tab to close", func() bool { return !a.has(tb) })
+	for _, tc := range []struct {
+		reason, ext int32
+		want        bool
+	}{{2, 0, true}, {3, 12, true}, {3, 11, true}, {3, 5, false}, {3, 3, false}, {264, 0, false}} {
+		if got := rdpEndedCleanly(tc.reason, tc.ext); got != tc.want {
+			t.Errorf("rdpEndedCleanly(%d, %d) = %v", tc.reason, tc.ext, got)
+		}
+	}
+}
+
+// After a refused sign-in Remote Desktop asks again with the account name
+// typed, not with the stored one.
+func TestPureRDPRetryKeepsTypedAccount(t *testing.T) {
+	a := newTestApp(t)
+	a.forcePureRDP = true
+	a.rdpDial = nlaDial
+	const server = "rdp://192.0.2.40"
+	a.cfg.Remember = true
+	a.secrets.Set(secretKey(addrOf(server), credAccount), []byte(`{"user":"bob"}`))
+	tb := a.newTab()
+	tb.target, tb.server, tb.user, tb.authRejected = server, server, "alice", true
+	a.retry(tb)
+	a.until("the prompt", func() bool { return tb.authOpen })
+	if tb.authUser != "alice" {
+		t.Errorf("the prompt has %q", tb.authUser)
+	}
+	a.tt.Frame()
+	a.click("Cancel")
+	a.until("the end", func() bool { return !tb.connecting })
+}
+
+// The time the user takes to sign in is not the computer's: it does not
+// count as a slow connection.
+func TestSlowConnectWaitsForThePrompt(t *testing.T) {
+	const note = "This is taking longer than usual. Check that the computer is awake."
+	a := newTestApp(t)
+	a.forcePureRDP = true
+	a.rdpDial = nlaDial
+	a.open("rdp://192.0.2.40")
+	tb := a.active
+	a.until("the prompt", func() bool { return tb.authOpen })
+	if tb.stage != stageConnect {
+		t.Fatalf("stage %d", tb.stage)
+	}
+	a.tt.Advance(slowConnect + time.Second)
+	a.tt.Frame()
+	if a.tt.HasText(note) {
+		t.Error("the note shows behind the prompt")
+	}
+	// Answered: the wait for the computer starts anew.
+	tb.authOpen, tb.since = false, time.Now().Add(-slowConnect)
+	a.tt.Frame()
+	a.tt.Advance(slowConnect / 2)
+	a.tt.Frame()
+	if a.tt.HasText(note) {
+		t.Error("the prompt's time counts")
+	}
+	a.tt.Advance(slowConnect)
+	a.tt.Frame()
+	if !a.tt.HasText(note) {
+		t.Errorf("no note in %q", a.tt.Texts())
+	}
+	a.closeTab(tb)
 }

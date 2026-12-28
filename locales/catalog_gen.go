@@ -327,16 +327,28 @@ func (msgs Messages) AppliesNextConnection() string {
 	return Catalog.Format(msgs.locale, "appliesNextConnection", nil)
 }
 
-// BadSize says "Width and height must be from 200 to 8192, and the width must be even."
+// BadSize says "Use 200 to 8192 for both, and an even width."
 // in the language the app shows.
 func BadSize() string {
 	return Catalog.Say("badSize", nil)
 }
 
-// BadSize says "Width and height must be from 200 to 8192, and the width must be even."
+// BadSize says "Use 200 to 8192 for both, and an even width."
 // in the language of msgs.
 func (msgs Messages) BadSize() string {
 	return Catalog.Format(msgs.locale, "badSize", nil)
+}
+
+// SizeHint says "From 200 to 8192. The width must be even."
+// in the language the app shows.
+func SizeHint() string {
+	return Catalog.Say("sizeHint", nil)
+}
+
+// SizeHint says "From 200 to 8192. The width must be even."
+// in the language of msgs.
+func (msgs Messages) SizeHint() string {
+	return Catalog.Format(msgs.locale, "sizeHint", nil)
 }
 
 // ComputerAlreadyExists says "A computer with this address already exists."
@@ -366,7 +378,7 @@ func (msgs Messages) NeverConnected() string {
 // LastConnected says "Last connected {when, date, medium} {when, time, short}"
 // in the language the app shows.
 //
-// Under a computer's card.
+// The tooltip of lastConnectedAt.
 func LastConnected(when time.Time) string {
 	return Catalog.Say("lastConnected", map[string]any{"when": when})
 }
@@ -374,9 +386,25 @@ func LastConnected(when time.Time) string {
 // LastConnected says "Last connected {when, date, medium} {when, time, short}"
 // in the language of msgs.
 //
-// Under a computer's card.
+// The tooltip of lastConnectedAt.
 func (msgs Messages) LastConnected(when time.Time) string {
 	return Catalog.Format(msgs.locale, "lastConnected", map[string]any{"when": when})
+}
+
+// LastConnectedAt says "{when, date, medium} {when, time, short}"
+// in the language the app shows.
+//
+// On a computer's card, where there is little room: when it last connected.
+func LastConnectedAt(when time.Time) string {
+	return Catalog.Say("lastConnectedAt", map[string]any{"when": when})
+}
+
+// LastConnectedAt says "{when, date, medium} {when, time, short}"
+// in the language of msgs.
+//
+// On a computer's card, where there is little room: when it last connected.
+func (msgs Messages) LastConnectedAt(when time.Time) string {
+	return Catalog.Format(msgs.locale, "lastConnectedAt", map[string]any{"when": when})
 }
 
 // Server says "Server"
@@ -401,6 +429,22 @@ func ServerPlaceholder() string {
 // in the language of msgs.
 func (msgs Messages) ServerPlaceholder() string {
 	return Catalog.Format(msgs.locale, "serverPlaceholder", nil)
+}
+
+// ServerHint says "Add the port if it is not the default, as in pc.local:5901."
+// in the language the app shows.
+//
+// Under the Server field of the Add computer and Edit dialogs.
+func ServerHint() string {
+	return Catalog.Say("serverHint", nil)
+}
+
+// ServerHint says "Add the port if it is not the default, as in pc.local:5901."
+// in the language of msgs.
+//
+// Under the Server field of the Add computer and Edit dialogs.
+func (msgs Messages) ServerHint() string {
+	return Catalog.Format(msgs.locale, "serverHint", nil)
 }
 
 // Protocol says "Protocol"
@@ -589,6 +633,72 @@ func (msgs Messages) RememberPassword() string {
 	return Catalog.Format(msgs.locale, "rememberPassword", nil)
 }
 
+// RememberPasswordOffHint says "Turning this off deletes the passwords saved on this computer."
+// in the language the app shows.
+//
+// Settings, Credentials: hint under the Remember password switch.
+func RememberPasswordOffHint() string {
+	return Catalog.Say("rememberPasswordOffHint", nil)
+}
+
+// RememberPasswordOffHint says "Turning this off deletes the passwords saved on this computer."
+// in the language of msgs.
+//
+// Settings, Credentials: hint under the Remember password switch.
+func (msgs Messages) RememberPasswordOffHint() string {
+	return Catalog.Format(msgs.locale, "rememberPasswordOffHint", nil)
+}
+
+// ForgetPasswordsTitle says "Forget saved passwords?"
+// in the language the app shows.
+//
+// Title of the question asked before Remember password is turned off while
+// passwords are saved.
+func ForgetPasswordsTitle() string {
+	return Catalog.Say("forgetPasswordsTitle", nil)
+}
+
+// ForgetPasswordsTitle says "Forget saved passwords?"
+// in the language of msgs.
+//
+// Title of the question asked before Remember password is turned off while
+// passwords are saved.
+func (msgs Messages) ForgetPasswordsTitle() string {
+	return Catalog.Format(msgs.locale, "forgetPasswordsTitle", nil)
+}
+
+// ForgetPasswordsMessage says "{count, plural, one {The saved password of 1 computer is deleted.} other {The saved passwords of # computers are dele…"
+// in the language the app shows.
+//
+// Message of the question asked before Remember password is turned off.
+func ForgetPasswordsMessage(count int) string {
+	return Catalog.Say("forgetPasswordsMessage", map[string]any{"count": count})
+}
+
+// ForgetPasswordsMessage says "{count, plural, one {The saved password of 1 computer is deleted.} other {The saved passwords of # computers are dele…"
+// in the language of msgs.
+//
+// Message of the question asked before Remember password is turned off.
+func (msgs Messages) ForgetPasswordsMessage(count int) string {
+	return Catalog.Format(msgs.locale, "forgetPasswordsMessage", map[string]any{"count": count})
+}
+
+// ForgetPasswords says "Forget Passwords"
+// in the language the app shows.
+//
+// Button that turns Remember password off and deletes every saved password.
+func ForgetPasswords() string {
+	return Catalog.Say("forgetPasswords", nil)
+}
+
+// ForgetPasswords says "Forget Passwords"
+// in the language of msgs.
+//
+// Button that turns Remember password off and deletes every saved password.
+func (msgs Messages) ForgetPasswords() string {
+	return Catalog.Format(msgs.locale, "forgetPasswords", nil)
+}
+
 // Credentials says "Credentials"
 // in the language the app shows.
 func Credentials() string {
@@ -691,6 +801,74 @@ func (msgs Messages) Forget() string {
 	return Catalog.Format(msgs.locale, "forget", nil)
 }
 
+// EditCredentialsFor says "Edit credentials for {server}"
+// in the language the app shows.
+//
+// Accessible name of the Edit button of a computer on the Credentials page.
+func EditCredentialsFor(server string) string {
+	return Catalog.Say("editCredentialsFor", map[string]any{"server": server})
+}
+
+// EditCredentialsFor says "Edit credentials for {server}"
+// in the language of msgs.
+//
+// Accessible name of the Edit button of a computer on the Credentials page.
+func (msgs Messages) EditCredentialsFor(server string) string {
+	return Catalog.Format(msgs.locale, "editCredentialsFor", map[string]any{"server": server})
+}
+
+// ForgetCredentialsFor says "Forget credentials for {server}"
+// in the language the app shows.
+//
+// Accessible name of the Forget button of a computer on the Credentials
+// page.
+func ForgetCredentialsFor(server string) string {
+	return Catalog.Say("forgetCredentialsFor", map[string]any{"server": server})
+}
+
+// ForgetCredentialsFor says "Forget credentials for {server}"
+// in the language of msgs.
+//
+// Accessible name of the Forget button of a computer on the Credentials
+// page.
+func (msgs Messages) ForgetCredentialsFor(server string) string {
+	return Catalog.Format(msgs.locale, "forgetCredentialsFor", map[string]any{"server": server})
+}
+
+// ForgotCredentials says "Forgot the credentials for {server}"
+// in the language the app shows.
+//
+// Toast after the Forget button on the Credentials page; its action is
+// undo.
+func ForgotCredentials(server string) string {
+	return Catalog.Say("forgotCredentials", map[string]any{"server": server})
+}
+
+// ForgotCredentials says "Forgot the credentials for {server}"
+// in the language of msgs.
+//
+// Toast after the Forget button on the Credentials page; its action is
+// undo.
+func (msgs Messages) ForgotCredentials(server string) string {
+	return Catalog.Format(msgs.locale, "forgotCredentials", map[string]any{"server": server})
+}
+
+// RestoredCredentials says "Restored the credentials for {server}"
+// in the language the app shows.
+//
+// Toast after undoing Forget on the Credentials page.
+func RestoredCredentials(server string) string {
+	return Catalog.Say("restoredCredentials", map[string]any{"server": server})
+}
+
+// RestoredCredentials says "Restored the credentials for {server}"
+// in the language of msgs.
+//
+// Toast after undoing Forget on the Credentials page.
+func (msgs Messages) RestoredCredentials(server string) string {
+	return Catalog.Format(msgs.locale, "restoredCredentials", map[string]any{"server": server})
+}
+
 // Save says "Save"
 // in the language the app shows.
 func Save() string {
@@ -715,6 +893,38 @@ func (msgs Messages) KeepPassword() string {
 	return Catalog.Format(msgs.locale, "keepPassword", nil)
 }
 
+// PasswordNotKept says "Turn on Remember password to save one"
+// in the language the app shows.
+//
+// Hint under a password field that is off, as passwords are not saved.
+func PasswordNotKept() string {
+	return Catalog.Say("passwordNotKept", nil)
+}
+
+// PasswordNotKept says "Turn on Remember password to save one"
+// in the language of msgs.
+//
+// Hint under a password field that is off, as passwords are not saved.
+func (msgs Messages) PasswordNotKept() string {
+	return Catalog.Format(msgs.locale, "passwordNotKept", nil)
+}
+
+// CredentialNotSaved says "Could not save the password: {err}"
+// in the language the app shows.
+//
+// Credentials dialog: the system credential store refused the password.
+func CredentialNotSaved(err string) string {
+	return Catalog.Say("credentialNotSaved", map[string]any{"err": err})
+}
+
+// CredentialNotSaved says "Could not save the password: {err}"
+// in the language of msgs.
+//
+// Credentials dialog: the system credential store refused the password.
+func (msgs Messages) CredentialNotSaved(err string) string {
+	return Catalog.Format(msgs.locale, "credentialNotSaved", map[string]any{"err": err})
+}
+
 // AuthNeedsAccount says "This server authenticates an account: enter the account name as well as its password."
 // in the language the app shows.
 func AuthNeedsAccount() string {
@@ -725,6 +935,24 @@ func AuthNeedsAccount() string {
 // in the language of msgs.
 func (msgs Messages) AuthNeedsAccount() string {
 	return Catalog.Format(msgs.locale, "authNeedsAccount", nil)
+}
+
+// AuthRejected says "The server did not accept that sign-in. Try again."
+// in the language the app shows.
+//
+// In the sign-in prompt shown again after the server refused the account or
+// the password.
+func AuthRejected() string {
+	return Catalog.Say("authRejected", nil)
+}
+
+// AuthRejected says "The server did not accept that sign-in. Try again."
+// in the language of msgs.
+//
+// In the sign-in prompt shown again after the server refused the account or
+// the password.
+func (msgs Messages) AuthRejected() string {
+	return Catalog.Format(msgs.locale, "authRejected", nil)
 }
 
 // PreferredEncoding says "Preferred encoding"
@@ -1313,6 +1541,38 @@ func (msgs Messages) FetchClipboard() string {
 	return Catalog.Format(msgs.locale, "fetchClipboard", nil)
 }
 
+// ClipboardCopied says "Clipboard copied"
+// in the language the app shows.
+//
+// Toast after the user asked for the server's clipboard text and it came.
+func ClipboardCopied() string {
+	return Catalog.Say("clipboardCopied", nil)
+}
+
+// ClipboardCopied says "Clipboard copied"
+// in the language of msgs.
+//
+// Toast after the user asked for the server's clipboard text and it came.
+func (msgs Messages) ClipboardCopied() string {
+	return Catalog.Format(msgs.locale, "clipboardCopied", nil)
+}
+
+// ClipboardNothingNew says "Nothing new on the server's clipboard"
+// in the language the app shows.
+//
+// Toast after the user asked for the server's clipboard text and none came.
+func ClipboardNothingNew() string {
+	return Catalog.Say("clipboardNothingNew", nil)
+}
+
+// ClipboardNothingNew says "Nothing new on the server's clipboard"
+// in the language of msgs.
+//
+// Toast after the user asked for the server's clipboard text and none came.
+func (msgs Messages) ClipboardNothingNew() string {
+	return Catalog.Format(msgs.locale, "clipboardNothingNew", nil)
+}
+
 // DownloadFile says "Download a file…"
 // in the language the app shows.
 //
@@ -1361,6 +1621,22 @@ func (msgs Messages) RemotePath() string {
 	return Catalog.Format(msgs.locale, "remotePath", nil)
 }
 
+// DownloadPathHint says "Type the file or folder name"
+// in the language the app shows.
+//
+// Hint under the remote path while it names no file or folder yet.
+func DownloadPathHint() string {
+	return Catalog.Say("downloadPathHint", nil)
+}
+
+// DownloadPathHint says "Type the file or folder name"
+// in the language of msgs.
+//
+// Hint under the remote path while it names no file or folder yet.
+func (msgs Messages) DownloadPathHint() string {
+	return Catalog.Format(msgs.locale, "downloadPathHint", nil)
+}
+
 // Download says "Download"
 // in the language the app shows.
 func Download() string {
@@ -1387,6 +1663,24 @@ func DownloadDone(path string) string {
 // Transfer row state after a download finished.
 func (msgs Messages) DownloadDone(path string) string {
 	return Catalog.Format(msgs.locale, "downloadDone", map[string]any{"path": path})
+}
+
+// ShowInFolder says "Show in folder"
+// in the language the app shows.
+//
+// Button of a finished download: shows the file in the system's file
+// manager.
+func ShowInFolder() string {
+	return Catalog.Say("showInFolder", nil)
+}
+
+// ShowInFolder says "Show in folder"
+// in the language of msgs.
+//
+// Button of a finished download: shows the file in the system's file
+// manager.
+func (msgs Messages) ShowInFolder() string {
+	return Catalog.Format(msgs.locale, "showInFolder", nil)
 }
 
 // Transfers says "Transfers"
@@ -2175,7 +2469,7 @@ func (msgs Messages) TigerVNC() string {
 	return Catalog.Format(msgs.locale, "tigerVNC", nil)
 }
 
-// TigerHelp says "A .tigervnc file holds a server address and video settings. Importing one applies its settings and connects; exportin…"
+// TigerHelp says "A .tigervnc file holds a server address and video settings. Importing one adds its computer and applies its settings;…"
 // in the language the app shows.
 //
 // Settings, TigerVNC files: what the page's two rows do.
@@ -2183,7 +2477,7 @@ func TigerHelp() string {
 	return Catalog.Say("tigerHelp", nil)
 }
 
-// TigerHelp says "A .tigervnc file holds a server address and video settings. Importing one applies its settings and connects; exportin…"
+// TigerHelp says "A .tigervnc file holds a server address and video settings. Importing one adds its computer and applies its settings;…"
 // in the language of msgs.
 //
 // Settings, TigerVNC files: what the page's two rows do.
@@ -2263,6 +2557,74 @@ func (msgs Messages) ExportRDPTitle() string {
 	return Catalog.Format(msgs.locale, "exportRDPTitle", nil)
 }
 
+// ImportedFile says "Imported {name}"
+// in the language the app shows.
+//
+// Toast after reading a .tigervnc or .rdp file; its action connects to the
+// computer in it.
+func ImportedFile(name string) string {
+	return Catalog.Say("importedFile", map[string]any{"name": name})
+}
+
+// ImportedFile says "Imported {name}"
+// in the language of msgs.
+//
+// Toast after reading a .tigervnc or .rdp file; its action connects to the
+// computer in it.
+func (msgs Messages) ImportedFile(name string) string {
+	return Catalog.Format(msgs.locale, "importedFile", map[string]any{"name": name})
+}
+
+// ExportedFile says "Exported {name}"
+// in the language the app shows.
+//
+// Toast after writing a .tigervnc or .rdp file.
+func ExportedFile(name string) string {
+	return Catalog.Say("exportedFile", map[string]any{"name": name})
+}
+
+// ExportedFile says "Exported {name}"
+// in the language of msgs.
+//
+// Toast after writing a .tigervnc or .rdp file.
+func (msgs Messages) ExportedFile(name string) string {
+	return Catalog.Format(msgs.locale, "exportedFile", map[string]any{"name": name})
+}
+
+// ImportFailed says "Could not import the file: {err}"
+// in the language the app shows.
+//
+// Toast, or in the Add computer dialog: a .tigervnc or .rdp file could not
+// be read.
+func ImportFailed(err string) string {
+	return Catalog.Say("importFailed", map[string]any{"err": err})
+}
+
+// ImportFailed says "Could not import the file: {err}"
+// in the language of msgs.
+//
+// Toast, or in the Add computer dialog: a .tigervnc or .rdp file could not
+// be read.
+func (msgs Messages) ImportFailed(err string) string {
+	return Catalog.Format(msgs.locale, "importFailed", map[string]any{"err": err})
+}
+
+// ExportFailed says "Could not export the file: {err}"
+// in the language the app shows.
+//
+// Toast: a .tigervnc or .rdp file could not be written.
+func ExportFailed(err string) string {
+	return Catalog.Say("exportFailed", map[string]any{"err": err})
+}
+
+// ExportFailed says "Could not export the file: {err}"
+// in the language of msgs.
+//
+// Toast: a .tigervnc or .rdp file could not be written.
+func (msgs Messages) ExportFailed(err string) string {
+	return Catalog.Format(msgs.locale, "exportFailed", map[string]any{"err": err})
+}
+
 // StepConnecting says "Connecting…"
 // in the language the app shows.
 func StepConnecting() string {
@@ -2323,6 +2685,22 @@ func (msgs Messages) SessionMenu() string {
 	return Catalog.Format(msgs.locale, "sessionMenu", nil)
 }
 
+// RemoteScreen says "Remote screen of {name}"
+// in the language the app shows.
+//
+// Accessible name of the remote picture in a session.
+func RemoteScreen(name string) string {
+	return Catalog.Say("remoteScreen", map[string]any{"name": name})
+}
+
+// RemoteScreen says "Remote screen of {name}"
+// in the language of msgs.
+//
+// Accessible name of the remote picture in a session.
+func (msgs Messages) RemoteScreen(name string) string {
+	return Catalog.Format(msgs.locale, "remoteScreen", map[string]any{"name": name})
+}
+
 // ShowStats says "Show statistics"
 // in the language the app shows.
 func ShowStats() string {
@@ -2345,6 +2723,22 @@ func SendCtrlAltDel() string {
 // in the language of msgs.
 func (msgs Messages) SendCtrlAltDel() string {
 	return Catalog.Format(msgs.locale, "sendCtrlAltDel", nil)
+}
+
+// TurnOffViewOnly says "Turn off View only first"
+// in the language the app shows.
+//
+// Tooltip of a session menu item that View only turns off.
+func TurnOffViewOnly() string {
+	return Catalog.Say("turnOffViewOnly", nil)
+}
+
+// TurnOffViewOnly says "Turn off View only first"
+// in the language of msgs.
+//
+// Tooltip of a session menu item that View only turns off.
+func (msgs Messages) TurnOffViewOnly() string {
+	return Catalog.Format(msgs.locale, "turnOffViewOnly", nil)
 }
 
 // LevelSecure says "Encrypted and authenticated"
@@ -2497,24 +2891,6 @@ func ModeHighPerformance(detail string) string {
 // in the language of msgs.
 func (msgs Messages) ModeHighPerformance(detail string) string {
 	return Catalog.Format(msgs.locale, "modeHighPerformance", map[string]any{"detail": detail})
-}
-
-// HighPerformance says "High Performance (macOS)"
-// in the language the app shows.
-//
-// Settings: ask a Mac for its HEVC/H.264 media stream; applies on
-// (re)connect.
-func HighPerformance() string {
-	return Catalog.Say("highPerformance", nil)
-}
-
-// HighPerformance says "High Performance (macOS)"
-// in the language of msgs.
-//
-// Settings: ask a Mac for its HEVC/H.264 media stream; applies on
-// (re)connect.
-func (msgs Messages) HighPerformance() string {
-	return Catalog.Format(msgs.locale, "highPerformance", nil)
 }
 
 // RetryHighPerformance says "Retry High Performance"
@@ -3567,6 +3943,56 @@ func (msgs Messages) CloseTab(name string) string {
 	return Catalog.Format(msgs.locale, "closeTab", map[string]any{"name": name})
 }
 
+// TabNeedsAnswer says "Needs your answer"
+// in the language the app shows.
+//
+// State of a tab whose connection waits for a password or another answer,
+// in its tooltip.
+func TabNeedsAnswer() string {
+	return Catalog.Say("tabNeedsAnswer", nil)
+}
+
+// TabNeedsAnswer says "Needs your answer"
+// in the language of msgs.
+//
+// State of a tab whose connection waits for a password or another answer,
+// in its tooltip.
+func (msgs Messages) TabNeedsAnswer() string {
+	return Catalog.Format(msgs.locale, "tabNeedsAnswer", nil)
+}
+
+// TabFailed says "Connection failed"
+// in the language the app shows.
+//
+// State of a tab whose connection failed or ended, in its tooltip.
+func TabFailed() string {
+	return Catalog.Say("tabFailed", nil)
+}
+
+// TabFailed says "Connection failed"
+// in the language of msgs.
+//
+// State of a tab whose connection failed or ended, in its tooltip.
+func (msgs Messages) TabFailed() string {
+	return Catalog.Format(msgs.locale, "tabFailed", nil)
+}
+
+// TabReconnecting says "Reconnecting…"
+// in the language the app shows.
+//
+// State of a tab that is getting a dropped connection back, in its tooltip.
+func TabReconnecting() string {
+	return Catalog.Say("tabReconnecting", nil)
+}
+
+// TabReconnecting says "Reconnecting…"
+// in the language of msgs.
+//
+// State of a tab that is getting a dropped connection back, in its tooltip.
+func (msgs Messages) TabReconnecting() string {
+	return Catalog.Format(msgs.locale, "tabReconnecting", nil)
+}
+
 // Close says "Close"
 // in the language the app shows.
 //
@@ -3649,6 +4075,74 @@ func CloseSessions() string {
 // The button that closes the window and its sessions.
 func (msgs Messages) CloseSessions() string {
 	return Catalog.Format(msgs.locale, "closeSessions", nil)
+}
+
+// CloseSessionsTransfers says "{count, plural, one {It also stops # file transfer.} other {It also stops # file transfers.}}"
+// in the language the app shows.
+//
+// Second sentence of the question when the window closes with several
+// sessions open, while files transfer.
+func CloseSessionsTransfers(count int) string {
+	return Catalog.Say("closeSessionsTransfers", map[string]any{"count": count})
+}
+
+// CloseSessionsTransfers says "{count, plural, one {It also stops # file transfer.} other {It also stops # file transfers.}}"
+// in the language of msgs.
+//
+// Second sentence of the question when the window closes with several
+// sessions open, while files transfer.
+func (msgs Messages) CloseSessionsTransfers(count int) string {
+	return Catalog.Format(msgs.locale, "closeSessionsTransfers", map[string]any{"count": count})
+}
+
+// StopTransfersTitle says "{count, plural, one {Stop # file transfer and disconnect?} other {Stop # file transfers and disconnect?}}"
+// in the language the app shows.
+//
+// Title of the question when a session with file transfers under way is
+// about to be closed.
+func StopTransfersTitle(count int) string {
+	return Catalog.Say("stopTransfersTitle", map[string]any{"count": count})
+}
+
+// StopTransfersTitle says "{count, plural, one {Stop # file transfer and disconnect?} other {Stop # file transfers and disconnect?}}"
+// in the language of msgs.
+//
+// Title of the question when a session with file transfers under way is
+// about to be closed.
+func (msgs Messages) StopTransfersTitle(count int) string {
+	return Catalog.Format(msgs.locale, "stopTransfersTitle", map[string]any{"count": count})
+}
+
+// KeepConnected says "Keep connected"
+// in the language the app shows.
+//
+// The button that keeps the session and its file transfers.
+func KeepConnected() string {
+	return Catalog.Say("keepConnected", nil)
+}
+
+// KeepConnected says "Keep connected"
+// in the language of msgs.
+//
+// The button that keeps the session and its file transfers.
+func (msgs Messages) KeepConnected() string {
+	return Catalog.Format(msgs.locale, "keepConnected", nil)
+}
+
+// StopAndDisconnect says "Stop and disconnect"
+// in the language the app shows.
+//
+// The button that stops the file transfers and closes the session.
+func StopAndDisconnect() string {
+	return Catalog.Say("stopAndDisconnect", nil)
+}
+
+// StopAndDisconnect says "Stop and disconnect"
+// in the language of msgs.
+//
+// The button that stops the file transfers and closes the session.
+func (msgs Messages) StopAndDisconnect() string {
+	return Catalog.Format(msgs.locale, "stopAndDisconnect", nil)
 }
 
 // SearchComputers says "Search computers…"
@@ -3843,6 +4337,22 @@ func (msgs Messages) MoreActions() string {
 	return Catalog.Format(msgs.locale, "moreActions", nil)
 }
 
+// MoreActionsFor says "More actions for {name}"
+// in the language the app shows.
+//
+// Accessible name of the overflow button on a computer's card.
+func MoreActionsFor(name string) string {
+	return Catalog.Say("moreActionsFor", map[string]any{"name": name})
+}
+
+// MoreActionsFor says "More actions for {name}"
+// in the language of msgs.
+//
+// Accessible name of the overflow button on a computer's card.
+func (msgs Messages) MoreActionsFor(name string) string {
+	return Catalog.Format(msgs.locale, "moreActionsFor", map[string]any{"name": name})
+}
+
 // RemovedComputer says "Removed {name}"
 // in the language the app shows.
 //
@@ -3907,6 +4417,54 @@ func ErrEmptyServer() string {
 // field.
 func (msgs Messages) ErrEmptyServer() string {
 	return Catalog.Format(msgs.locale, "errEmptyServer", nil)
+}
+
+// ErrBadHost says "This is not a valid host name or IP address."
+// in the language the app shows.
+func ErrBadHost() string {
+	return Catalog.Say("errBadHost", nil)
+}
+
+// ErrBadHost says "This is not a valid host name or IP address."
+// in the language of msgs.
+func (msgs Messages) ErrBadHost() string {
+	return Catalog.Format(msgs.locale, "errBadHost", nil)
+}
+
+// ErrBadPort says "The port must be from 1 to 65535."
+// in the language the app shows.
+func ErrBadPort() string {
+	return Catalog.Say("errBadPort", nil)
+}
+
+// ErrBadPort says "The port must be from 1 to 65535."
+// in the language of msgs.
+func (msgs Messages) ErrBadPort() string {
+	return Catalog.Format(msgs.locale, "errBadPort", nil)
+}
+
+// ErrBadBracket says "An IPv6 address needs both brackets, as in [::1]."
+// in the language the app shows.
+func ErrBadBracket() string {
+	return Catalog.Say("errBadBracket", nil)
+}
+
+// ErrBadBracket says "An IPv6 address needs both brackets, as in [::1]."
+// in the language of msgs.
+func (msgs Messages) ErrBadBracket() string {
+	return Catalog.Format(msgs.locale, "errBadBracket", nil)
+}
+
+// ErrBadScheme says "Start the address with vnc://, ard://, rdp:// or mdp://, or with the host name."
+// in the language the app shows.
+func ErrBadScheme() string {
+	return Catalog.Say("errBadScheme", nil)
+}
+
+// ErrBadScheme says "Start the address with vnc://, ard://, rdp:// or mdp://, or with the host name."
+// in the language of msgs.
+func (msgs Messages) ErrBadScheme() string {
+	return Catalog.Format(msgs.locale, "errBadScheme", nil)
 }
 
 // RememberPasswordHint says "Applies to all saved computers on this device."
@@ -3989,6 +4547,22 @@ func WaitingFirstFrameNote() string {
 // Calm helper note shown while waiting for the first frame.
 func (msgs Messages) WaitingFirstFrameNote() string {
 	return Catalog.Format(msgs.locale, "waitingFirstFrameNote", nil)
+}
+
+// ConnectingSlow says "This is taking longer than usual. Check that the computer is awake."
+// in the language the app shows.
+//
+// Helper note after ten seconds without an answer from the computer.
+func ConnectingSlow() string {
+	return Catalog.Say("connectingSlow", nil)
+}
+
+// ConnectingSlow says "This is taking longer than usual. Check that the computer is awake."
+// in the language of msgs.
+//
+// Helper note after ten seconds without an answer from the computer.
+func (msgs Messages) ConnectingSlow() string {
+	return Catalog.Format(msgs.locale, "connectingSlow", nil)
 }
 
 // EscToCancel says "Press Esc to cancel"
@@ -4135,6 +4709,64 @@ func (msgs Messages) ErrHintSecurity() string {
 	return Catalog.Format(msgs.locale, "errHintSecurity", nil)
 }
 
+// ErrTitleIdentity says "This computer's identity has changed"
+// in the language the app shows.
+//
+// Failed connection: the host key or the certificate is not the one trusted
+// before.
+func ErrTitleIdentity() string {
+	return Catalog.Say("errTitleIdentity", nil)
+}
+
+// ErrTitleIdentity says "This computer's identity has changed"
+// in the language of msgs.
+//
+// Failed connection: the host key or the certificate is not the one trusted
+// before.
+func (msgs Messages) ErrTitleIdentity() string {
+	return Catalog.Format(msgs.locale, "errTitleIdentity", nil)
+}
+
+// ErrHintIdentity says "Someone may be posing as this computer to read your password. Connect only if you know why it changed, such as a rein…"
+// in the language the app shows.
+func ErrHintIdentity() string {
+	return Catalog.Say("errHintIdentity", nil)
+}
+
+// ErrHintIdentity says "Someone may be posing as this computer to read your password. Connect only if you know why it changed, such as a rein…"
+// in the language of msgs.
+func (msgs Messages) ErrHintIdentity() string {
+	return Catalog.Format(msgs.locale, "errHintIdentity", nil)
+}
+
+// ErrIdentityDetail says "{addr} now shows {fingerprint}. If you expected this, remove its entry from known_hosts.json, then retry."
+// in the language the app shows.
+//
+// Below errHintIdentity.
+func ErrIdentityDetail(addr string, fingerprint string) string {
+	return Catalog.Say("errIdentityDetail", map[string]any{"addr": addr, "fingerprint": fingerprint})
+}
+
+// ErrIdentityDetail says "{addr} now shows {fingerprint}. If you expected this, remove its entry from known_hosts.json, then retry."
+// in the language of msgs.
+//
+// Below errHintIdentity.
+func (msgs Messages) ErrIdentityDetail(addr string, fingerprint string) string {
+	return Catalog.Format(msgs.locale, "errIdentityDetail", map[string]any{"addr": addr, "fingerprint": fingerprint})
+}
+
+// ErrTitleCanceled says "Connection canceled"
+// in the language the app shows.
+func ErrTitleCanceled() string {
+	return Catalog.Say("errTitleCanceled", nil)
+}
+
+// ErrTitleCanceled says "Connection canceled"
+// in the language of msgs.
+func (msgs Messages) ErrTitleCanceled() string {
+	return Catalog.Format(msgs.locale, "errTitleCanceled", nil)
+}
+
 // ErrTitleDropped says "Connection dropped"
 // in the language the app shows.
 //
@@ -4265,20 +4897,36 @@ func (msgs Messages) ReconnectingCalmTitle(server string) string {
 	return Catalog.Format(msgs.locale, "reconnectingCalmTitle", map[string]any{"server": server})
 }
 
-// ReconnectingCalmDetail says "Attempt {attempt} of {total}. Waiting for the network to come back—your saved settings are kept."
+// ReconnectingCalmDetail says "Attempt {attempt} of {total}. Next try in {seconds} s."
 // in the language the app shows.
 //
-// Calm supporting line while automatically reconnecting.
-func ReconnectingCalmDetail(attempt int, total int) string {
-	return Catalog.Say("reconnectingCalmDetail", map[string]any{"attempt": attempt, "total": total})
+// Calm supporting line while waiting to reconnect, counting down.
+func ReconnectingCalmDetail(attempt int, total int, seconds int) string {
+	return Catalog.Say("reconnectingCalmDetail", map[string]any{"attempt": attempt, "total": total, "seconds": seconds})
 }
 
-// ReconnectingCalmDetail says "Attempt {attempt} of {total}. Waiting for the network to come back—your saved settings are kept."
+// ReconnectingCalmDetail says "Attempt {attempt} of {total}. Next try in {seconds} s."
 // in the language of msgs.
 //
-// Calm supporting line while automatically reconnecting.
-func (msgs Messages) ReconnectingCalmDetail(attempt int, total int) string {
-	return Catalog.Format(msgs.locale, "reconnectingCalmDetail", map[string]any{"attempt": attempt, "total": total})
+// Calm supporting line while waiting to reconnect, counting down.
+func (msgs Messages) ReconnectingCalmDetail(attempt int, total int, seconds int) string {
+	return Catalog.Format(msgs.locale, "reconnectingCalmDetail", map[string]any{"attempt": attempt, "total": total, "seconds": seconds})
+}
+
+// ReconnectingNow says "Attempt {attempt} of {total}: connecting…"
+// in the language the app shows.
+//
+// The same line while the try is under way.
+func ReconnectingNow(attempt int, total int) string {
+	return Catalog.Say("reconnectingNow", map[string]any{"attempt": attempt, "total": total})
+}
+
+// ReconnectingNow says "Attempt {attempt} of {total}: connecting…"
+// in the language of msgs.
+//
+// The same line while the try is under way.
+func (msgs Messages) ReconnectingNow(attempt int, total int) string {
+	return Catalog.Format(msgs.locale, "reconnectingNow", map[string]any{"attempt": attempt, "total": total})
 }
 
 // SummaryVideoTitle says "Video quality"
@@ -4853,6 +5501,56 @@ func (msgs Messages) TransferDownloading() string {
 	return Catalog.Format(msgs.locale, "transferDownloading", nil)
 }
 
+// TransferSavedName says "Saved {name}"
+// in the language the app shows.
+//
+// Transfer chip or toast after a download is done.
+func TransferSavedName(name string) string {
+	return Catalog.Say("transferSavedName", map[string]any{"name": name})
+}
+
+// TransferSavedName says "Saved {name}"
+// in the language of msgs.
+//
+// Transfer chip or toast after a download is done.
+func (msgs Messages) TransferSavedName(name string) string {
+	return Catalog.Format(msgs.locale, "transferSavedName", map[string]any{"name": name})
+}
+
+// TransferSentName says "Sent {name}"
+// in the language the app shows.
+//
+// Transfer chip or toast after an upload is done.
+func TransferSentName(name string) string {
+	return Catalog.Say("transferSentName", map[string]any{"name": name})
+}
+
+// TransferSentName says "Sent {name}"
+// in the language of msgs.
+//
+// Transfer chip or toast after an upload is done.
+func (msgs Messages) TransferSentName(name string) string {
+	return Catalog.Format(msgs.locale, "transferSentName", map[string]any{"name": name})
+}
+
+// View says "View"
+// in the language the app shows.
+//
+// Button of a toast about a file transfer of another tab: shows that tab
+// and its transfers.
+func View() string {
+	return Catalog.Say("view", nil)
+}
+
+// View says "View"
+// in the language of msgs.
+//
+// Button of a toast about a file transfer of another tab: shows that tab
+// and its transfers.
+func (msgs Messages) View() string {
+	return Catalog.Format(msgs.locale, "view", nil)
+}
+
 // SignInToServer says "Sign in to {server}"
 // in the language the app shows.
 //
@@ -4949,6 +5647,40 @@ func (msgs Messages) AppliesNextStart() string {
 	return Catalog.Format(msgs.locale, "appliesNextStart", nil)
 }
 
+// RestartNow says "Restart Now"
+// in the language the app shows.
+//
+// Button that starts the Hidden Desktop or the Mac Companion again, so that
+// changed settings apply.
+func RestartNow() string {
+	return Catalog.Say("restartNow", nil)
+}
+
+// RestartNow says "Restart Now"
+// in the language of msgs.
+//
+// Button that starts the Hidden Desktop or the Mac Companion again, so that
+// changed settings apply.
+func (msgs Messages) RestartNow() string {
+	return Catalog.Format(msgs.locale, "restartNow", nil)
+}
+
+// PortRange says "Enter a port from 1024 to 65535."
+// in the language the app shows.
+//
+// Error under a port field whose value was refused.
+func PortRange() string {
+	return Catalog.Say("portRange", nil)
+}
+
+// PortRange says "Enter a port from 1024 to 65535."
+// in the language of msgs.
+//
+// Error under a port field whose value was refused.
+func (msgs Messages) PortRange() string {
+	return Catalog.Format(msgs.locale, "portRange", nil)
+}
+
 // HiddenDesktop says "Hidden Desktop"
 // in the language the app shows.
 //
@@ -5011,6 +5743,22 @@ func HiddenDesktopRunningDetail(address string) string {
 // Status card detail showing the hidden desktop VNC address.
 func (msgs Messages) HiddenDesktopRunningDetail(address string) string {
 	return Catalog.Format(msgs.locale, "hiddenDesktopRunningDetail", map[string]any{"address": address})
+}
+
+// HiddenDesktopRestartDetail says "Restart it to apply your changes. Programs running in it will close."
+// in the language the app shows.
+//
+// Status card detail: settings changed while the hidden desktop runs.
+func HiddenDesktopRestartDetail() string {
+	return Catalog.Say("hiddenDesktopRestartDetail", nil)
+}
+
+// HiddenDesktopRestartDetail says "Restart it to apply your changes. Programs running in it will close."
+// in the language of msgs.
+//
+// Status card detail: settings changed while the hidden desktop runs.
+func (msgs Messages) HiddenDesktopRestartDetail() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopRestartDetail", nil)
 }
 
 // HiddenDesktopStarting says "Starting Hidden Desktop…"
@@ -5189,6 +5937,24 @@ func (msgs Messages) HiddenDesktopPasswordUpdated() string {
 	return Catalog.Format(msgs.locale, "hiddenDesktopPasswordUpdated", nil)
 }
 
+// HiddenDesktopPasswordNotSaved says "Could not save the new password. The old one still works."
+// in the language the app shows.
+//
+// Toast: the credential store refused a regenerated hidden desktop
+// password.
+func HiddenDesktopPasswordNotSaved() string {
+	return Catalog.Say("hiddenDesktopPasswordNotSaved", nil)
+}
+
+// HiddenDesktopPasswordNotSaved says "Could not save the new password. The old one still works."
+// in the language of msgs.
+//
+// Toast: the credential store refused a regenerated hidden desktop
+// password.
+func (msgs Messages) HiddenDesktopPasswordNotSaved() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopPasswordNotSaved", nil)
+}
+
 // HiddenDesktopEnable says "Enable Hidden Desktop"
 // in the language the app shows.
 //
@@ -5317,7 +6083,7 @@ func (msgs Messages) HiddenDesktopCustomCmd() string {
 	return Catalog.Format(msgs.locale, "hiddenDesktopCustomCmd", nil)
 }
 
-// HiddenDesktopCustomCmdHint says "Executable and arguments to launch on the hidden desktop."
+// HiddenDesktopCustomCmdHint says "Executable and arguments to launch on the hidden desktop. Put quotes around a path with spaces."
 // in the language the app shows.
 //
 // Hint under the custom startup command input.
@@ -5325,7 +6091,7 @@ func HiddenDesktopCustomCmdHint() string {
 	return Catalog.Say("hiddenDesktopCustomCmdHint", nil)
 }
 
-// HiddenDesktopCustomCmdHint says "Executable and arguments to launch on the hidden desktop."
+// HiddenDesktopCustomCmdHint says "Executable and arguments to launch on the hidden desktop. Put quotes around a path with spaces."
 // in the language of msgs.
 //
 // Hint under the custom startup command input.
@@ -5461,6 +6227,42 @@ func (msgs Messages) HiddenDesktopRegenerate() string {
 	return Catalog.Format(msgs.locale, "hiddenDesktopRegenerate", nil)
 }
 
+// HiddenDesktopRegenerateTitle says "Generate a new password?"
+// in the language the app shows.
+//
+// Title of the question asked before the hidden desktop password is
+// replaced.
+func HiddenDesktopRegenerateTitle() string {
+	return Catalog.Say("hiddenDesktopRegenerateTitle", nil)
+}
+
+// HiddenDesktopRegenerateTitle says "Generate a new password?"
+// in the language of msgs.
+//
+// Title of the question asked before the hidden desktop password is
+// replaced.
+func (msgs Messages) HiddenDesktopRegenerateTitle() string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopRegenerateTitle", nil)
+}
+
+// HiddenDesktopRegenerateMessage says "{running, select, yes {Hidden Desktop restarts to use it: programs running in it close, and viewers have to enter the…"
+// in the language the app shows.
+//
+// Message of the question asked before the hidden desktop password is
+// replaced.
+func HiddenDesktopRegenerateMessage(running string) string {
+	return Catalog.Say("hiddenDesktopRegenerateMessage", map[string]any{"running": running})
+}
+
+// HiddenDesktopRegenerateMessage says "{running, select, yes {Hidden Desktop restarts to use it: programs running in it close, and viewers have to enter the…"
+// in the language of msgs.
+//
+// Message of the question asked before the hidden desktop password is
+// replaced.
+func (msgs Messages) HiddenDesktopRegenerateMessage(running string) string {
+	return Catalog.Format(msgs.locale, "hiddenDesktopRegenerateMessage", map[string]any{"running": running})
+}
+
 // MacHost says "Share This Mac"
 // in the language the app shows.
 //
@@ -5525,6 +6327,22 @@ func MacHostRunningDetail(address string) string {
 // Status card detail showing the Mac Companion address.
 func (msgs Messages) MacHostRunningDetail(address string) string {
 	return Catalog.Format(msgs.locale, "macHostRunningDetail", map[string]any{"address": address})
+}
+
+// MacHostRestartDetail says "Restart it to apply your changes. Connected viewers are disconnected."
+// in the language the app shows.
+//
+// Status card detail: settings changed while the macOS Companion Host runs.
+func MacHostRestartDetail() string {
+	return Catalog.Say("macHostRestartDetail", nil)
+}
+
+// MacHostRestartDetail says "Restart it to apply your changes. Connected viewers are disconnected."
+// in the language of msgs.
+//
+// Status card detail: settings changed while the macOS Companion Host runs.
+func (msgs Messages) MacHostRestartDetail() string {
+	return Catalog.Format(msgs.locale, "macHostRestartDetail", nil)
 }
 
 // MacHostStarting says "Starting Mac Companion…"
@@ -5605,6 +6423,24 @@ func MacHostErrorTitle() string {
 // Error card headline when starting the macOS Companion Host fails.
 func (msgs Messages) MacHostErrorTitle() string {
 	return Catalog.Format(msgs.locale, "macHostErrorTitle", nil)
+}
+
+// MacHostRetryingTitle says "Mac Companion stopped. Starting it again…"
+// in the language the app shows.
+//
+// Status card headline while the macOS Companion Host waits to start again
+// after it ended on its own.
+func MacHostRetryingTitle() string {
+	return Catalog.Say("macHostRetryingTitle", nil)
+}
+
+// MacHostRetryingTitle says "Mac Companion stopped. Starting it again…"
+// in the language of msgs.
+//
+// Status card headline while the macOS Companion Host waits to start again
+// after it ended on its own.
+func (msgs Messages) MacHostRetryingTitle() string {
+	return Catalog.Format(msgs.locale, "macHostRetryingTitle", nil)
 }
 
 // MacHostCopyAddress says "Copy Address"
@@ -5719,6 +6555,42 @@ func (msgs Messages) MacHostTokenUpdated() string {
 	return Catalog.Format(msgs.locale, "macHostTokenUpdated", nil)
 }
 
+// MacHostRegenerateTitle says "Generate a new pairing code?"
+// in the language the app shows.
+//
+// Title of the question asked before the Mac Companion pairing code is
+// replaced.
+func MacHostRegenerateTitle() string {
+	return Catalog.Say("macHostRegenerateTitle", nil)
+}
+
+// MacHostRegenerateTitle says "Generate a new pairing code?"
+// in the language of msgs.
+//
+// Title of the question asked before the Mac Companion pairing code is
+// replaced.
+func (msgs Messages) MacHostRegenerateTitle() string {
+	return Catalog.Format(msgs.locale, "macHostRegenerateTitle", nil)
+}
+
+// MacHostRegenerateMessage says "{running, select, yes {Mac Companion restarts to use it, which disconnects viewers. Devices paired with the current c…"
+// in the language the app shows.
+//
+// Message of the question asked before the Mac Companion pairing code is
+// replaced.
+func MacHostRegenerateMessage(running string) string {
+	return Catalog.Say("macHostRegenerateMessage", map[string]any{"running": running})
+}
+
+// MacHostRegenerateMessage says "{running, select, yes {Mac Companion restarts to use it, which disconnects viewers. Devices paired with the current c…"
+// in the language of msgs.
+//
+// Message of the question asked before the Mac Companion pairing code is
+// replaced.
+func (msgs Messages) MacHostRegenerateMessage(running string) string {
+	return Catalog.Format(msgs.locale, "macHostRegenerateMessage", map[string]any{"running": running})
+}
+
 // MacHostPermissionsTitle says "Permissions required"
 // in the language the app shows.
 //
@@ -5799,6 +6671,40 @@ func MacHostRecheckPermissions() string {
 // Button to recheck macOS Screen Recording and Accessibility permissions.
 func (msgs Messages) MacHostRecheckPermissions() string {
 	return Catalog.Format(msgs.locale, "macHostRecheckPermissions", nil)
+}
+
+// MacHostPermStillMissing says "Still not granted: {names}"
+// in the language the app shows.
+//
+// Toast after Recheck found no newly granted permission; its action
+// restarts the host.
+func MacHostPermStillMissing(names string) string {
+	return Catalog.Say("macHostPermStillMissing", map[string]any{"names": names})
+}
+
+// MacHostPermStillMissing says "Still not granted: {names}"
+// in the language of msgs.
+//
+// Toast after Recheck found no newly granted permission; its action
+// restarts the host.
+func (msgs Messages) MacHostPermStillMissing(names string) string {
+	return Catalog.Format(msgs.locale, "macHostPermStillMissing", map[string]any{"names": names})
+}
+
+// MacHostPermCheckFailed says "Could not check the permissions."
+// in the language the app shows.
+//
+// Toast: asking macOS for the permissions failed.
+func MacHostPermCheckFailed() string {
+	return Catalog.Say("macHostPermCheckFailed", nil)
+}
+
+// MacHostPermCheckFailed says "Could not check the permissions."
+// in the language of msgs.
+//
+// Toast: asking macOS for the permissions failed.
+func (msgs Messages) MacHostPermCheckFailed() string {
+	return Catalog.Format(msgs.locale, "macHostPermCheckFailed", nil)
 }
 
 // MacHostEnable says "Enable Mac Companion Host"
@@ -6455,6 +7361,38 @@ func (msgs Messages) MacHostLaunchAtLoginHint() string {
 	return Catalog.Format(msgs.locale, "macHostLaunchAtLoginHint", nil)
 }
 
+// MacHostLaunchAtLoginOnFailed says "Could not turn on Launch at login."
+// in the language the app shows.
+//
+// Toast: registering the LaunchAgent failed.
+func MacHostLaunchAtLoginOnFailed() string {
+	return Catalog.Say("macHostLaunchAtLoginOnFailed", nil)
+}
+
+// MacHostLaunchAtLoginOnFailed says "Could not turn on Launch at login."
+// in the language of msgs.
+//
+// Toast: registering the LaunchAgent failed.
+func (msgs Messages) MacHostLaunchAtLoginOnFailed() string {
+	return Catalog.Format(msgs.locale, "macHostLaunchAtLoginOnFailed", nil)
+}
+
+// MacHostLaunchAtLoginOffFailed says "Could not turn off Launch at login."
+// in the language the app shows.
+//
+// Toast: removing the LaunchAgent failed.
+func MacHostLaunchAtLoginOffFailed() string {
+	return Catalog.Say("macHostLaunchAtLoginOffFailed", nil)
+}
+
+// MacHostLaunchAtLoginOffFailed says "Could not turn off Launch at login."
+// in the language of msgs.
+//
+// Toast: removing the LaunchAgent failed.
+func (msgs Messages) MacHostLaunchAtLoginOffFailed() string {
+	return Catalog.Format(msgs.locale, "macHostLaunchAtLoginOffFailed", nil)
+}
+
 // MacHostLidAwake says "Keep awake with lid closed"
 // in the language the app shows.
 //
@@ -6637,20 +7575,38 @@ func (msgs Messages) MacHostGenerateCode() string {
 	return Catalog.Format(msgs.locale, "macHostGenerateCode", nil)
 }
 
-// MacHostCodeValidHint says "Valid for 2 minutes · single use"
+// MacHostCodeExpires says "Expires in {time} · single use"
 // in the language the app shows.
 //
-// Hint displayed beneath an active 6-digit one-time pairing code.
-func MacHostCodeValidHint() string {
-	return Catalog.Say("macHostCodeValidHint", nil)
+// Beneath an active 6-digit one-time pairing code: the time it is still
+// good for.
+func MacHostCodeExpires(time_ string) string {
+	return Catalog.Say("macHostCodeExpires", map[string]any{"time": time_})
 }
 
-// MacHostCodeValidHint says "Valid for 2 minutes · single use"
+// MacHostCodeExpires says "Expires in {time} · single use"
 // in the language of msgs.
 //
-// Hint displayed beneath an active 6-digit one-time pairing code.
-func (msgs Messages) MacHostCodeValidHint() string {
-	return Catalog.Format(msgs.locale, "macHostCodeValidHint", nil)
+// Beneath an active 6-digit one-time pairing code: the time it is still
+// good for.
+func (msgs Messages) MacHostCodeExpires(time_ string) string {
+	return Catalog.Format(msgs.locale, "macHostCodeExpires", map[string]any{"time": time_})
+}
+
+// MacHostCodeFailed says "Could not generate a code. Try again."
+// in the language the app shows.
+//
+// Toast: the host did not take the request for a one-time pairing code.
+func MacHostCodeFailed() string {
+	return Catalog.Say("macHostCodeFailed", nil)
+}
+
+// MacHostCodeFailed says "Could not generate a code. Try again."
+// in the language of msgs.
+//
+// Toast: the host did not take the request for a one-time pairing code.
+func (msgs Messages) MacHostCodeFailed() string {
+	return Catalog.Format(msgs.locale, "macHostCodeFailed", nil)
 }
 
 // MacHostPairingLockedTitle says "Pairing is locked"
@@ -6701,6 +7657,22 @@ func MacHostResetLockout() string {
 // Button to clear pairing brute-force lockout on the host Mac.
 func (msgs Messages) MacHostResetLockout() string {
 	return Catalog.Format(msgs.locale, "macHostResetLockout", nil)
+}
+
+// MacHostResetFailed says "Could not reset the lockout. Try again."
+// in the language the app shows.
+//
+// Toast: the host did not take the request to reset the pairing lockout.
+func MacHostResetFailed() string {
+	return Catalog.Say("macHostResetFailed", nil)
+}
+
+// MacHostResetFailed says "Could not reset the lockout. Try again."
+// in the language of msgs.
+//
+// Toast: the host did not take the request to reset the pairing lockout.
+func (msgs Messages) MacHostResetFailed() string {
+	return Catalog.Format(msgs.locale, "macHostResetFailed", nil)
 }
 
 // TrayOpen says "Open MyVNC"

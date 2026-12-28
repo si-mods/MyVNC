@@ -33,9 +33,32 @@ func (a *app) dialogOpen(p *bool, closed func()) *ui.Signal[bool] {
 	return open
 }
 
+// keepOnPress is open for a dialog that a click outside it leaves as it is
+// while keep holds, as a form with something typed in it: Escape and the
+// dialog's buttons close it still.
+func keepOnPress(open *ui.Signal[bool], keep func() bool) *ui.Signal[bool] {
+	c := ui.Current()
+	c.KeysDown() // MyGo follows the keys from the first time they are asked for
+	shown := ui.NewSignal(open.Peek())
+	ui.Watch(open.Get, func(on, _ bool) { shown.Set(on) })
+	ui.Watch(shown.Get, func(on, _ bool) {
+		if on || !open.Peek() {
+			return
+		}
+		if keep() && !c.KeyDown(ui.KeyEscape) {
+			shown.Set(true) // MyGo keeps the dialog as it was
+			return
+		}
+		open.Set(false)
+	})
+	return shown
+}
+
 // answer shows an alert for the connection goroutine and sends it the
-// button chosen; closing it chooses the first.
-func (a *app) answer(open *bool, reply *chan int, title string, msg *string, buttons ...string) {
+// button chosen; closing it chooses the first. The last that is not
+// Destructive has the focus: one that trusts what the user should check
+// first is marked so, for Enter not to choose it.
+func (a *app) answer(open *bool, reply *chan int, title string, msg *string, buttons ...ui.AlertButton) {
 	send := func(i int) {
 		*open = false
 		if *reply == nil {
@@ -45,20 +68,26 @@ func (a *app) answer(open *bool, reply *chan int, title string, msg *string, but
 		*reply = nil
 	}
 	sig := a.dialogOpen(open, func() { send(0) })
-	bs := make([]ui.AlertButton, len(buttons))
-	for i, label := range buttons {
-		bs[i] = ui.AlertButton{Label: label, OnClick: a.on(func() { send(i) })}
+	for i := range buttons {
+		buttons[i].OnClick = a.on(func() { send(i) })
 	}
-	ui.AlertDialog(sig, title, a.str(func() string { return *msg }), bs...)
+	ui.AlertDialog(sig, title, a.str(func() string { return *msg }), buttons...)
 }
 
 // askClose says whether the window stays open to ask first: closing it
-// ends more than one session.
+// ends more than one session, or stops file transfers.
 func (a *app) askClose() bool {
-	if a.closeOK || a.liveTabs() < 2 {
+	n := a.transfersUnderway()
+	switch {
+	case a.closeOK:
+		return false
+	case a.liveTabs() > 1:
+		a.closeAsk = true
+	case n > 0:
+		a.stopAsk, a.stopTab, a.stopCount = true, nil, n
+	default:
 		return false
 	}
-	a.closeAsk = true
 	a.syncKeyboardCapture()
 	a.refresh()
 	return true
@@ -73,36 +102,73 @@ func (a *app) prompts() {
 			a.authPrompt(t)
 		}
 	})
+	closeWindow := func() {
+		a.closeAsk, a.stopAsk, a.closeOK = false, false, true
+		if a.win != nil {
+			a.win.Close()
+		}
+	}
 	ui.AlertDialog(a.dialogOpen(&a.closeAsk, nil), a.str(func() string { return locales.CloseSessionsTitle(a.liveTabs()) }),
-		locales.CloseSessionsMessage(),
+		a.str(func() string {
+			if n := a.transfersUnderway(); n > 0 {
+				return locales.CloseSessionsMessage() + " " + locales.CloseSessionsTransfers(n)
+			}
+			return locales.CloseSessionsMessage()
+		}),
 		ui.AlertButton{Label: locales.Cancel()},
-		ui.AlertButton{Label: locales.CloseSessions(), OnClick: a.on(func() {
-			a.closeAsk, a.closeOK = false, true
-			if a.win != nil {
-				a.win.Close()
+		ui.AlertButton{Label: locales.CloseSessions(), OnClick: a.on(closeWindow)})
+	ui.AlertDialog(a.dialogOpen(&a.stopAsk, nil), a.str(func() string { return locales.StopTransfersTitle(a.stopCount) }), "",
+		ui.AlertButton{Label: locales.KeepConnected()},
+		ui.AlertButton{Label: locales.StopAndDisconnect(), Destructive: true, OnClick: a.on(func() {
+			if t := a.stopTab; t != nil {
+				a.closeTab(t)
+			} else {
+				closeWindow()
 			}
 		})})
+	ui.AlertDialog(a.dialogOpen(&a.forgetAsk, nil), locales.ForgetPasswordsTitle(), a.str(func() string { return locales.ForgetPasswordsMessage(a.forgetCount) }),
+		ui.AlertButton{Label: locales.Cancel()},
+		ui.AlertButton{Label: locales.ForgetPasswords(), Destructive: true, OnClick: a.on(func() {
+			a.forgetAsk = false
+			a.forgetYes()
+		})})
 	ui.Dialog(a.dialogOpen(&a.credOpen, nil), func(ui.Element) {
+		save := a.on(a.saveCredEdit)
 		ui.Text(locales.CredentialTitle(a.credFor)).Style(s.FontWeight(s.Bold))
 		ui.Field(locales.Username(), func() {
-			ui.TextInput(bind(a, &a.credUser)).AutoFocus()
+			ui.TextInput(bind(a, &a.credUser)).OnSubmit(save).AutoFocus()
 		})
-		ui.Field(locales.Password(), func() {
-			in := ui.TextInput(bind(a, &a.credPass)).Password(true)
-			if a.credHas {
-				in.Placeholder(locales.KeepPassword())
-			}
-		})
-		ui.Text(locales.CredentialsHelp()).Style(s.FontSize(12), s.Wrap(true))
+		a.savedPassword(&a.credPass, func() bool { return a.credHas }, save).Error(a.str(func() string { return a.credErr }))
+		ui.Text(locales.CredentialsHelp()).Style(s.FontSize(scaled(12)), s.Wrap(true))
 		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { a.credOpen = false }))
-			ui.PrimaryButton(locales.Save()).OnClick(a.on(a.saveCredEdit))
+			ui.PrimaryButton(locales.Save()).OnClick(save)
 		})
 	})
 	keyed(a, func() *tab { return a.active }, func(t *tab) {
 		if t != nil {
 			a.tabPrompts(t)
 		}
+	})
+}
+
+// savedPassword is the field of a password to store. While passwords are not
+// remembered nothing typed would be kept: it is off, and says why under it.
+func (a *app) savedPassword(value *string, has func() bool, submit func()) *ui.FieldElement {
+	off := a.is(func() bool { return !a.cfg.Remember })
+	return ui.Field(locales.Password(), func() {
+		ui.TextInput(bind(a, value)).Password(true).OnSubmit(submit).
+			Placeholder(func() string {
+				if !off() && has() {
+					return locales.KeepPassword()
+				}
+				return ""
+			}).Disabled(off)
+	}).Description(func() string {
+		if off() {
+			return locales.PasswordNotKept()
+		}
+		return ""
 	})
 }
 
@@ -115,7 +181,9 @@ func (a *app) authPrompt(t *tab) {
 		}
 		t.authOpen, t.authPairing, t.authMsg = false, false, ""
 	}
-	ui.Dialog(a.dialogOpen(&t.authOpen, func() { answerAuth(creds{}) }), func(ui.Element) {
+	// A click outside would end the connection attempt.
+	open := keepOnPress(a.dialogOpen(&t.authOpen, func() { answerAuth(creds{}) }), func() bool { return true })
+	ui.Dialog(open, func(ui.Element) {
 		ok := a.on(func() { answerAuth(creds{t.authUser, t.authPass, true}) })
 		title, label := locales.AuthTitle(), locales.Password()
 		if t.authPairing {
@@ -123,25 +191,34 @@ func (a *app) authPrompt(t *tab) {
 		}
 		ui.Text(title).Style(s.FontWeight(s.Bold))
 		if t.target != "" && !t.authPairing {
-			ui.Text(locales.SignInToServer(t.target)).Style(s.FontSize(12.5), s.TextColor(colorsOf().textMuted), s.Wrap(true))
+			ui.Text(locales.SignInToServer(t.target)).Style(s.FontSize(scaled(12.5)), s.TextColor(colorsOf().textMuted), s.Wrap(true))
 		}
 		if t.authMsg != "" {
-			ui.Text(t.authMsg).Style(s.FontSize(12), s.Wrap(true))
+			ui.Text(t.authMsg).Style(s.FontSize(scaled(12)), s.Wrap(true))
 		}
 		// Only the types that authenticate an account ask for one; a VNC
 		// password prompt with a username field reads as if both were
 		// needed, and a name typed there would be saved for nothing.
+		noUser := t.authUserNeeded && t.authUser == ""
+		var pass ui.Element
 		if t.authUserNeeded {
 			ui.Field(locales.Username(), func() {
-				in := ui.TextInput(bind(a, &t.authUser))
-				if t.authMsg != "" {
+				in := ui.TextInput(bind(a, &t.authUser)).OnSubmit(func() {
+					if t.authPass == "" {
+						pass.Focus() // the password comes next
+						return
+					}
+					ok()
+				})
+				if noUser {
 					in.AutoFocus() // the account is what is missing
 				}
 			})
 		}
 		ui.Field(label, func() {
 			in := ui.TextInput(bind(a, &t.authPass)).Password(true).OnSubmit(ok)
-			if t.authMsg == "" || !t.authUserNeeded {
+			in.Ref(&pass)
+			if !noUser {
 				in.AutoFocus()
 			}
 		})
@@ -156,14 +233,22 @@ func (a *app) authPrompt(t *tab) {
 // clash, and the alerts of its connection goroutine.
 func (a *app) tabPrompts(t *tab) {
 	ui.Dialog(a.dialogOpen(&t.dlOpen, nil), func(ui.Element) {
-		start := a.on(func() { a.startDownload(t) })
+		k := colorsOf()
+		named := a.is(func() bool { return a.downloadNamed(t) })
+		start := a.on(func() {
+			if a.downloadNamed(t) {
+				a.startDownload(t)
+			}
+		})
 		ui.Text(locales.DownloadTitle()).Style(s.FontWeight(s.Bold))
 		ui.Field(locales.RemotePath(), func() {
 			ui.TextInput(bind(a, &t.dlPath)).OnSubmit(start).AutoFocus()
 		})
+		// Its room stays as it goes, so that the buttons do not move.
+		ui.Text(locales.DownloadPathHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.When(named, s.Invisible(true)))
 		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { t.dlOpen = false }))
-			ui.PrimaryButton(locales.Download()).OnClick(start)
+			ui.PrimaryButton(locales.Download()).OnClick(start).Disabled(func() bool { return !named() })
 		})
 	})
 	keyed(a, func() *viewer.Transfer {
@@ -176,29 +261,39 @@ func (a *app) tabPrompts(t *tab) {
 			return
 		}
 		t.conflictOn = true
-		open := a.dialogOpen(&t.conflictOn, func() {
-			if t.xfers.Asking() == j {
-				// Escape or a click outside: skip this and the rest.
-				t.answerConflict(j, viewer.Skip, true)
+		open, answered := bind(a, &t.conflictOn), false
+		ui.Watch(open.Get, func(on, was bool) {
+			if was && !on && !answered && t.xfers.Asking() == j {
+				t.conflictOn = true // a click outside answers nothing
+				open.Set(true)
 			}
 		})
-		ui.Dialog(open, func(ui.Element) {
+		answer := func(act viewer.ConflictAction) func() {
+			return a.on(func() {
+				answered = true
+				t.answerConflict(j, act, t.conflictAll)
+			})
+		}
+		ui.Dialog(open, func(panel ui.Element) {
+			panel.OverlayShortcut(0, ui.KeyEscape, answer(viewer.Skip))
 			ui.Text(locales.ConflictTitle()).Style(s.FontWeight(s.Bold))
 			p := j.Conflict.Path
 			ui.Text(locales.ConflictMessage(filepath.Base(p), filepath.Dir(p))).Style(s.Wrap(true))
 			ui.Checkbox(bind(a, &t.conflictAll), locales.ConflictApplyAll())
 			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
-				ui.Button(locales.ConflictSkip()).OnClick(a.on(func() { t.answerConflict(j, viewer.Skip, t.conflictAll) }))
-				ui.Button(locales.ConflictKeepBoth()).OnClick(a.on(func() { t.answerConflict(j, viewer.KeepBoth, t.conflictAll) }))
-				ui.PrimaryButton(locales.ConflictOverwrite()).OnClick(a.on(func() { t.answerConflict(j, viewer.Overwrite, t.conflictAll) }))
+				ui.Button(locales.ConflictSkip()).OnClick(answer(viewer.Skip))
+				ui.Button(locales.ConflictOverwrite()).OnClick(answer(viewer.Overwrite))
+				ui.PrimaryButton(locales.ConflictKeepBoth()).OnClick(answer(viewer.KeepBoth))
 			})
 		})
 	})
-	a.answer(&t.keyOpen, &t.keyReply, locales.HostKeyTitle(), &t.keyMsg, locales.Reject(), locales.Accept())
+	a.answer(&t.keyOpen, &t.keyReply, locales.HostKeyTitle(), &t.keyMsg,
+		ui.AlertButton{Label: locales.Reject()}, ui.AlertButton{Label: locales.Accept(), Destructive: true})
 	a.answer(&t.warnOpen, &t.warnReply, locales.UnencryptedTitle(), &t.warnMsg,
-		locales.DontConnect(), locales.AlwaysForServer(), locales.Continue())
+		ui.AlertButton{Label: locales.DontConnect()}, ui.AlertButton{Label: locales.AlwaysForServer()}, ui.AlertButton{Label: locales.Continue()})
 	a.answer(&t.certOpen, &t.certReply, locales.CertTitle(), &t.certMsg,
-		locales.Reject(), locales.AlwaysAccept(), locales.AcceptOnce())
+		ui.AlertButton{Label: locales.Reject()}, ui.AlertButton{Label: locales.AlwaysAccept(), Destructive: true},
+		ui.AlertButton{Label: locales.AcceptOnce(), Destructive: true})
 	a.answer(&t.sessOpen, &t.sessReply, locales.SessionSelectTitle(), &t.sessMsg,
-		locales.Cancel(), locales.SessionShareDisplay(), locales.SessionOwn())
+		ui.AlertButton{Label: locales.Cancel()}, ui.AlertButton{Label: locales.SessionShareDisplay()}, ui.AlertButton{Label: locales.SessionOwn()})
 }

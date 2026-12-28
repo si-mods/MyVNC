@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"math/big"
 	"os"
 	"os/exec"
@@ -117,9 +118,11 @@ type macHostCtrl struct {
 	handle             macHostHandle
 	running            bool
 	starting           bool
+	retrying           bool            // it ended on its own and starts again soon
+	started            macHostSettings // what the start running took
 	gen                uint64
 	cancel             context.CancelFunc
-	done               chan struct{}
+	done               chan struct{} // closed once the last start has ended
 	port               int
 	token              string
 	fingerprint        string
@@ -129,6 +132,7 @@ type macHostCtrl struct {
 	screenRecording    bool
 	accessibility      bool
 	permKnown          bool
+	checking           bool // Recheck asks macOS for the permissions
 	ardConflict        bool
 	lidAwakeActive     bool
 	adaptiveFPS        bool
@@ -137,13 +141,45 @@ type macHostCtrl struct {
 	oneTimeExpiresAt   time.Time
 	pairingLockedOut   bool
 	pairingCooldownSec int
+	pairingAsked       bool // the host was asked for its pairing state and has not answered
 	errText            string
 	showToken          bool
-	portText           string
+	regenAsk           bool // the question before a new pairing code
+	portIn             portField
 
 	retryUnit time.Duration // wait before the first restart after a crash
 	crashes   int           // in a row, each doubles the wait
 	readyAt   time.Time
+}
+
+// macHostSettings is what a start of the host takes from the settings.
+// Changing one while it runs waits for the next start, as a restart cuts
+// off whoever is connected.
+type macHostSettings struct {
+	port, fps                                        int
+	codec                                            string
+	virtualDisplay, audio, curtain, lockOnDisconnect bool
+	lidAwake, adaptiveFPS                            bool
+}
+
+func (a *app) macHostSettings() macHostSettings {
+	return macHostSettings{
+		port:             a.cfg.MacHostPort,
+		fps:              a.cfg.EffectiveMacHostFPS(),
+		codec:            a.cfg.EffectiveMacHostCodec(),
+		virtualDisplay:   a.cfg.MacHostVirtualDisplay,
+		audio:            a.cfg.MacHostAudio,
+		curtain:          a.cfg.EffectiveMacHostCurtain(),
+		lockOnDisconnect: a.cfg.MacHostLockOnDisconnect,
+		lidAwake:         a.cfg.MacHostLidAwake,
+		adaptiveFPS:      a.cfg.EffectiveMacHostAdaptiveFPS(),
+	}
+}
+
+// macHostStale says whether the running host has to start again to use the
+// settings.
+func (a *app) macHostStale() bool {
+	return a.mh.running && a.mh.started != a.macHostSettings()
 }
 
 const (
@@ -151,10 +187,7 @@ const (
 	macHostStable   = time.Minute // a host that ran this long starts over with a short wait
 )
 
-func newMacHostCtrl(supported bool, port int) *macHostCtrl {
-	if port <= 0 {
-		port = companion.DefaultPort
-	}
+func newMacHostCtrl(supported bool, port *int) *macHostCtrl {
 	return &macHostCtrl{
 		supported:      supported,
 		runner:         spawnMacHostProcess,
@@ -164,7 +197,7 @@ func newMacHostCtrl(supported bool, port int) *macHostCtrl {
 		uninstallAgent: uninstallMacHostLaunchAgent,
 		adaptiveFPS:    true,
 		curtain:        true,
-		portText:       strconv.Itoa(port),
+		portIn:         portField{setting: port},
 		retryUnit:      time.Second,
 	}
 }
@@ -648,6 +681,7 @@ func (a *app) macHostDied(gen uint64) {
 	a.mh.readyAt = time.Time{}
 	wait := min(a.mh.retryUnit<<min(a.mh.crashes, 10), macHostRetryMax)
 	a.mh.crashes++
+	a.mh.retrying = true
 	a.log.Warn("mac host ended, starting it again", "in", wait, "crashes", a.mh.crashes)
 	time.AfterFunc(wait, func() {
 		a.post(func() {
@@ -669,17 +703,17 @@ func (a *app) macHostSettled() {
 }
 
 func (a *app) launchMacHost() {
-	a.stopMacHost()
+	a.endMacHost()
 
-	a.mh.gen++
 	gen := a.mh.gen
+	set := a.macHostSettings()
+	a.mh.started = set
 	a.mh.starting = true
-	a.mh.running = false
 	a.mh.errText = ""
 	a.bump()
 
 	cachedTok := a.mh.token
-	port := a.cfg.MacHostPort
+	port := set.port
 	if port < 0 || port > 65535 {
 		port = companion.DefaultPort
 	}
@@ -687,14 +721,14 @@ func (a *app) launchMacHost() {
 		Port:             port,
 		Token:            cachedTok,
 		IdentityDir:      filepath.Join(a.dir, "companion-tls"),
-		Codec:            a.cfg.EffectiveMacHostCodec(),
-		FPS:              a.cfg.EffectiveMacHostFPS(),
-		VirtualDisplay:   a.cfg.MacHostVirtualDisplay,
-		Audio:            a.cfg.MacHostAudio,
-		Curtain:          a.cfg.EffectiveMacHostCurtain(),
-		LockOnDisconnect: a.cfg.MacHostLockOnDisconnect,
-		LidAwake:         a.cfg.MacHostLidAwake,
-		AdaptiveFPS:      a.cfg.EffectiveMacHostAdaptiveFPS(),
+		Codec:            set.codec,
+		FPS:              set.fps,
+		VirtualDisplay:   set.virtualDisplay,
+		Audio:            set.audio,
+		Curtain:          set.curtain,
+		LockOnDisconnect: set.lockOnDisconnect,
+		LidAwake:         set.lidAwake,
+		AdaptiveFPS:      set.adaptiveFPS,
 		Log:              a.log,
 		OnEvent: func(ev macHostEvent) {
 			a.post(func() { a.handleMacHostEvent(gen, ev) })
@@ -702,13 +736,17 @@ func (a *app) launchMacHost() {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
+	ended, done := a.mh.done, make(chan struct{})
 	a.mh.cancel = cancel
 	a.mh.done = done
 	runner := a.mh.runner
 
 	go func() {
 		defer close(done)
+		// The one before holds the port until it ended.
+		if ended != nil {
+			<-ended
+		}
 		tok := a.resolveMacHostToken(ctx, cachedTok)
 		if ctx.Err() != nil {
 			return
@@ -821,10 +859,11 @@ func (a *app) handleMacHostEvent(gen uint64, ev macHostEvent) {
 		a.mh.oneTimeCode = ev.Code
 		if ev.ExpiresAt > 0 {
 			a.mh.oneTimeExpiresAt = time.Unix(ev.ExpiresAt, 0)
-		} else if ev.RemainingSeconds > 0 {
+		} else {
 			a.mh.oneTimeExpiresAt = time.Now().Add(time.Duration(ev.RemainingSeconds) * time.Second)
 		}
 	case "pairing_status":
+		a.mh.pairingAsked = false
 		a.mh.pairingLockedOut = ev.IsLockedOut
 		a.mh.pairingCooldownSec = ev.CooldownRemainingSeconds
 		if ev.ActiveCode != "" {
@@ -845,83 +884,129 @@ func (a *app) handleMacHostEvent(gen uint64, ev macHostEvent) {
 	}
 }
 
-func (a *app) stopMacHost() {
-	if a.mh == nil {
-		return
-	}
+// endMacHost tells the host to end and does not wait for it, which would
+// hold the window: mh.done closes once it has.
+func (a *app) endMacHost() {
 	a.mh.gen++
 	cancel := a.mh.cancel
-	done := a.mh.done
 	a.mh.cancel = nil
-	a.mh.done = nil
 	a.mh.handle = nil
 	a.mh.running = false
 	a.mh.starting = false
+	a.mh.retrying = false
 	a.mh.ardConflict = false
 	a.mh.lidAwakeActive = false
 	a.mh.oneTimeCode = ""
 	a.mh.oneTimeExpiresAt = time.Time{}
 	a.mh.pairingLockedOut = false
 	a.mh.pairingCooldownSec = 0
+	a.mh.pairingAsked = false
 	if cancel != nil {
 		cancel()
-	}
-	if done != nil {
-		<-done
 	}
 	a.bump()
 }
 
-func (a *app) toggleMacHostLaunchAtLogin() {
-	a.saveConfig()
+// stopMacHost ends the host and waits until it has, as the app closes.
+func (a *app) stopMacHost() {
 	if a.mh == nil {
 		return
 	}
-	if a.cfg.MacHostLaunchAtLogin {
-		if a.mh.installAgent != nil {
-			if err := a.mh.installAgent(""); err != nil && !errors.Is(err, errMacHostLaunchAgentUnsupported) {
-				a.log.Warn("install mac host launch agent failed", "err", err)
-				a.notify(err.Error())
-			}
-		}
-	} else {
-		if a.mh.uninstallAgent != nil {
-			if err := a.mh.uninstallAgent(); err != nil && !errors.Is(err, errMacHostLaunchAgentUnsupported) {
-				a.log.Warn("uninstall mac host launch agent failed", "err", err)
-				a.notify(err.Error())
-			}
-		}
+	a.endMacHost()
+	if a.mh.done != nil {
+		<-a.mh.done
 	}
+}
+
+// toggleMacHostLaunchAtLogin registers or removes the login item, as the
+// switch now says; the switch goes back when that failed.
+func (a *app) toggleMacHostLaunchAtLogin() {
+	if a.mh == nil {
+		return
+	}
+	on := a.cfg.MacHostLaunchAtLogin
+	var err error
+	failed := locales.MacHostLaunchAtLoginOffFailed()
+	switch {
+	case on && a.mh.installAgent != nil:
+		err = a.mh.installAgent("")
+		failed = locales.MacHostLaunchAtLoginOnFailed()
+	case !on && a.mh.uninstallAgent != nil:
+		err = a.mh.uninstallAgent()
+	}
+	if err != nil && !errors.Is(err, errMacHostLaunchAgentUnsupported) {
+		a.log.Warn("changing the mac host launch agent failed", "on", on, "err", err)
+		a.cfg.MacHostLaunchAtLogin = !on
+		a.notifyError(failed)
+	}
+	a.saveConfig()
+}
+
+// sendMacHost sends cmd to the running host, and says failed, unless it is
+// "", when that did not work. It returns whether a host runs that takes
+// commands.
+func (a *app) sendMacHost(cmd, failed string) bool {
+	if a.mh == nil || !a.mh.running || a.mh.handle == nil {
+		return false
+	}
+	cmdr, ok := a.mh.handle.(macHostCommander)
+	if !ok {
+		return false
+	}
+	go func() {
+		if err := cmdr.SendCommand(cmd); err != nil {
+			a.log.Warn("mac host command failed", "cmd", cmd, "err", err)
+			if failed != "" {
+				a.post(func() { a.notifyError(failed) })
+			}
+		}
+	}()
+	return true
 }
 
 func (a *app) generateOneTimeCode() {
-	if a.mh == nil || !a.mh.running || a.mh.handle == nil {
-		return
-	}
-	cmdr, ok := a.mh.handle.(macHostCommander)
-	if !ok {
-		return
-	}
-	go func() {
-		if err := cmdr.SendCommand("generate_code"); err != nil {
-			a.log.Warn("mac host generate_code failed", "err", err)
-		}
-	}()
+	a.sendMacHost("generate_code", locales.MacHostCodeFailed())
 }
 
 func (a *app) resetPairingLockout() {
-	if a.mh == nil || !a.mh.running || a.mh.handle == nil {
-		return
-	}
-	cmdr, ok := a.mh.handle.(macHostCommander)
-	if !ok {
-		return
-	}
-	go func() {
-		if err := cmdr.SendCommand("reset_lockout"); err != nil {
-			a.log.Warn("mac host reset_lockout failed", "err", err)
+	a.sendMacHost("reset_lockout", locales.MacHostResetFailed())
+}
+
+// watchPairing keeps the pairing state shown on the page being made true:
+// it counts a one-time code down and takes it away once it expired, and
+// asks the host every 2 seconds, which tells nobody by itself that a code
+// was used or that pairing is locked. It asks again only once the host
+// answered, so that a stuck one does not fill its pipe.
+func (a *app) watchPairing() {
+	c := ui.Current()
+	expire := func() {
+		if a.mh.oneTimeCode != "" && !time.Now().Before(a.mh.oneTimeExpiresAt) {
+			a.mh.oneTimeCode, a.mh.oneTimeExpiresAt = "", time.Time{}
 		}
-	}()
+	}
+	expire()
+	var cancel func()
+	n := 0
+	var tick func()
+	tick = func() {
+		if a.mh.oneTimeCode != "" {
+			expire()
+			a.bump()
+		}
+		if n%2 == 0 && !a.mh.pairingAsked {
+			a.mh.pairingAsked = a.sendMacHost("pairing_status", "")
+		}
+		n++
+		cancel = c.After(time.Second, tick)
+	}
+	cancel = c.After(0, tick)
+	ui.OnCleanup(func() { cancel() })
+}
+
+// oneTimeLeft is how long the one-time code is still good for, as 1:42.
+func (a *app) oneTimeLeft() string {
+	left := max(int(math.Ceil(time.Until(a.mh.oneTimeExpiresAt).Seconds())), 0)
+	return fmt.Sprintf("%d:%02d", left/60, left%60)
 }
 
 func (a *app) copyMacHostOneTimeCode() {
@@ -938,50 +1023,40 @@ func (a *app) toggleMacHost() {
 		a.startMacHost()
 	} else {
 		a.mh.errText = ""
-		a.stopMacHost()
+		a.endMacHost()
 	}
 }
 
-func (a *app) restartMacHostIfRunning() {
-	a.saveConfig()
-	if a.cfg.MacHostEnabled && (a.mh.running || a.mh.starting) {
-		a.startMacHost()
-	}
-}
-
-func (a *app) applyMacHostPort() {
-	p, err := strconv.Atoi(strings.TrimSpace(a.mh.portText))
-	if err != nil || p < 1024 || p > 65535 {
-		a.mh.portText = strconv.Itoa(a.cfg.MacHostPort)
-		a.bump()
-		return
-	}
-	if p == a.cfg.MacHostPort {
-		return
-	}
-	a.cfg.MacHostPort = p
-	a.restartMacHostIfRunning()
-}
-
+// recheckMacHostPermissions asks macOS for the permissions again. The host
+// reads them only as it starts, so it starts again when one was granted; as
+// that cuts off whoever is connected, it does not otherwise.
 func (a *app) recheckMacHostPermissions() {
-	if a.mh == nil || a.mh.checkPerms == nil {
+	if a.mh == nil || a.mh.checkPerms == nil || a.mh.checking {
 		return
 	}
-	if a.mh.running {
-		// Restarting lets the helper re-read newly granted TCC permissions cleanly.
-		a.startMacHost()
-		return
-	}
-	check := a.mh.checkPerms
+	a.mh.checking = true
+	gen, check := a.mh.gen, a.mh.checkPerms
 	go func() {
 		perms, err := check(context.Background())
-		if err != nil {
-			return
-		}
 		a.post(func() {
-			a.mh.screenRecording = perms.ScreenRecording
-			a.mh.accessibility = perms.Accessibility
-			a.mh.permKnown = perms.Known
+			a.mh.checking = false
+			switch {
+			case a.mh.gen != gen: // it started again, and read them
+			case err != nil || !perms.Known:
+				a.log.Warn("mac host permission check failed", "err", err)
+				a.notifyError(locales.MacHostPermCheckFailed())
+			case perms.ScreenRecording && !a.mh.screenRecording, perms.Accessibility && !a.mh.accessibility:
+				a.startMacHost()
+			default:
+				var missing []string
+				if !perms.ScreenRecording {
+					missing = append(missing, locales.MacHostPermScreenRecording())
+				}
+				if !perms.Accessibility {
+					missing = append(missing, locales.MacHostPermAccessibility())
+				}
+				a.notifyAction(locales.MacHostPermStillMissing(strings.Join(missing, " · ")), locales.RestartNow(), a.startMacHost)
+			}
 		})
 	}()
 }
@@ -1027,10 +1102,12 @@ func (a *app) macHostView(k *colors) {
 	keyed(a, func() string {
 		a.rev.Get()
 		switch {
+		case a.mh.retrying:
+			return "retry:" + a.mh.errText
 		case a.mh.errText != "":
 			return "err:" + a.mh.errText
 		case a.mh.running:
-			return "run:" + a.macHostDisplayAddr() + ":" + a.mh.fingerprint
+			return fmt.Sprintf("run:%s:%s:%v", a.macHostDisplayAddr(), a.mh.fingerprint, a.macHostStale())
 		case a.mh.starting:
 			return "starting"
 		default:
@@ -1038,6 +1115,9 @@ func (a *app) macHostView(k *colors) {
 		}
 	}, func(_ string) {
 		switch {
+		case a.mh.retrying:
+			calmNoticeCard(toneWarn, "sync", locales.MacHostRetryingTitle(), a.mh.errText,
+				noticeAction{Label: locales.RestartNow(), OnClick: a.on(a.startMacHost)})
 		case a.mh.errText != "":
 			calmNoticeCard(toneDanger, "circle-alert", locales.MacHostErrorTitle(), a.mh.errText)
 		case a.mh.running:
@@ -1052,11 +1132,15 @@ func (a *app) macHostView(k *colors) {
 			if a.mh.fingerprint != "" {
 				actions = append(actions, noticeAction{Label: locales.MacHostCopyFingerprint(), OnClick: a.on(a.copyMacHostFingerprint)})
 			}
-			calmNoticeCard(toneGood, "monitor-play", locales.MacHostRunningTitle(), detail, actions...)
+			if a.macHostStale() {
+				detail += "\n" + locales.MacHostRestartDetail()
+				actions = append(actions, noticeAction{Label: locales.RestartNow(), OnClick: a.on(a.startMacHost)})
+			}
+			calmNoticeCard(toneGood, "screen-share", locales.MacHostRunningTitle(), detail, actions...)
 		case a.mh.starting:
-			settingsSummaryCard("monitor-play", locales.MacHostStarting(), locales.MacHostStartingDetail(), false)
+			settingsSummaryCard("screen-share", locales.MacHostStarting(), locales.MacHostStartingDetail(), false)
 		default:
-			settingsSummaryCard("monitor-play", locales.MacHostStoppedTitle(), locales.MacHostStoppedDetail(), false)
+			settingsSummaryCard("screen-share", locales.MacHostStoppedTitle(), locales.MacHostStoppedDetail(), false)
 		}
 	})
 
@@ -1080,7 +1164,7 @@ func (a *app) macHostView(k *colors) {
 			card(ui.Column().Style(s.Gap(6), s.Padding(10, 14)), k).Children(func() {
 				permRow := func(label string, granted bool) {
 					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-						ui.Text(label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+						ui.Text(label).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 						if granted {
 							pillBadge("check", locales.MacHostPermGranted(), toneGood)
 						} else {
@@ -1093,7 +1177,7 @@ func (a *app) macHostView(k *colors) {
 			})
 		}
 		if a.mh.screenRecording && a.mh.accessibility {
-			settingsSummaryCard("shield-check", locales.MacHostPermissionsReady(),
+			settingsSummaryCard("shield", locales.MacHostPermissionsReady(),
 				locales.MacHostPermScreenRecording()+" · "+locales.MacHostPermAccessibility(), true)
 			permChecklist()
 			return
@@ -1122,21 +1206,23 @@ func (a *app) macHostView(k *colors) {
 			})
 		}
 		actions = append(actions, noticeAction{
-			Label:   locales.MacHostRecheckPermissions(),
-			OnClick: a.on(a.recheckMacHostPermissions),
+			Label:    locales.MacHostRecheckPermissions(),
+			OnClick:  a.on(a.recheckMacHostPermissions),
+			Disabled: a.is(func() bool { return a.mh.checking }),
 		})
-		calmNoticeCard(toneWarn, "shield-check", locales.MacHostPermissionsTitle(), locales.MacHostPermissionsDetail(), actions...)
+		calmNoticeCard(toneWarn, "shield", locales.MacHostPermissionsTitle(), locales.MacHostPermissionsDetail(), actions...)
 		permChecklist()
 	})
 
 	a.settingSwitch(k, locales.MacHostEnable(), locales.MacHostEnableHint(), &a.cfg.MacHostEnabled, a.toggleMacHost)
 
 	// 6-digit One-Time Pairing Code & lockout recovery card.
+	a.watchPairing()
 	card(ui.Column().Style(s.Gap(10), s.Padding(11, 14)), k).Children(func() {
-		ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(locales.MacHostOneTimeCode()).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text))
-				ui.Text(locales.MacHostOneTimeCodeHint()).Style(s.FontSize(12), s.TextColor(k.textFaint), s.LineHeight(1.3))
+		ui.Row().Style(s.Wrap(true), s.GapX(16), s.GapY(8), s.Align(s.Center)).Children(func() {
+			ui.Column().Style(s.Width(0), s.Grow(1), s.MinWidth(labelMinW), s.Gap(2)).Children(func() {
+				ui.Text(locales.MacHostOneTimeCode()).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text))
+				ui.Text(locales.MacHostOneTimeCodeHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.LineHeight(1.3))
 			})
 			ui.Button(locales.MacHostGenerateCode()).
 				Disabled(a.is(func() bool { return !a.mh.running })).
@@ -1146,9 +1232,9 @@ func (a *app) macHostView(k *colors) {
 			ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Padding(8, 12), s.Radius(10), s.Background(k.hover.Alpha(0.45))).Children(func() {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Text(a.str(func() string { return a.mh.oneTimeCode })).
-						Style(s.FontSize(22), s.FontWeight(700), s.TextColor(k.text), s.SingleLine(true))
-					ui.Text(locales.MacHostCodeValidHint()).
-						Style(s.FontSize(11.5), s.TextColor(k.textMuted), s.SingleLine(true))
+						Style(s.FontSize(scaled(22)), s.FontWeight(700), s.TextColor(k.text), s.SingleLine(true))
+					ui.Text(a.str(func() string { return locales.MacHostCodeExpires(a.oneTimeLeft()) })).
+						Style(s.FontSize(scaled(11.5)), s.TextColor(k.textMuted), s.SingleLine(true), s.FontFeatures("tnum"))
 				})
 				ui.Button(locales.Copy()).OnClick(a.on(a.copyMacHostOneTimeCode))
 			})
@@ -1174,7 +1260,7 @@ func (a *app) macHostView(k *colors) {
 				return tok
 			}
 			return "••••••••"
-		})).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
+		})).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
 		ui.Button(a.str(func() string {
 			if a.mh.showToken {
 				return locales.Hide()
@@ -1185,40 +1271,38 @@ func (a *app) macHostView(k *colors) {
 			a.mh.showToken = !a.mh.showToken
 		}))
 		ui.Button(locales.Copy()).OnClick(a.on(a.copyMacHostToken))
-		ui.Button(locales.HiddenDesktopRegenerate()).OnClick(a.on(a.regenerateMacHostToken))
+		ui.Button(locales.HiddenDesktopRegenerate()).OnClick(a.on(func() { a.mh.regenAsk = true }))
 	})
+	ui.AlertDialog(a.dialogOpen(&a.mh.regenAsk, nil), locales.MacHostRegenerateTitle(),
+		a.str(func() string { return locales.MacHostRegenerateMessage(yesNo(a.mh.running || a.mh.starting)) }),
+		ui.AlertButton{Label: locales.Cancel()},
+		ui.AlertButton{Label: locales.HiddenDesktopRegenerate(), Destructive: true, OnClick: a.on(a.regenerateMacHostToken)})
 
 	a.settingSwitch(k, locales.MacHostLaunchAtLogin(), locales.MacHostLaunchAtLoginHint(), &a.cfg.MacHostLaunchAtLogin, a.toggleMacHostLaunchAtLogin)
-	a.settingSwitch(k, locales.MacHostLidAwake(), locales.MacHostLidAwakeHint(), &a.cfg.MacHostLidAwake, a.restartMacHostIfRunning)
-	a.settingSwitch(k, locales.MacHostCurtain(), locales.MacHostCurtainHint(), &a.mh.curtain, func() {
+	a.settingSwitch(k, locales.MacHostLidAwake(), nextStart(locales.MacHostLidAwakeHint()), &a.cfg.MacHostLidAwake, a.saveConfig)
+	a.settingSwitch(k, locales.MacHostCurtain(), nextStart(locales.MacHostCurtainHint()), &a.mh.curtain, func() {
 		v := a.mh.curtain
 		a.cfg.MacHostCurtain = &v
-		a.restartMacHostIfRunning()
+		a.saveConfig()
 	})
-	a.settingSwitch(k, locales.MacHostLockOnDisconnect(), locales.MacHostLockOnDisconnectHint(), &a.cfg.MacHostLockOnDisconnect, a.restartMacHostIfRunning)
-	a.settingSwitch(k, locales.MacHostAdaptiveFPS(), locales.MacHostAdaptiveFPSHint(), &a.mh.adaptiveFPS, func() {
+	a.settingSwitch(k, locales.MacHostLockOnDisconnect(), nextStart(locales.MacHostLockOnDisconnectHint()), &a.cfg.MacHostLockOnDisconnect, a.saveConfig)
+	a.settingSwitch(k, locales.MacHostAdaptiveFPS(), nextStart(locales.MacHostAdaptiveFPSHint()), &a.mh.adaptiveFPS, func() {
 		v := a.mh.adaptiveFPS
 		a.cfg.MacHostAdaptiveFPS = &v
-		a.restartMacHostIfRunning()
+		a.saveConfig()
 	})
 
 	settingRow(k, locales.MacHostCodec(), locales.AppliesNextStart(), func() {
-		selectOf(a, &a.cfg.MacHostCodec, macHostCodecs, macHostCodecName, a.restartMacHostIfRunning)
+		selectOf(a, &a.cfg.MacHostCodec, macHostCodecs, macHostCodecName, a.saveConfig).Label(locales.MacHostCodec())
 	})
 
 	settingRow(k, locales.MacHostFPS(), locales.AppliesNextStart(), func() {
-		selectOf(a, &a.cfg.MacHostFPS, macHostFPSs, companionFPSName, a.restartMacHostIfRunning)
+		selectOf(a, &a.cfg.MacHostFPS, macHostFPSs, companionFPSName, a.saveConfig).Label(locales.MacHostFPS())
 	})
 
-	a.settingSwitch(k, locales.MacHostVirtualDisplay(), locales.MacHostVirtualDisplayHint(), &a.cfg.MacHostVirtualDisplay, a.restartMacHostIfRunning)
+	a.settingSwitch(k, locales.MacHostVirtualDisplay(), nextStart(locales.MacHostVirtualDisplayHint()), &a.cfg.MacHostVirtualDisplay, a.saveConfig)
 
-	a.settingSwitch(k, locales.MacHostAudio(), locales.MacHostAudioHint(), &a.cfg.MacHostAudio, a.restartMacHostIfRunning)
+	a.settingSwitch(k, locales.MacHostAudio(), nextStart(locales.MacHostAudioHint()), &a.cfg.MacHostAudio, a.saveConfig)
 
-	settingRow(k, locales.MacHostPort(), locales.MacHostPortHint(), func() {
-		ui.TextInput(bind(a, &a.mh.portText)).
-			OnSubmit(a.on(a.applyMacHostPort)).
-			Label(locales.MacHostPort()).
-			Style(s.Width(96))
-		ui.Button(locales.Apply()).OnClick(a.on(a.applyMacHostPort))
-	})
+	a.portRow(k, locales.MacHostPort(), nextStart(locales.MacHostPortHint()), &a.mh.portIn)
 }

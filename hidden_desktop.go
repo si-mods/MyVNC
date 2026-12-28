@@ -37,26 +37,51 @@ type hiddenDesktopCtrl struct {
 
 	running  bool
 	starting bool
+	started  hiddenDesktopSettings // what the start running took
 	gen      uint64
 	cancel   context.CancelFunc
-	done     chan struct{}
+	done     chan struct{} // closed once the last start has ended
 	backend  hiddendesktop.Backend
 	port     int // actual bound TCP port
 	pass     string
 	errText  string
 	showPass bool
-	portText string
+	regenAsk bool // the question before a new password
+	portIn   portField
 }
 
-func newHiddenDesktopCtrl(supported bool, port int) *hiddenDesktopCtrl {
-	if port <= 0 {
-		port = viewer.DefaultHiddenDesktopPort
-	}
+func newHiddenDesktopCtrl(supported bool, port *int) *hiddenDesktopCtrl {
 	return &hiddenDesktopCtrl{
 		supported: supported,
 		factory:   hiddendesktop.NewPlatformBackend,
-		portText:  strconv.Itoa(port),
+		portIn:    portField{setting: port},
 	}
+}
+
+// hiddenDesktopSettings is what a start takes from the settings. Changing
+// one while the desktop runs waits for the next start, as a restart closes
+// the programs in it.
+type hiddenDesktopSettings struct {
+	app, command, resolution string
+	lan                      bool
+	port                     int
+}
+
+func (a *app) hiddenDesktopSettings() hiddenDesktopSettings {
+	set := hiddenDesktopSettings{
+		app: a.cfg.HiddenDesktopApp, resolution: a.cfg.HiddenDesktopResolution,
+		lan: a.cfg.HiddenDesktopLAN, port: a.cfg.HiddenDesktopPort,
+	}
+	if set.app == "custom" {
+		set.command = strings.TrimSpace(a.cfg.HiddenDesktopCustomCmd)
+	}
+	return set
+}
+
+// hiddenDesktopStale says whether the running desktop has to start again
+// to use the settings.
+func (a *app) hiddenDesktopStale() bool {
+	return a.hd.running && a.hd.started != a.hiddenDesktopSettings()
 }
 
 func generateHiddenPassword() string {
@@ -112,8 +137,8 @@ func (a *app) regenerateHiddenPassword() {
 	p := generateHiddenPassword()
 	if a.secrets != nil {
 		if err := a.secrets.Set(hiddenDesktopSecretKey, []byte(p)); err != nil {
-			a.hd.errText = err.Error()
-			a.bump()
+			a.log.Warn("hidden desktop password save failed", "err", err)
+			a.notifyError(locales.HiddenDesktopPasswordNotSaved())
 			return
 		}
 	}
@@ -183,8 +208,12 @@ func (a *app) hiddenDisplayAddr() string {
 	if port <= 0 {
 		port = viewer.DefaultHiddenDesktopPort
 	}
+	lan := a.cfg.HiddenDesktopLAN
+	if a.hd.running {
+		lan = a.hd.started.lan
+	}
 	host := "127.0.0.1"
-	if a.cfg.HiddenDesktopLAN {
+	if lan {
 		host = preferredLANIP()
 	}
 	return fmt.Sprintf("vnc://%s:%d", host, port)
@@ -202,22 +231,22 @@ func (a *app) startHiddenDesktop() {
 	if a.hd == nil || !a.hd.supported {
 		return
 	}
-	a.stopHiddenDesktop()
+	a.endHiddenDesktop()
 
-	a.hd.gen++
 	gen := a.hd.gen
+	set := a.hiddenDesktopSettings()
+	a.hd.started = set
 	a.hd.starting = true
-	a.hd.running = false
 	a.hd.errText = ""
 	a.bump()
 
 	pass := a.ensureHiddenPassword()
-	w, h := parseResolution(a.cfg.HiddenDesktopResolution)
+	w, h := parseResolution(set.resolution)
 	listenHost := "127.0.0.1"
-	if a.cfg.HiddenDesktopLAN {
+	if set.lan {
 		listenHost = "0.0.0.0"
 	}
-	port := a.cfg.HiddenDesktopPort
+	port := set.port
 	if port < 0 || port > 65535 {
 		port = viewer.DefaultHiddenDesktopPort
 	}
@@ -229,24 +258,29 @@ func (a *app) startHiddenDesktop() {
 		Height:      h,
 		Log:         a.log,
 	}
-	switch a.cfg.HiddenDesktopApp {
+	switch set.app {
 	case "ego":
 		opts.LaunchEgo = true
 		opts.ProfileDir = filepath.Join(a.dir, "hidden-ego-profile")
 	case "custom":
-		if fields := strings.Fields(strings.TrimSpace(a.cfg.HiddenDesktopCustomCmd)); len(fields) > 0 {
-			opts.Command = fields
-		}
+		opts.Command = hiddendesktop.SplitCommand(set.command)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
+	ended, done := a.hd.done, make(chan struct{})
 	a.hd.cancel = cancel
 	a.hd.done = done
 	factory := a.hd.factory
 
 	go func() {
 		defer close(done)
+		// The one before holds the port and the desktop's name until it ended.
+		if ended != nil {
+			<-ended
+		}
+		if ctx.Err() != nil {
+			return
+		}
 		fail := func(err error) {
 			if ctx.Err() != nil {
 				return
@@ -325,25 +359,31 @@ func (a *app) startHiddenDesktop() {
 	}()
 }
 
-func (a *app) stopHiddenDesktop() {
-	if a.hd == nil {
-		return
-	}
+// endHiddenDesktop tells the desktop to end and does not wait for it, which
+// would hold the window: hd.done closes once it has.
+func (a *app) endHiddenDesktop() {
 	a.hd.gen++
 	cancel := a.hd.cancel
-	done := a.hd.done
 	a.hd.cancel = nil
-	a.hd.done = nil
 	a.hd.running = false
 	a.hd.starting = false
 	a.hd.backend = nil
 	if cancel != nil {
 		cancel()
 	}
-	if done != nil {
-		<-done
-	}
 	a.bump()
+}
+
+// stopHiddenDesktop ends the desktop and waits until it has, as the app
+// closes.
+func (a *app) stopHiddenDesktop() {
+	if a.hd == nil {
+		return
+	}
+	a.endHiddenDesktop()
+	if a.hd.done != nil {
+		<-a.hd.done
+	}
 }
 
 func (a *app) toggleHiddenDesktop() {
@@ -352,29 +392,8 @@ func (a *app) toggleHiddenDesktop() {
 		a.startHiddenDesktop()
 	} else {
 		a.hd.errText = ""
-		a.stopHiddenDesktop()
+		a.endHiddenDesktop()
 	}
-}
-
-func (a *app) restartHiddenDesktopIfRunning() {
-	a.saveConfig()
-	if a.cfg.HiddenDesktopEnabled && (a.hd.running || a.hd.starting) {
-		a.startHiddenDesktop()
-	}
-}
-
-func (a *app) applyHiddenDesktopPort() {
-	p, err := strconv.Atoi(strings.TrimSpace(a.hd.portText))
-	if err != nil || p < 1024 || p > 65535 {
-		a.hd.portText = strconv.Itoa(a.cfg.HiddenDesktopPort)
-		a.bump()
-		return
-	}
-	if p == a.cfg.HiddenDesktopPort {
-		return
-	}
-	a.cfg.HiddenDesktopPort = p
-	a.restartHiddenDesktopIfRunning()
 }
 
 func (a *app) copyHiddenAddress() {
@@ -429,7 +448,7 @@ func (a *app) hiddenDesktopHomeCard(k *colors) {
 	a.show(func() bool { return a.hd != nil && a.hd.running }, func() {
 		calmNoticeCard(
 			toneGood,
-			"monitor-play",
+			"eye-off",
 			locales.HiddenDesktopRunningTitle(),
 			a.str(func() string { return locales.HiddenDesktopRunningDetail(a.hiddenDisplayAddr()) }),
 			noticeAction{Label: locales.HiddenDesktopOpenPreview(), Primary: true, OnClick: a.on(a.openHiddenDesktopPreview)},
@@ -452,7 +471,7 @@ func (a *app) hiddenDesktopView(k *colors) {
 		case a.hd.errText != "":
 			return "err:" + a.hd.errText
 		case a.hd.running:
-			return "run:" + a.hiddenDisplayAddr()
+			return fmt.Sprintf("run:%s:%v", a.hiddenDisplayAddr(), a.hiddenDesktopStale())
 		case a.hd.starting:
 			return "starting"
 		default:
@@ -463,51 +482,46 @@ func (a *app) hiddenDesktopView(k *colors) {
 		case a.hd.errText != "":
 			calmNoticeCard(toneDanger, "circle-alert", locales.HiddenDesktopErrorTitle(), a.hd.errText)
 		case a.hd.running:
-			calmNoticeCard(
-				toneGood,
-				"monitor-play",
-				locales.HiddenDesktopRunningTitle(),
-				locales.HiddenDesktopRunningDetail(a.hiddenDisplayAddr()),
-				noticeAction{Label: locales.HiddenDesktopOpenPreview(), Primary: true, OnClick: a.on(a.openHiddenDesktopPreview)},
-				noticeAction{Label: locales.HiddenDesktopCopyAddress(), OnClick: a.on(a.copyHiddenAddress)},
-				noticeAction{Label: locales.HiddenDesktopCopyPassword(), OnClick: a.on(a.copyHiddenPassword)},
-			)
+			detail := locales.HiddenDesktopRunningDetail(a.hiddenDisplayAddr())
+			actions := []noticeAction{
+				{Label: locales.HiddenDesktopOpenPreview(), Primary: true, OnClick: a.on(a.openHiddenDesktopPreview)},
+				{Label: locales.HiddenDesktopCopyAddress(), OnClick: a.on(a.copyHiddenAddress)},
+				{Label: locales.HiddenDesktopCopyPassword(), OnClick: a.on(a.copyHiddenPassword)},
+			}
+			if a.hiddenDesktopStale() {
+				detail += "\n" + locales.HiddenDesktopRestartDetail()
+				actions = append(actions, noticeAction{Label: locales.RestartNow(), OnClick: a.on(a.startHiddenDesktop)})
+			}
+			calmNoticeCard(toneGood, "eye-off", locales.HiddenDesktopRunningTitle(), detail, actions...)
 		case a.hd.starting:
-			settingsSummaryCard("monitor-play", locales.HiddenDesktopStarting(), locales.HiddenDesktopStartingDetail(), false)
+			settingsSummaryCard("eye-off", locales.HiddenDesktopStarting(), locales.HiddenDesktopStartingDetail(), false)
 		default:
-			settingsSummaryCard("monitor-play", locales.HiddenDesktopStoppedTitle(), locales.HiddenDesktopStoppedDetail(), false)
+			settingsSummaryCard("eye-off", locales.HiddenDesktopStoppedTitle(), locales.HiddenDesktopStoppedDetail(), false)
 		}
 	})
 
 	a.settingSwitch(k, locales.HiddenDesktopEnable(), locales.HiddenDesktopEnableHint(), &a.cfg.HiddenDesktopEnabled, a.toggleHiddenDesktop)
 
-	settingRow(k, locales.HiddenDesktopAppLabel(), locales.HiddenDesktopAppHint(), func() {
-		selectOf(a, &a.cfg.HiddenDesktopApp, hiddenDesktopApps, hiddenDesktopAppName, a.restartHiddenDesktopIfRunning)
+	settingRow(k, locales.HiddenDesktopAppLabel(), nextStart(locales.HiddenDesktopAppHint()), func() {
+		selectOf(a, &a.cfg.HiddenDesktopApp, hiddenDesktopApps, hiddenDesktopAppName, a.saveConfig).Label(locales.HiddenDesktopAppLabel())
 	})
 
 	a.show(func() bool { return a.cfg.HiddenDesktopApp == "custom" }, func() {
-		settingStackState(k, locales.HiddenDesktopCustomCmd(), locales.HiddenDesktopCustomCmdHint(), nil, func() {
+		settingStackState(k, locales.HiddenDesktopCustomCmd(), nextStart(locales.HiddenDesktopCustomCmdHint()), nil, func() {
 			ui.TextInput(bind(a, &a.cfg.HiddenDesktopCustomCmd)).
 				Placeholder("notepad.exe").
-				OnSubmit(a.on(a.restartHiddenDesktopIfRunning)).
 				Label(locales.HiddenDesktopCustomCmd()).
 				Style(s.Width(s.Percent(100)))
 		})
 	})
 
 	settingRow(k, locales.HiddenDesktopResolution(), locales.AppliesNextStart(), func() {
-		selectOf(a, &a.cfg.HiddenDesktopResolution, hiddenDesktopResolutions, func(v string) string { return v }, a.restartHiddenDesktopIfRunning)
+		selectOf(a, &a.cfg.HiddenDesktopResolution, hiddenDesktopResolutions, func(v string) string { return v }, a.saveConfig).Label(locales.HiddenDesktopResolution())
 	})
 
-	a.settingSwitch(k, locales.HiddenDesktopAllowLAN(), locales.HiddenDesktopAllowLANHint(), &a.cfg.HiddenDesktopLAN, a.restartHiddenDesktopIfRunning)
+	a.settingSwitch(k, locales.HiddenDesktopAllowLAN(), nextStart(locales.HiddenDesktopAllowLANHint()), &a.cfg.HiddenDesktopLAN, a.saveConfig)
 
-	settingRow(k, locales.HiddenDesktopPort(), locales.HiddenDesktopPortHint(), func() {
-		ui.TextInput(bind(a, &a.hd.portText)).
-			OnSubmit(a.on(a.applyHiddenDesktopPort)).
-			Label(locales.HiddenDesktopPort()).
-			Style(s.Width(96))
-		ui.Button(locales.Apply()).OnClick(a.on(a.applyHiddenDesktopPort))
-	})
+	a.portRow(k, locales.HiddenDesktopPort(), nextStart(locales.HiddenDesktopPortHint()), &a.hd.portIn)
 
 	settingRow(k, locales.HiddenDesktopPassword(), locales.HiddenDesktopPasswordHint(), func() {
 		ui.Text(a.str(func() string {
@@ -519,7 +533,7 @@ func (a *app) hiddenDesktopView(k *colors) {
 				return p
 			}
 			return "••••••••"
-		})).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
+		})).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
 		ui.Button(a.str(func() string {
 			if a.hd.showPass {
 				return locales.Hide()
@@ -530,6 +544,22 @@ func (a *app) hiddenDesktopView(k *colors) {
 			a.hd.showPass = !a.hd.showPass
 		}))
 		ui.Button(locales.Copy()).OnClick(a.on(a.copyHiddenPassword))
-		ui.Button(locales.HiddenDesktopRegenerate()).OnClick(a.on(a.regenerateHiddenPassword))
+		ui.Button(locales.HiddenDesktopRegenerate()).OnClick(a.on(func() { a.hd.regenAsk = true }))
 	})
+	ui.AlertDialog(a.dialogOpen(&a.hd.regenAsk, nil), locales.HiddenDesktopRegenerateTitle(),
+		a.str(func() string { return locales.HiddenDesktopRegenerateMessage(yesNo(a.hd.running || a.hd.starting)) }),
+		ui.AlertButton{Label: locales.Cancel()},
+		ui.AlertButton{Label: locales.HiddenDesktopRegenerate(), Destructive: true, OnClick: a.on(a.regenerateHiddenPassword)})
 }
+
+// yesNo is b as the select of a message reads it.
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+// nextStart is a hint of a setting that a running service takes only as it
+// starts again.
+func nextStart(hint string) string { return hint + "\n" + locales.AppliesNextStart() }

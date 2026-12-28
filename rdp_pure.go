@@ -10,6 +10,7 @@ import (
 	"math"
 	"net"
 	"runtime"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/locales"
@@ -36,7 +37,7 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	t.connecting, t.cancel = true, cancel
+	t.connecting, t.since, t.cancel = true, time.Now(), cancel
 	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
 	if !again {
 		t.errText = ""
@@ -84,7 +85,7 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 	}
 	w, h = rdp.UsableSize(w, h)
 
-	dialFn := a.rdpDial
+	dialFn, rejected := a.rdpDial, t.authRejected
 	lg := a.log.With("addr", addr, "proto", "rdp-pure")
 	lg.Info("connecting", "server", server, "reconnect", again, "width", w, "height", h, "scale", scale)
 
@@ -92,7 +93,7 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 		defer cancel()
 		var used, usedUser string
 		var fromStore bool
-		useStore := cfg.Remember
+		useStore := cfg.Remember && !rejected // as in runRFB
 
 		if pass == "" && useStore {
 			if c, ok := a.loadCredential(addr, credAccount); ok {
@@ -108,6 +109,8 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 			msg := ""
 			if user == "" {
 				msg = locales.AuthNeedsAccount()
+			} else if rejected {
+				msg = locales.AuthRejected()
 			}
 			r, err := ask(a, ctx, func() {
 				t.authUserNeeded = true
@@ -159,9 +162,12 @@ func (a *app) connectPureRDP(t *tab, target viewer.Target, server string, again 
 		if err != nil {
 			if fromStore && rdp.IsCredentialProblem(err) {
 				// Stored password was rejected: prompt once and retry.
+				rejected = true
 				if _, _, perr := promptCreds(); perr == nil {
 					opt.Username, opt.Password = user, pass
 					s, err = viewer.ConnectRDP(ctx, addr, opt, a.post)
+				} else {
+					err = perr
 				}
 			}
 		}

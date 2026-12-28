@@ -76,7 +76,7 @@ var lightColors = colors{
 
 	text:      s.Hex("#1d1d1f"),
 	textMuted: s.Hex("#5c5c60"),
-	textFaint: s.Hex("#86868b"),
+	textFaint: s.Hex("#66666b"),
 	iconMuted: s.Hex("#828287"),
 	hover:     s.RGBA(0, 0, 0, 0.055),
 	pressed:   s.RGBA(0, 0, 0, 0.1),
@@ -303,6 +303,23 @@ func setAppThemes(c *ui.Context) {
 	})
 }
 
+// textScale is how many times larger than usual the desktop wants text, for
+// a binding to follow.
+func textScale(c *ui.Context) float32 {
+	if v := c.Preferences().TextScale; v > 0 {
+		return v
+	}
+	return 1
+}
+
+// scaled is size, as large as the desktop's text size makes it: the app's
+// own texts take their FontSize from it, as the stock widgets take the
+// theme's, and so does what has to grow with them, as a row's MinHeight.
+func scaled(size float32) func() float32 {
+	c := ui.Current()
+	return func() float32 { return size * textScale(c) }
+}
+
 // themeFor is the app's theme of a light or dark window, its text scale
 // times larger than usual.
 func themeFor(dark bool, textScale float32) *ui.Theme {
@@ -341,7 +358,11 @@ func widgetTheme(base *ui.Theme, k *colors) *ui.Theme {
 	if t.Dark {
 		t.AccentText = s.Hex("#10151c")
 	}
-	t.Selection, t.Focus = k.accent.Alpha(0.3), k.accent.Alpha(0.55)
+	// The focus ring has to stand out from cards, panels and the gradient.
+	t.Selection, t.Focus = k.accent.Alpha(0.3), k.accent
+	if t.Dark {
+		t.Focus = k.accent.Alpha(0.8)
+	}
 	t.Radius = 9
 	return &t
 }

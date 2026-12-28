@@ -7,7 +7,7 @@
 package viewer
 
 import (
-	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -26,7 +26,7 @@ func ParseHostPort(s string) (host string, port int, err error) {
 	if strings.HasPrefix(s, "[") {
 		end := strings.IndexByte(s, ']')
 		if end < 0 {
-			return "", 0, errors.New("unmatched [ in hostname")
+			return "", 0, ErrBadBracket
 		}
 		host, portPart = s[1:end], s[end+1:]
 		hasPort = strings.TrimSpace(portPart) != ""
@@ -52,7 +52,7 @@ func ParseHostPort(s string) (host string, port int, err error) {
 		return host, BasePort, nil
 	}
 	if portPart[0] != ':' {
-		return "", 0, errors.New("invalid port specified")
+		return "", 0, fmt.Errorf("%w specified", ErrBadPort)
 	}
 	display := len(portPart) < 2 || portPart[1] != ':'
 	digits := portPart[1:]
@@ -78,7 +78,7 @@ func strtol(s string) (int, error) {
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil {
-		return 0, errors.New("invalid port specified")
+		return 0, fmt.Errorf("%w specified", ErrBadPort)
 	}
 	return n, nil
 }

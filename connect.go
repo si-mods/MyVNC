@@ -39,8 +39,9 @@ type reconnect struct {
 	active  bool
 	attempt int // of the next try, from 0
 	server  string
-	gen     int  // invalidates the timers of canceled tries
-	limit30 bool // the lost session's decoder asked for 30 fps; the next keeps it
+	gen     int       // invalidates the timers of canceled tries
+	due     time.Time // of the next try
+	limit30 bool      // the lost session's decoder asked for 30 fps; the next keeps it
 	timer   *time.Timer
 }
 
@@ -262,6 +263,8 @@ const (
 	errKindRefused
 	errKindAuth
 	errKindSecurity
+	errKindIdentity // another host key or certificate than the one trusted
+	errKindCanceled // the user answered no to a question
 	errKindDropped
 	errKindGeneric
 )
@@ -274,19 +277,25 @@ func classifyError(err error, dropped bool) connErrorKind {
 	if err == nil {
 		return errKindNone
 	}
+	for _, no := range []error{errAuthCanceled, errUnencryptedCanceled, errHostKeyRejected, errCertRejected, rfb.ErrSessionSelectionCanceled} {
+		if errors.Is(err, no) {
+			return errKindCanceled
+		}
+	}
+	var hkm *viewer.HostKeyMismatchError
+	var cm *viewer.CertMismatchError
+	if errors.As(err, &hkm) || errors.As(err, &cm) {
+		return errKindIdentity
+	}
 	var ne net.Error
 	if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()) {
 		return errKindTimeout
 	}
 	var ae *rfb.AuthError
-	if errors.As(err, &ae) || errors.Is(err, errAuthCanceled) || rdp.IsCredentialProblem(err) || errors.Is(err, companion.ErrAuthFailed) {
+	if errors.As(err, &ae) || rdp.IsCredentialProblem(err) || errors.Is(err, companion.ErrAuthFailed) {
 		return errKindAuth
 	}
-	var hkm *viewer.HostKeyMismatchError
-	var cm *viewer.CertMismatchError
-	if errors.Is(err, errUnencryptedCanceled) || errors.Is(err, errHostKeyRejected) ||
-		errors.Is(err, errCertRejected) || errors.Is(err, companion.ErrCertificateRejected) ||
-		errors.As(err, &hkm) || errors.As(err, &cm) {
+	if errors.Is(err, companion.ErrCertificateRejected) {
 		return errKindSecurity
 	}
 	low := strings.ToLower(err.Error())
@@ -304,7 +313,8 @@ func classifyError(err error, dropped bool) connErrorKind {
 	}
 }
 
-// errorCopy returns the icon, calm headline, and recovery hint for kind.
+// errorCopy returns the icon, calm headline, and recovery hint for kind; the
+// hint is empty where there is nothing to recover from.
 func errorCopy(kind connErrorKind) (glyph, title, hint string) {
 	switch kind {
 	case errKindTimeout:
@@ -314,7 +324,11 @@ func errorCopy(kind connErrorKind) (glyph, title, hint string) {
 	case errKindAuth:
 		return "key-round", locales.ErrTitleAuth(), locales.ErrHintAuth()
 	case errKindSecurity:
-		return "shield-check", locales.ErrTitleSecurity(), locales.ErrHintSecurity()
+		return "circle-alert", locales.ErrTitleSecurity(), locales.ErrHintSecurity()
+	case errKindIdentity:
+		return "circle-alert", locales.ErrTitleIdentity(), locales.ErrHintIdentity()
+	case errKindCanceled:
+		return "circle-alert", locales.ErrTitleCanceled(), ""
 	case errKindDropped:
 		return "wifi-off", locales.ErrTitleDropped(), locales.ErrHintDropped()
 	default:
@@ -336,10 +350,23 @@ func errorText(err error) string {
 			return locales.CompanionPairingCooldown()
 		}
 	}
+	var hkm *viewer.HostKeyMismatchError
+	if errors.As(err, &hkm) {
+		return locales.ErrIdentityDetail(hkm.Addr, hkm.Fingerprint)
+	}
+	var cm *viewer.CertMismatchError
+	if errors.As(err, &cm) {
+		return locales.ErrIdentityDetail(cm.Addr, cm.Fingerprint)
+	}
 	for _, e := range []struct {
 		err error
 		say func() string
 	}{
+		{viewer.ErrNoHost, locales.ErrEmptyServer},
+		{viewer.ErrBadHost, locales.ErrBadHost},
+		{viewer.ErrBadPort, locales.ErrBadPort},
+		{viewer.ErrBadBracket, locales.ErrBadBracket},
+		{viewer.ErrBadScheme, locales.ErrBadScheme},
 		{errAuthCanceled, locales.ErrAuthCanceled},
 		{errUnencryptedCanceled, locales.ErrUnencryptedCanceled},
 		{errHostKeyRejected, locales.ErrHostKeyRejected},
@@ -373,7 +400,7 @@ func (a *app) openWith(server, pass string) {
 func (a *app) openWithUser(server, user, pass string) {
 	target, err := viewer.ParseURL(server)
 	if err != nil {
-		a.errText = err.Error()
+		a.errText = errorText(err)
 		return
 	}
 	a.errText = ""
@@ -404,7 +431,7 @@ func (a *app) connectTo(t *tab, server string, again bool) {
 	}
 	target, err := viewer.ParseURL(server)
 	if err != nil {
-		t.errText = err.Error()
+		t.errText = errorText(err)
 		t.errKind = classifyError(err, false)
 		return
 	}
@@ -448,6 +475,7 @@ type rfbConnectParams struct {
 	localHidden  bool
 	lockedBridge bool
 	compParams   companionConnectParams
+	rejected     bool // the last sign-in was not accepted: the prompt says so
 }
 
 func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool) rfbConnectParams {
@@ -500,6 +528,7 @@ func (a *app) prepareRFB(t *tab, target viewer.Target, server string, again bool
 		prevH:       prevH,
 		localHidden: t.localHidden,
 		compParams:  compParams,
+		rejected:    t.authRejected,
 	}
 }
 
@@ -511,7 +540,7 @@ func (a *app) connectRFB(t *tab, target viewer.Target, server string, again bool
 	}
 	t.mdp.onRFBConnectStart()
 	ctx, cancel := context.WithCancel(context.Background())
-	t.connecting, t.cancel = true, cancel
+	t.connecting, t.since, t.cancel = true, time.Now(), cancel
 	t.stage, t.step, t.target = stageConnect, locales.StepConnecting, server
 	if !again {
 		t.errText = ""
@@ -533,7 +562,9 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 	// used is the password, usedUser the account.
 	var used, usedUser string
 	var fromStore, typed, warned bool
-	useStore := cfg.Remember
+	// Once a sign-in was refused the user is asked: a stored record would
+	// replace the account name typed, and send its password again.
+	useStore, rejected := cfg.Remember && !p.rejected, p.rejected
 	var secType atomic.Uint32
 	clientName, _ := os.Hostname()
 	opt := rfb.Options{
@@ -588,6 +619,8 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 			msg, prefill := "", ""
 			if userNeeded && user == "" {
 				msg, prefill = locales.AuthNeedsAccount(), pass
+			} else if pass == "" && rejected {
+				msg = locales.AuthRejected()
 			}
 			if pass == "" || msg != "" {
 				r, err := ask(a, ctx, func() {
@@ -636,7 +669,7 @@ func (a *app) runRFB(ctx context.Context, t *tab, server string, p rfbConnectPar
 		// in this same connection rather than sending the user back
 		// to Connect for nothing.
 		lg.Info("remembered credentials were rejected; asking", "reason", ae.Reason)
-		pass, fromStore, useStore = "", false, false
+		pass, fromStore, useStore, rejected = "", false, false, true
 		s, err = viewer.Connect(ctx, addr, opt, cfg.DecoderMode(), a.post)
 	}
 	if s != nil {
@@ -816,26 +849,35 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		pairingThrottled := errors.Is(err, companion.ErrPairingCooldown) || errors.Is(err, companion.ErrPairingLocked)
 		compAuthFail := errors.Is(err, companion.ErrAuthFailed) && !pairingThrottled
 		authFail := errors.As(err, &ae) || rdp.IsCredentialProblem(err) || errors.Is(err, companion.ErrAuthFailed)
+		if authFail { // another failure says nothing about the last sign-in
+			t.authRejected = !compAuthFail && !pairingThrottled
+		}
 		if authFail && !pairingThrottled {
 			if compAuthFail {
 				t.compToken = "" // Retry asks again
 			} else {
-				t.pass = "" // Retry asks again
+				t.pass = "" // Retry asks again, with the account name typed
+				if user != "" {
+					t.user = user
+				}
 			}
 		}
-		if t.rc.active && !authFail {
+		// The user's no, and a changed identity, are not tried again either.
+		final := authFail || t.errKind == errKindCanceled || t.errKind == errKindIdentity
+		if t.rc.active && !final {
 			a.scheduleReconnect(t)
 		} else {
-			t.cancelReconnect() // the tab shows the error; its transfers wait for Retry
+			a.endReconnect(t) // the tab shows the error; its transfers wait for Retry
 		}
 		return
 	}
 	if s == nil {
 		t.mdp.onConnectFailed()
-		t.cancelReconnect()
+		a.endReconnect(t)
 		return // canceled
 	}
 	t.cancelReconnect()
+	t.authRejected = false
 	if s.IsCompanion() {
 		t.sess, t.addr, t.compToken, t.secType = s, addr, pass, s.SecurityType()
 		t.mdp.onCompanionConnected(addr, time.Now())
@@ -868,7 +910,7 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 	if t.localHidden {
 		name = locales.HiddenDesktop()
 	}
-	t.name, t.buttons, t.ptrMove, t.errText, t.errKind = name, 0, false, "", errKindNone
+	t.name, t.buttons, t.swallowed, t.ptrMove, t.errText, t.errKind = name, 0, 0, false, "", errKindNone
 	t.wheelPend = nil
 	t.scrollAcc = [2]float32{}
 	t.ungrabbed, t.menuOpen, t.srvLED = false, false, keymap.LEDUnknown
@@ -899,6 +941,10 @@ func (a *app) connected(t *tab, s *viewer.Session, server, addr, user, pass stri
 		// A tab in the background does not replace what the user copied.
 		if t == a.active && t.sess == s && !a.cfg.ViewOnly && a.cfg.AcceptClipboard {
 			a.svc.WriteClipboard(text)
+			if t.clipAsked {
+				t.clipAsked = false
+				a.notify(locales.ClipboardCopied())
+			}
 		}
 	}
 	s.OnBell = a.beep
@@ -1047,6 +1093,7 @@ func (a *app) rdpLoginComplete(t *tab, r *win32.RDP, server, addr, account, pass
 	if !a.has(t) || t.rdp != r {
 		return
 	}
+	t.rdpUp = true
 	if slices.Contains(a.cfg.Servers, server) {
 		c := a.cfg.Computers[server]
 		c.Last = time.Now()
@@ -1069,14 +1116,33 @@ func (a *app) rdpDisconnected(t *tab, r *win32.RDP, reason int32) {
 	if !a.has(t) || t.rdp != r {
 		return
 	}
+	up, ext := t.rdpUp, r.ExtendedReason()
 	msg := r.ErrorDescription(reason)
 	if msg == "" {
 		msg = locales.Disconnected(fmt.Sprintf("code %d", reason))
 	}
-	a.log.Info("RDP disconnected", "reason", reason, "text", msg)
+	a.log.Info("RDP disconnected", "reason", reason, "extended", ext, "loggedIn", up, "text", msg)
 	a.disconnectRDP(t)
+	if up && rdpEndedCleanly(reason, ext) {
+		a.closeTab(t)
+		return
+	}
 	t.errText = msg
-	t.errKind = classifyError(errors.New(msg), true)
+	t.errKind = classifyError(errors.New(msg), up)
+}
+
+// rdpEndedCleanly reports whether a Remote Desktop session ended because
+// somebody signed out or disconnected it on the remote side: no error to
+// show. reason is OnDisconnected's and ext the control's
+// ExtendedDisconnectReason, 0 when it has none.
+func rdpEndedCleanly(reason, ext int32) bool {
+	switch ext {
+	case 0:
+		return reason == 2 // disconnectReasonRemoteByUser
+	case 1, 2, 11, 12: // disconnect and logoff, by a program or the user
+		return true
+	}
+	return false
 }
 
 // scheduleRDPResize changes the remote desktop once the window size has
@@ -1154,7 +1220,7 @@ func (a *app) disconnectRDP(t *tab) {
 		t.rdp.Close()
 		t.rdp = nil
 	}
-	t.rdpAddr = ""
+	t.rdpAddr, t.rdpUp = "", false
 	a.setTitle(t, false)
 	a.syncKeyboardCapture()
 }
@@ -1192,9 +1258,12 @@ func (a *app) disconnected(t *tab, s *viewer.Session, err error) {
 		a.closeTab(t) // the server ended it
 		return
 	}
-	if t == a.active {
-		a.fullScreen(false)
-	}
+	defer func() {
+		// While it reconnects the window stays as it is.
+		if t == a.active && !t.rc.active {
+			a.fullScreen(false)
+		}
+	}()
 	if errors.Is(err, companion.ErrTakenOver) {
 		var to *companion.TakenOverError
 		by := ""
@@ -1237,10 +1306,10 @@ func (a *app) scheduleReconnect(t *tab) {
 	d, ok := viewer.ReconnectDelay(t.rc.attempt)
 	if !ok {
 		a.log.Info("giving up reconnecting", "server", t.rc.server)
-		t.cancelReconnect() // the tab shows the error; its transfers wait for Retry
+		a.endReconnect(t) // the tab shows the error; its transfers wait for Retry
 		return
 	}
-	t.rc.active = true
+	t.rc.active, t.rc.due = true, time.Now().Add(d)
 	t.rc.gen++
 	gen := t.rc.gen
 	a.log.Info("reconnecting", "server", t.rc.server, "attempt", t.rc.attempt+1, "in", d)
@@ -1252,6 +1321,16 @@ func (a *app) scheduleReconnect(t *tab) {
 			}
 		})
 	})
+}
+
+// endReconnect gives up getting t's session back: without one, full screen
+// has nothing to show.
+func (a *app) endReconnect(t *tab) {
+	was := t.rc.active
+	t.cancelReconnect()
+	if was && t == a.active {
+		a.fullScreen(false)
+	}
 }
 
 func (t *tab) cancelReconnect() {

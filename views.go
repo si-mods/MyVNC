@@ -265,12 +265,27 @@ func (sv services) ReadClipboard() string {
 	return sv.c.Clipboard().Text()
 }
 
+// Announce has screen readers read text out.
+func (sv services) Announce(text string) {
+	if sv.c != nil {
+		sv.c.Announce(text)
+	}
+}
+
 // AddToast shows a toast of the app's look.
 func (sv services) AddToast(t ui.Toast) {
 	if sv.c != nil {
 		sv.c.AddToast(t)
 	}
 }
+
+// errorToast is the Type of a toast that says what failed, which MyGo has
+// screen readers read out at once, and errorToastTime how long it shows:
+// long enough to read a reason the system gave.
+const (
+	errorToast     = "error"
+	errorToastTime = 10 * time.Second
+)
 
 // flushPendingToasts shows the toasts queued by what is not a view.
 func (a *app) flushPendingToasts(c *ui.Context) {
@@ -280,9 +295,12 @@ func (a *app) flushPendingToasts(c *ui.Context) {
 	queued := a.pendingToasts
 	a.pendingToasts = nil
 	for _, t := range queued {
-		if t.action != "" && t.onAct != nil {
+		switch {
+		case t.failed:
+			c.AddToast(ui.Toast{ID: t.msg, Title: t.msg, Type: errorToast, Timeout: errorToastTime, Action: t.action, OnAction: t.onAct})
+		case t.action != "" && t.onAct != nil:
 			c.ToastAction(t.msg, t.action, a.on(t.onAct))
-		} else {
+		default:
 			c.Toast(t.msg)
 		}
 	}
@@ -294,18 +312,37 @@ func (a *app) toastViewport(k *colors) {
 		// At the bottom, in the middle; the pointer goes through to the
 		// window but for the toasts.
 		viewport.Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
-			s.Padding(16), s.Align(s.Center), s.Gap(8)).PassThrough(true)
+			s.Padding(func() s.Edges {
+				a.rev.Get()
+				bottom := float32(16)
+				if h := a.chipRect.H; h > 0 {
+					bottom += h + 8 // above the transfer chip
+				}
+				return s.Pad(16, 16, bottom, 16)
+			}), s.Align(s.Center), s.Gap(8)).PassThrough(true)
 	}, func(toast ui.ToastParts) {
-		panelLook(toast.Root, k).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(10, 14), s.Radius(12), s.MaxWidth(480),
+		// The whole toast takes the pointer, not its buttons alone: a click on
+		// its text stays off what is under it, and resting there holds it.
+		// Typing stays where it was, as with the remote screen.
+		toast.Root.KeepFocus().OnPointer(func(ui.PointerEvent) {})
+		box, root := &ui.Rect{}, toast.Root
+		a.toastRects = append(a.toastRects, box)
+		ui.OnCleanup(func() { a.toastRects = slices.DeleteFunc(a.toastRects, func(r *ui.Rect) bool { return r == box }) })
+		root.Draw(trackRect(&root, box, nil))
+		panelLook(toast.Root, k).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(10, 14), s.Radius(12), s.MaxWidth(scaled(480)),
 			ui.Animate(&ui.Transition{Colors: true, Opacity: true, Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}}),
 			s.Enter(s.Y(12), s.Opacity(0)),
 			s.Exit(s.Y(8), s.Opacity(0)))
-		ui.Text(toast.Title).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+		if toast.Type == errorToast {
+			toast.Root.Style(s.Background(noticeSurfaces[toneDanger]), s.BorderColor(toneOf(toneDanger).border))
+			toneIcon("circle-alert", 16, toneDanger)
+		}
+		ui.Text(toast.Title).Style(s.FontSize(scaled(13)), s.FontWeight(500), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 		if toast.Action != "" {
 			toast.ActionButton().Label(toast.Action).Style(s.Padding(4, 10), s.Radius(8), s.NoShrink(true), s.Cursor(s.CursorPointer),
 				s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)), s.Pressed(s.Background(k.pressed)), colorsAnim(130)).
 				Children(func() {
-					ui.Text(toast.Action).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
+					ui.Text(toast.Action).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
 				})
 		}
 		toast.CloseButton().Label(locales.Dismiss()).Style(s.Width(24), s.Height(24), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
@@ -348,39 +385,60 @@ func (a *app) appTitle(k *colors) {
 		if b := appIcon(); b != nil {
 			ui.Image(b).Style(s.Width(22), s.Height(22))
 		}
-		ui.Text(appName).Style(s.FontSize(14), s.FontWeight(700), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true))
+		ui.Text(appName).Style(s.FontSize(scaled(14)), s.FontWeight(700), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true))
 		a.show(func() bool { return a.version != "" }, func() {
-			ui.Text(a.str(func() string { return "v" + a.version })).Style(s.FontSize(12), s.TextColor(k.textFaint), s.SingleLine(true))
+			ui.Text(a.str(func() string { return "v" + a.version })).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.SingleLine(true))
 		})
 	})
 }
 
 // tabsBar is the title bar's left while tabs are open: the app's icon,
 // the tabs and the home tab. The tabs share the width down to tabMinW,
-// then the strip scrolls. beside places the tooltips beside the tabs, as
-// over a Remote Desktop control.
+// then they scroll, and a narrow window leaves the icon out for them.
+// beside places the tooltips beside the tabs, as over a Remote Desktop
+// control.
 func (a *app) tabsBar(k *colors, beside bool) {
-	c := ui.Current()
 	if b := appIcon(); b != nil {
-		ui.Image(b).Style(s.Width(22), s.Height(22), s.NoShrink(true))
-	}
-	size := c.Size()
-	tw := a.num(func() float32 {
-		// The rest of the title bar: the icon, the session panel's button and
-		// the window's controls.
-		room := size.Get().Width - 300 - 34
-		return min(max(room/float32(max(len(a.tabs), 1)), tabMinW), tabMaxW)
-	})
-	ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Grow(1), s.MinWidth(0), s.Gap(4), s.Align(s.Center)).
-		Role(ui.RoleTabList).Children(func() {
-		ui.For(func() []*tab {
-			a.rev.Get()
-			return slices.Clone(a.tabs)
-		}, func(t *tab) int { return t.id }, func(t *tab) {
-			a.tabChip(k, t, tw, beside)
+		ui.Show(barWide(), func() {
+			ui.Image(b).Style(s.Width(22), s.Height(22), s.NoShrink(true))
 		})
-		home := barTip(iconButton(k, "plus", locales.HomeTab(), 30, 16), locales.HomeTab(), beside, true).Role(ui.RoleTab)
-		home.AccessSelected(a.is(func() bool { return a.active == nil })).
+	}
+	// Pressing a tab leaves the focus with the remote screen, for typing.
+	strip := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(tabGap), s.Align(s.Center)).
+		Role(ui.RoleTabList).FocusGroup(ui.Horizontal).KeepFocus()
+	size := strip.Size()
+	tw := a.num(func() float32 {
+		w := size.Get().Width
+		if w == 0 {
+			w = a.tabsRoom // not laid out yet: as wide as the last title bar's
+		} else {
+			a.tabsRoom = w
+		}
+		n := float32(max(len(a.tabs), 1))
+		return min(max((w-homeTabW-n*tabGap)/n, tabMinW), tabMaxW)
+	})
+	strip.Children(func() {
+		// The home tab stays beside the strip: it never scrolls away.
+		tabs := ui.ScrollView().Style(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.MinWidth(0), s.Gap(tabGap), s.Align(s.Center)).
+			TrackScroll(a.tabsScroll).
+			OnScroll(func(ev ui.ScrollEvent) bool {
+				if ev.DX != 0 || ev.DY == 0 || a.tabsScroll.MaxX() <= 0 {
+					return false
+				}
+				a.tabsScroll.ScrollTo(a.tabsScroll.X()+ev.DY, 0) // a plain wheel turns down only
+				return true
+			}).Children(func() {
+			ui.For(func() []*tab {
+				a.rev.Get()
+				return slices.Clone(a.tabs)
+			}, func(t *tab) int { return t.id }, func(t *tab) {
+				a.tabChip(k, t, tw, beside)
+			})
+		})
+		fadeMore(tabs, a.tabsScroll, false)
+		home := barTip(iconButton(k, "plus", locales.HomeTab(), homeTabW, 16), locales.HomeTab(), beside, true).Role(ui.RoleTab)
+		onHome := a.is(func() bool { return a.active == nil })
+		home.AccessSelected(onHome).Checked(onHome).
 			Style(a.when(func() bool { return a.active == nil }, s.Background(k.tabActive), s.Hover(s.Background(k.tabActive)),
 				s.FocusVisible(s.Background(k.tabActive)), s.Pressed(s.Background(k.tabActive)))).
 			OnClick(a.on(func() { a.activate(nil) }))
@@ -390,39 +448,78 @@ func (a *app) tabsBar(k *colors, beside bool) {
 // The widths of a tab in the title bar.
 const tabMinW, tabMaxW = 110, 220
 
+// The home tab's width, and the gap between the tabs.
+const homeTabW, tabGap = 30, 4
+
 // tabChip is a tab of the title bar: its state, its computer's name and
 // its close button.
 func (a *app) tabChip(k *colors, t *tab, w func() float32, beside bool) {
 	active := func() bool { return t == a.active }
 	name := a.str(t.sessionName)
-	e := ui.Row().Style(s.Width(w), s.Height(30), s.NoShrink(true), s.Padding(0, 4, 0, 10), s.Gap(7), s.Align(s.Center), s.Radius(9),
-		s.Cursor(s.CursorPointer), s.Hover(s.Background(k.hover)), colorsAnim(160),
-		a.when(active, s.Background(k.tabActive), s.Hover(s.Background(k.tabActive)), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}))).
-		Role(ui.RoleTab).AccessSelected(a.is(active)).Label(name)
-	barTip(e, name, beside, true)
+	e := ui.Row().Style(s.Width(w), s.MinHeight(30), s.NoShrink(true), s.Padding(0, 4, 0, 10), s.Gap(7), s.Align(s.Center), s.Radius(9),
+		s.Cursor(s.CursorPointer), s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)), colorsAnim(160),
+		a.when(active, s.Background(k.tabActive), s.Hover(s.Background(k.tabActive)), s.FocusVisible(s.Background(k.tabActive)), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}))).
+		Role(ui.RoleTab).AccessSelected(a.is(active)).Checked(a.is(active)).Focusable().Label(name)
+	barTip(e, a.str(t.tip), beside, true) // describes it too
 	e.Children(func() {
 		tabMark(a, k, t)
-		ui.Text(name).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+		ui.Text(name).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
 		iconButton(k, "x", locales.CloseTab(name()), 22, 13).Label(a.str(func() string { return locales.CloseTab(t.sessionName()) })).
-			OnClick(a.on(func() { a.closeTab(t) }))
+			OnClick(a.on(func() { a.askCloseTab(t) }))
 	})
 	e.OnClick(a.on(func() { a.activate(t) }))
+	ui.Watch(a.is(active), func(on, _ bool) {
+		if on {
+			e.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true,
+				Animation: &ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}})
+		}
+	})
 }
 
-// tabMark is a tab's state: the protection color while connected, a
-// warning dot while it waits for an answer or failed, a spinner while it
-// connects.
+// stateText says what t's mark shows, "" for a Remote Desktop session,
+// whose protection is not known.
+func (t *tab) stateText() string {
+	switch {
+	case t.waiting():
+		return locales.TabNeedsAnswer()
+	case t.failed():
+		return locales.TabFailed()
+	case t.sess != nil:
+		_, _, level := t.levelOf(colorsOf())
+		return level
+	case t.rc.active:
+		return locales.TabReconnecting()
+	case t.rdp != nil:
+		return ""
+	}
+	return locales.StepConnecting()
+}
+
+// tip is the tooltip of t's tab: its computer's name and its state.
+func (t *tab) tip() string {
+	if state := t.stateText(); state != "" {
+		return t.sessionName() + " · " + state
+	}
+	return t.sessionName()
+}
+
+// tabMark is a tab's state: the protection color while connected, an
+// alert sign while it waits for an answer or failed, so that it is not
+// taken for a protection color, and a spinner while it connects.
 func tabMark(a *app, k *colors, t *tab) {
 	const (
-		markWarn = iota
+		markAsks = iota
+		markFailed
 		markLevel
 		markRDP
 		markSpin
 	)
 	keyed(a, func() int {
 		switch {
-		case t.waiting() || t.failed():
-			return markWarn
+		case t.waiting():
+			return markAsks
+		case t.failed():
+			return markFailed
 		case t.sess != nil && t.sess.Screen != nil:
 			return markLevel
 		case t.rdp != nil:
@@ -433,8 +530,10 @@ func tabMark(a *app, k *colors, t *tab) {
 	}, func(mark int) {
 		dot := s.Of(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true))
 		switch mark {
-		case markWarn:
-			ui.Box().Style(dot, s.Background(k.warn))
+		case markAsks:
+			toneIcon("circle-alert", 12, toneWarn)
+		case markFailed:
+			toneIcon("circle-alert", 12, toneDanger)
 		case markLevel:
 			ui.Box().Style(dot, s.Background(func() s.Color {
 				a.rev.Get()
@@ -486,16 +585,24 @@ func (a *app) tabKeys() {
 	})
 }
 
-// dialog shows a dialog of the app's look while open is true; clicking
-// outside it or pressing Escape closes it.
-func dialog[L ui.StringValue](k *colors, open *ui.Signal[bool], label L, width float32, fn func()) {
+// dialog shows a dialog of the app's look while open is true, headed by
+// title; clicking outside it or pressing Escape closes it. body scrolls
+// where the window has no room for all of it, and foot, as the buttons,
+// stays below it.
+func dialog(k *colors, open *ui.Signal[bool], title func() string, width float32, body, foot func()) {
 	ui.DialogBase(open, func(back, panel ui.Element) {
 		back.Style(s.Background(k.backdrop))
 		size := ui.Current().Size()
-		panelLook(panel, k).Label(label).Style(
-			s.Width(func() float32 { return min(width, size.Get().Width-32) }),
+		width := scaled(width)
+		panelLook(panel, k).Label(title).Style(
+			s.Width(func() float32 { return min(width(), size.Get().Width-32) }),
 			s.MaxHeight(func() float32 { return size.Get().Height - 32 }),
-			s.Padding(20), s.Gap(14))
-		fn()
+			s.Padding(20, 0), s.Gap(14))
+		// The body reaches the panel's sides, so that it does not cut the
+		// focus rings of what is in it.
+		sides := s.Padding(0, 20)
+		ui.Text(title()).Style(s.FontSize(scaled(18)), s.FontWeight(700), s.TextColor(k.text), sides)
+		ui.ScrollView().Style(s.Grow(1), s.MinHeight(0), s.Gap(12), sides).Children(body)
+		ui.Column().Style(s.NoShrink(true), s.Gap(14), sides).Children(foot)
 	})
 }

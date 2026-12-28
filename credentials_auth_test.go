@@ -5,6 +5,7 @@ import (
 	"crypto/aes"
 	"crypto/md5"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -161,5 +162,57 @@ func TestARDRetriesRejectedPassword(t *testing.T) {
 	c, ok := a.loadCredential(addr, credAccount)
 	if !ok || c.User != "yibo" || c.Pass != "secret" {
 		t.Errorf("stored %+v, %v", c, ok)
+	}
+}
+
+// Retry asks for the password of the account just typed: neither the stored
+// record of another account nor its password stands in for it.
+func TestRetryKeepsTypedAccountOverStored(t *testing.T) {
+	server := fakeMacAccount(t, "alice", "secret")
+	a := newTestApp(t)
+	addr, _ := viewer.Addr(server)
+	a.cfg.Remember = true
+	a.cfg.Servers = []string{server}
+	a.saveCredential(addr, credAccount, credential{User: "bob", Pass: "old"})
+	a.open(server)
+	tb := a.active
+	a.until("the prompt after the refusal", func() bool { return tb.authOpen })
+	tb.authUser, tb.authPass = "alice", "typo"
+	a.tt.Frame()
+	a.click("OK")
+	a.until("the refusal", tb.failed)
+
+	// An attempt that fails for another reason in between changes nothing.
+	a.connected(tb, nil, server, addr, "", "", errors.New("connection refused"))
+	a.tt.Frame()
+	a.click("Retry")
+	a.until("the prompt", func() bool { return tb.authOpen })
+	if tb.authUser != "alice" || tb.authMsg == "" {
+		t.Fatalf("the prompt has %q, %q", tb.authUser, tb.authMsg)
+	}
+	a.tt.Type("secret")
+	a.click("OK")
+	a.until("the first frame", func() bool { return tb.sess != nil && tb.sess.Screen != nil })
+	if c, _ := a.loadCredential(addr, credAccount); c != (credential{"alice", "secret"}) {
+		t.Errorf("stored %+v", c)
+	}
+}
+
+// An account changed on the Credentials page is the one Retry signs in with.
+func TestRetryTakesEditedCredentials(t *testing.T) {
+	a := newTestApp(t)
+	const server = "ard://192.0.2.10"
+	a.cfg.Servers = []string{server}
+	a.cfg.Computers[server] = viewer.Computer{Username: "bob"}
+	tb := a.newTab()
+	tb.target, tb.server = server, server
+	a.connected(tb, nil, server, addrOf(server), "bob", "wrong", &rfb.AuthError{Reason: "no"})
+	target, _ := viewer.ParseURL(server)
+
+	a.editCredential(credRow{server: server, user: "bob"})
+	a.credUser = "alice"
+	a.saveCredEdit()
+	if p := a.prepareRFB(tb, target, server, false); p.user != "alice" || p.rejected {
+		t.Errorf("Retry starts with %q, rejected %v", p.user, p.rejected)
 	}
 }

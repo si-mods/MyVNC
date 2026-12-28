@@ -384,6 +384,19 @@ func findEgoExecutable() (string, error) {
 	return "", errors.New("ego(lite) not found (checked Program Files\\Citro Labs\\ego lite\\Application\\ego.exe and PATH)")
 }
 
+// SplitCommand splits a command line into the program and its arguments,
+// as Windows does where it has quotes. Without quotes it splits at every
+// space: spawnProcess joins the parts again, and CreateProcess then finds a
+// path with spaces in it.
+func SplitCommand(line string) []string {
+	if strings.Contains(line, `"`) {
+		if args, err := windows.DecomposeCommandLine(strings.TrimSpace(line)); err == nil {
+			return args
+		}
+	}
+	return strings.Fields(line)
+}
+
 func (b *winBackend) spawnProcess(exe string, args []string) error {
 	resolved, err := exec.LookPath(exe)
 	if err == nil {

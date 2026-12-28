@@ -13,6 +13,16 @@ import (
 	"github.com/si-mods/MyVNC/rfb"
 )
 
+// Why ParseURL refuses an address, for the window to say in the user's
+// language; the errors it returns say more, in English.
+var (
+	ErrNoHost     = errors.New("needs a host")
+	ErrBadHost    = errors.New("invalid host")
+	ErrBadPort    = errors.New("invalid port")
+	ErrBadBracket = errors.New("unmatched [ in hostname")
+	ErrBadScheme  = errors.New("unsupported scheme")
+)
+
 // Scheme is the protocol a connection address names.
 type Scheme string
 
@@ -65,7 +75,7 @@ func ParseURL(server string) (Target, error) {
 	scheme, rest := SchemeVNC, s
 	if i := strings.Index(s, "://"); i >= 0 {
 		if i == 0 {
-			return Target{}, errors.New("no scheme before ://")
+			return Target{}, fmt.Errorf("%w: no scheme before ://", ErrBadScheme)
 		}
 		switch strings.ToLower(s[:i]) {
 		case "vnc", "rfb":
@@ -77,11 +87,11 @@ func ParseURL(server string) (Target, error) {
 		case "mdp":
 			scheme = SchemeCompanion
 		default:
-			return Target{}, fmt.Errorf("unsupported scheme %q: use vnc://, ard://, rdp:// or mdp://", s[:i])
+			return Target{}, fmt.Errorf("%w %q: use vnc://, ard://, rdp:// or mdp://", ErrBadScheme, s[:i])
 		}
 		rest = strings.TrimSpace(s[i+3:])
 		if rest == "" {
-			return Target{}, fmt.Errorf("%s:// needs a host", scheme)
+			return Target{}, fmt.Errorf("%s:// %w", scheme, ErrNoHost)
 		}
 	}
 	var (
@@ -101,7 +111,7 @@ func ParseURL(server string) (Target, error) {
 		return Target{}, err
 	}
 	if port < 1 || port > 65535 {
-		return Target{}, fmt.Errorf("invalid port %d", port)
+		return Target{}, fmt.Errorf("%w %d", ErrBadPort, port)
 	}
 	if err := checkHost(host); err != nil {
 		return Target{}, err
@@ -115,14 +125,14 @@ func explicitHostPort(s string, defaultPort int) (string, int, error) {
 	if strings.HasPrefix(s, "[") {
 		end := strings.IndexByte(s, ']')
 		if end < 0 {
-			return "", 0, errors.New("unmatched [ in hostname")
+			return "", 0, ErrBadBracket
 		}
 		host, tail := s[1:end], strings.TrimSpace(s[end+1:])
 		switch {
 		case tail == "":
 			return host, defaultPort, nil
 		case tail[0] != ':':
-			return "", 0, errors.New("invalid port specified")
+			return "", 0, fmt.Errorf("%w specified", ErrBadPort)
 		}
 		port, err := explicitPort(tail[1:])
 		return host, port, err
@@ -140,7 +150,7 @@ func explicitHostPort(s string, defaultPort int) (string, int, error) {
 func explicitPort(digits string) (int, error) {
 	port, err := strconv.Atoi(strings.TrimSpace(digits))
 	if err != nil || port < 1 || port > 65535 {
-		return 0, fmt.Errorf("invalid port %q", digits)
+		return 0, fmt.Errorf("%w %q", ErrBadPort, digits)
 	}
 	return port, nil
 }
@@ -149,17 +159,17 @@ func explicitPort(digits string) (int, error) {
 // path, a space or the punctuation no host name or IP address holds.
 func checkHost(host string) error {
 	if host == "" {
-		return errors.New("no host")
+		return fmt.Errorf("the address %w", ErrNoHost)
 	}
 	if net.ParseIP(host) != nil {
 		return nil
 	}
 	if len(host) > 253 {
-		return fmt.Errorf("invalid host %q", host)
+		return fmt.Errorf("%w %q", ErrBadHost, host)
 	}
 	for _, label := range strings.Split(host, ".") {
 		if label == "" || len(label) > 63 {
-			return fmt.Errorf("invalid host %q", host)
+			return fmt.Errorf("%w %q", ErrBadHost, host)
 		}
 		for i := range label {
 			c := label[i]
@@ -167,7 +177,7 @@ func checkHost(host string) error {
 			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
 				c == '-', c == '_':
 			default:
-				return fmt.Errorf("invalid host %q", host)
+				return fmt.Errorf("%w %q", ErrBadHost, host)
 			}
 		}
 	}

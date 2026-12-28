@@ -33,4 +33,5 @@ func (r *RDP) SetZoom(percent int32) error                     { return nil }
 func (r *RDP) SetSmartSizing(on bool) error                    { return nil }
 func (r *RDP) EventIDs() map[string]int32                      { return nil }
 func (r *RDP) ErrorDescription(reason int32) string            { return "" }
+func (r *RDP) ExtendedReason() int32                           { return 0 }
 func ClientRect(hwnd uintptr) (w, h int32)                     { return 0, 0 }

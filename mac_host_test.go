@@ -96,6 +96,11 @@ func TestSettingsMacHostLifecycleAndPermissions(t *testing.T) {
 		mu.Unlock()
 		return h, nil
 	}
+	a.mh.checkPerms = func(context.Context) (macHostPerms, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return macHostPerms{ScreenRecording: srGrant, Accessibility: axGrant, Known: true}, nil
+	}
 	t.Cleanup(func() { a.stopMacHost() })
 
 	a.tt.Resize(1040, 860)
@@ -186,11 +191,8 @@ func TestSettingsMacHostLifecycleAndPermissions(t *testing.T) {
 		t.Fatalf("permission warning should disappear once granted")
 	}
 
-	// Regenerate rotates token and restarts host with the new token.
-	if err := a.tt.Click("Regenerate"); err != nil {
-		t.Fatalf("click Regenerate: %v", err)
-	}
-	a.tt.Frame()
+	// Regenerate asks, then rotates the token and restarts the host with it.
+	a.click("Regenerate", "Regenerate")
 	a.until("token rotated", func() bool {
 		return a.mh.running && a.macHostToken() != tok
 	})
@@ -217,6 +219,7 @@ func TestSettingsMacHostLifecycleAndPermissions(t *testing.T) {
 		t.Fatalf("expected mac host stopped (running=%v cfg=%v)", a.mh.running, a.cfg.MacHostEnabled)
 	}
 
+	a.stopMacHost() // waits for its end
 	mu.Lock()
 	defer mu.Unlock()
 	if len(reqs) < 3 {
@@ -452,7 +455,7 @@ func TestSettingsMacHostYoseiControls(t *testing.T) {
 	a.until("one-time code shown", func() bool { return a.mh.oneTimeCode == "482916" })
 	a.tt.Frame()
 	texts = strings.Join(a.tt.Texts(), "|")
-	if !strings.Contains(texts, "482916") || !strings.Contains(texts, "Valid for 2 minutes") {
+	if !strings.Contains(texts, "482916") || !strings.Contains(texts, "Expires in ") {
 		t.Fatalf("one-time code display missing; texts=%q", texts)
 	}
 
@@ -484,31 +487,27 @@ func TestSettingsMacHostYoseiControls(t *testing.T) {
 		t.Fatalf("LaunchAgent hooks: install=%d uninstall=%d, want 1/1", gotInst, gotUninst)
 	}
 
-	// Toggle LidAwake, Privacy Curtain (off), Lock on Disconnect, and Adaptive FPS (off).
-	clickSwitch("Keep awake with lid closed")
-	a.until("restarted with lid awake", func() bool {
+	// Toggle LidAwake, Privacy Curtain (off), Lock on Disconnect, and Adaptive
+	// FPS (off): the host goes on until one restart takes them all.
+	for _, label := range []string{"Keep awake with lid closed", "Privacy curtain", "Lock Mac on disconnect", "Adaptive FPS & crisp still frame"} {
+		clickSwitch(label)
+	}
+	mu.Lock()
+	starts := len(reqs)
+	mu.Unlock()
+	if starts != 1 || !a.mh.running {
+		t.Fatalf("%d starts, running %v after changing settings", starts, a.mh.running)
+	}
+	a.click("Restart Now")
+	a.until("restarted with the new settings", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return len(reqs) > 0 && reqs[len(reqs)-1].LidAwake
+		r := reqs[len(reqs)-1]
+		return a.mh.running && len(reqs) == 2 && r.LidAwake && !r.Curtain && r.LockOnDisconnect && !r.AdaptiveFPS
 	})
-	clickSwitch("Privacy curtain")
-	a.until("restarted without curtain", func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(reqs) > 0 && !reqs[len(reqs)-1].Curtain
-	})
-	clickSwitch("Lock Mac on disconnect")
-	a.until("restarted with lock on disconnect", func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(reqs) > 0 && reqs[len(reqs)-1].LockOnDisconnect
-	})
-	clickSwitch("Adaptive FPS & crisp still frame")
-	a.until("restarted with adaptive FPS disabled", func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(reqs) > 0 && !reqs[len(reqs)-1].AdaptiveFPS
-	})
+	if a.tt.HasText("Restart Now") {
+		t.Error("a restart is still offered")
+	}
 
 	// Verify config persisted cleanly to disk.
 	saved, err := viewer.LoadConfig(filepath.Join(a.dir, "config.json"))
@@ -782,4 +781,185 @@ func TestRealMacHostProcessForceKillsStubbornChild(t *testing.T) {
 			t.Fatalf("err = %v, want stderr message", err)
 		}
 	})
+}
+
+// openMacHostPage starts a fake host, which host makes for each start, and
+// opens its page.
+func openMacHostPage(t *testing.T, host func(a *testApp) macHostHandle) *testApp {
+	t.Helper()
+	a := newTestApp(t)
+	a.mh.supported = true
+	a.cfg.MacHostEnabled = true
+	a.mh.runner = func(context.Context, macHostStartReq) (macHostHandle, error) { return host(a), nil }
+	t.Cleanup(a.stopMacHost)
+	a.tt.Resize(1040, 1800)
+	a.startMacHost()
+	a.until("running", func() bool { return a.mh.running })
+	a.settingsPage = "machost"
+	a.openSettings()
+	a.tt.Frame()
+	return a
+}
+
+// The host tells its pairing state only when asked, so the page asks: a
+// lockout shows with its way out, and a code that was used goes.
+func TestMacHostPageAsksForThePairingState(t *testing.T) {
+	var mu sync.Mutex
+	locked, asked := false, 0
+	a := openMacHostPage(t, func(a *testApp) macHostHandle {
+		h := newFakeMacHostHandle(macHostReady{Event: "ready", Port: 5910, ScreenRecording: true, Accessibility: true})
+		h.onCmd = func(cmd string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			switch cmd {
+			case "reset_lockout":
+				locked = false
+			case "pairing_status":
+				asked++
+			}
+			ev := macHostEvent{Event: "pairing_status", IsLockedOut: locked}
+			a.post(func() { a.handleMacHostEvent(a.mh.gen, ev) })
+			return nil
+		}
+		return h
+	})
+	a.mh.oneTimeCode, a.mh.oneTimeExpiresAt = "482916", time.Now().Add(time.Minute)
+	a.tt.Advance(2 * time.Second)
+	a.until("the used code gone", func() bool { return a.mh.oneTimeCode == "" })
+	mu.Lock()
+	locked = true
+	mu.Unlock()
+	a.tt.Advance(2 * time.Second)
+	a.until("the lockout", func() bool { return a.mh.pairingLockedOut })
+	a.click("Reset Lockout")
+	a.until("no lockout", func() bool { return !a.mh.pairingLockedOut })
+
+	a.click("Back")
+	a.tt.Advance(2 * time.Second)
+	mu.Lock()
+	before := asked
+	mu.Unlock()
+	a.tt.Advance(6 * time.Second)
+	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if asked != before {
+		t.Error("the host is asked while its page is closed")
+	}
+}
+
+func TestMacHostOneTimeCodeCountsDownAndGoes(t *testing.T) {
+	a := openMacHostPage(t, func(*testApp) macHostHandle {
+		return newFakeMacHostHandle(macHostReady{Event: "ready", Port: 5910})
+	})
+	a.mh.oneTimeCode, a.mh.oneTimeExpiresAt = "482916", time.Now().Add(100*time.Second)
+	a.tt.Frame()
+	if !a.tt.HasText("482916") || !a.tt.HasText("Expires in 1:40 · single use") {
+		t.Fatalf("texts %q", a.tt.Texts())
+	}
+	a.mh.oneTimeExpiresAt = time.Now()
+	a.tt.Advance(1100 * time.Millisecond)
+	if a.mh.oneTimeCode != "" || a.tt.HasText("482916") {
+		t.Error("an expired code still shows")
+	}
+}
+
+// slowMacHost takes a while to stop.
+type slowMacHost struct{ *fakeMacHostHandle }
+
+func (h slowMacHost) Stop() error {
+	time.Sleep(700 * time.Millisecond)
+	return h.fakeMacHostHandle.Stop()
+}
+
+// A stop waits off the main thread, and the next start waits for it: two
+// hosts never run at once.
+func TestMacHostStopDoesNotHoldTheWindow(t *testing.T) {
+	var last *fakeMacHostHandle
+	overlap := false
+	a := openMacHostPage(t, func(*testApp) macHostHandle {
+		if last != nil {
+			select {
+			case <-last.stopped:
+			default:
+				overlap = true
+			}
+		}
+		last = newFakeMacHostHandle(macHostReady{Event: "ready", Port: 5910})
+		return slowMacHost{last}
+	})
+	start := time.Now()
+	a.click("Enable Mac Companion Host", "Enable Mac Companion Host")
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("the window was held for %v", d)
+	}
+	a.until("running again", func() bool { return a.mh.running })
+	if overlap {
+		t.Error("a host started before the last one had stopped")
+	}
+}
+
+func TestMacHostPageSaysItStartsAgainAfterACrash(t *testing.T) {
+	var last *fakeMacHostHandle
+	a := openMacHostPage(t, func(*testApp) macHostHandle {
+		last = newFakeMacHostHandle(macHostReady{Event: "ready", Port: 5910})
+		return last
+	})
+	a.mh.retryUnit = time.Hour
+	last.Stop()
+	a.until("ended", func() bool { return !a.mh.running })
+	if !a.tt.HasText("Mac Companion stopped. Starting it again…") || a.tt.HasText("Mac Companion is off") {
+		t.Fatalf("texts %q", a.tt.Texts())
+	}
+	a.click("Restart Now")
+	a.until("running", func() bool { return a.mh.running })
+}
+
+func TestMacHostLaunchAtLoginGoesBackWhenItFails(t *testing.T) {
+	a := openMacHostPage(t, func(*testApp) macHostHandle {
+		return newFakeMacHostHandle(macHostReady{Event: "ready", Port: 5910})
+	})
+	a.mh.installAgent = func(string) error { return errors.New("launchctl: 5") }
+	const label = "Launch at login & keep running"
+	a.click(label)
+	saved, err := viewer.LoadConfig(filepath.Join(a.dir, "config.json"))
+	if a.cfg.MacHostLaunchAtLogin || saved.MacHostLaunchAtLogin || err != nil {
+		t.Errorf("on in memory %v, on disk %v, %v", a.cfg.MacHostLaunchAtLogin, saved.MacHostLaunchAtLogin, err)
+	}
+	if sw, ok := a.tt.AccessByRole(ui.RoleSwitch, label); !ok || sw.Checked {
+		t.Errorf("the switch shows on: %+v", sw)
+	}
+	if !a.tt.HasText("Could not turn on Launch at login.") {
+		t.Errorf("texts %q", a.tt.Texts())
+	}
+}
+
+// Recheck restarts the host, which cuts viewers off, only for a permission
+// newly granted, and says so otherwise.
+func TestMacHostRecheckAnswers(t *testing.T) {
+	starts := 0
+	a := openMacHostPage(t, func(*testApp) macHostHandle {
+		starts++
+		return newFakeMacHostHandle(macHostReady{Event: "ready", Port: 5910, Accessibility: true})
+	})
+	perms, perr := macHostPerms{Accessibility: true, Known: true}, error(nil)
+	a.mh.checkPerms = func(context.Context) (macHostPerms, error) { return perms, perr }
+	recheck := func() {
+		t.Helper()
+		a.click("Recheck")
+		a.until("the answer", func() bool { return !a.mh.checking })
+		a.tt.Frame()
+	}
+	recheck()
+	if starts != 1 || !a.tt.HasText("Still not granted: Screen Recording") {
+		t.Fatalf("%d starts, texts %q", starts, a.tt.Texts())
+	}
+	perr = errors.New("no helper")
+	recheck()
+	if starts != 1 || !a.tt.HasText("Could not check the permissions.") {
+		t.Fatalf("%d starts, texts %q", starts, a.tt.Texts())
+	}
+	perms.ScreenRecording, perr = true, nil
+	recheck()
+	a.until("restarted", func() bool { return a.mh.running && starts == 2 })
 }

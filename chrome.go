@@ -70,7 +70,7 @@ func barTip[V ui.StringValue](e ui.Element, text V, beside, after bool) ui.Eleme
 		if !after {
 			place = s.Of(s.Attach(s.AnchorStart, s.AnchorEnd), s.MarginEnd(6))
 		}
-		tip.Style(place, s.Padding(5, 8), s.Radius(5), s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText), s.FontSize(12),
+		tip.Style(place, s.Padding(5, 8), s.Radius(5), s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText), s.FontSize(scaled(12)),
 			s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)}))
 		ui.Text(text)
 	})
@@ -198,18 +198,83 @@ var (
 // pillBadge draws a crisp, compact semantic status pill (for protocol tags,
 // View only, Ungrabbed, and similar compact indicators).
 func pillBadge(iconName, label string, tone badgeTone) ui.Element {
+	return pillBadgeWhen(iconName, label, tone, func() bool { return true })
+}
+
+// barWide reports whether the window has room for more than what the title
+// bar needs. Larger text takes the room sooner.
+func barWide() func() bool {
+	size, least := ui.Current().Size(), scaled(640)
+	return func() bool { return size.Get().Width >= least() }
+}
+
+// barBadge is a pillBadge of the title bar, which keeps only its icon in a
+// narrow window: its words would push the window's controls out. Its
+// tooltip says them then, and hint, if any.
+func barBadge(iconName, label string, tone badgeTone, hint string) ui.Element {
+	wide := barWide()
+	return pillBadgeWhen(iconName, label, tone, wide).Role(ui.RoleStatus).Label(label).Tooltip(func() string {
+		if wide() {
+			return hint
+		}
+		return tipWithShortcut(label, hint)
+	})
+}
+
+// pillBadgeWhen is a pillBadge that shows its label while words reports
+// true.
+func pillBadgeWhen(iconName, label string, tone badgeTone, words func() bool) ui.Element {
 	t := toneOf(tone)
 	el := ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(5), s.Padding(2.5, 8), s.Radius(999), s.Background(t.bg),
 		s.BorderWidth(1), s.BorderColor(t.border), colorsAnim(150))
 	el.Children(func() {
 		if iconName != "" {
-			ui.Icon(icon(iconName)).Style(s.Width(12), s.Height(12), s.TextColor(t.fg), s.NoShrink(true))
+			toneIcon(iconName, 12, tone)
 		}
 		if label != "" {
-			ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(t.fg), s.SingleLine(true))
+			ui.Show(words, func() {
+				ui.Text(label).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(t.fg), s.SingleLine(true))
+			})
 		}
 	})
 	return el
+}
+
+// fadeMore fades out the ends of el, which scrolls as scroll tells, where
+// more of it is out of view: across, or down with down.
+func fadeMore(el ui.Element, scroll *ui.ScrollState, down bool) {
+	size := el.Size()
+	type ends struct {
+		before, after bool
+		room          float32
+	}
+	ui.Watch(func() ends {
+		at, end, room := scroll.X(), scroll.MaxX(), size.Get().Width
+		if down {
+			at, end, room = scroll.Y(), scroll.MaxY(), size.Get().Height
+		}
+		return ends{at > 1, at < end-1, room}
+	}, func(e, _ ends) {
+		if !e.before && !e.after || e.room <= 0 {
+			el.Mask()
+			return
+		}
+		fade, clear, solid := min(16/e.room, 0.5), s.RGBA(0, 0, 0, 0), s.RGBA(0, 0, 0, 1)
+		first, last := solid, solid
+		if e.before {
+			first = clear
+		}
+		if e.after {
+			last = clear
+		}
+		angle := float32(90)
+		if down {
+			angle = 180
+		}
+		el.Mask(ui.Mask{Image: ui.LinearGradient{Angle: angle, Stops: []ui.GradientStop{
+			{Color: first}, {Color: solid, At: fade}, {Color: solid, At: 1 - fade}, {Color: last, At: 1},
+		}}})
+	})
 }
 
 // cardLook is the look of a card: translucent white on the gradient.
@@ -242,13 +307,13 @@ func panelLook(e ui.Element, k *colors) ui.Element {
 func textButton(k *colors, label string) ui.Element {
 	b := ui.ButtonBase().Label(label).Style(s.Padding(4, 10), s.Radius(8), s.NoShrink(true), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130))
 	b.Children(func() {
-		ui.Text(label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
+		ui.Text(label).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
 	})
 	return b
 }
 
 // menuItem is a row of the session panel that does something: an icon
-// and its label, in color when it is not the text's.
+// and its label, which is in color when it is not the text's.
 func menuItem(k *colors, glyph, label string, color s.Color) ui.Element {
 	b := ui.ButtonBase().Label(label).Style(s.Direction(s.Horizontal), s.Padding(7, 10), s.Radius(9), s.Gap(10), s.Align(s.Center),
 		s.Justify(s.Start), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130))
@@ -257,8 +322,8 @@ func menuItem(k *colors, glyph, label string, color s.Color) ui.Element {
 	}
 	hover := hoverOf(b)
 	b.Children(func() {
-		movingIcon(glyph, 16, color, hover)
-		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(color), s.Grow(1), s.MinWidth(0))
+		contentIcon(glyph, 16, hover)
+		ui.Text(label).Style(s.FontSize(scaled(13.5)), s.TextColor(color), s.Grow(1), s.MinWidth(0))
 	})
 	return b
 }
@@ -276,7 +341,7 @@ func (a *app) switchRow(k *colors, label string, v *bool, changed func()) {
 	}
 	row := ui.Row().Style(s.Gap(12), s.Padding(5, 2), s.Align(s.Center), s.Cursor(s.CursorPointer))
 	row.Children(func() {
-		ui.Text(label).Style(s.FontSize(13.5), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+		ui.Text(label).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 		ui.Switch(on, "").Label(label).OnChange(flipped)
 	})
 	row.OnClick(func() {
@@ -289,7 +354,7 @@ func (a *app) switchRow(k *colors, label string, v *bool, changed func()) {
 func banner[V ui.StringValue](k *colors, color s.Color, text V, button string, act func()) {
 	panelLook(ui.Row().Style(s.Gap(10), s.Padding(8, 8, 8, 14), s.Align(s.Center)), k).Style(s.Radius(cardR)).Children(func() {
 		ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(color), s.NoShrink(true))
-		ui.Text(text).Style(s.FontSize(13), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
+		ui.Text(text).Style(s.FontSize(scaled(13)), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 		textButton(k, button).OnClick(act)
 	})
 }

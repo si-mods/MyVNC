@@ -41,6 +41,7 @@ type pendingToast struct {
 	msg    string
 	action string
 	onAct  func()
+	failed bool
 }
 
 // settingsSnapshot captures every scalar persisted field of viewer.Config so
@@ -190,14 +191,22 @@ type app struct {
 	server, user, pass string
 	proto              viewer.Scheme // the Add computer dialog's protocol
 	addOpen            bool
-	addErr             string // inline validation message in the Add computer dialog
+	addErr             string // why the Add computer dialog did not connect or import
+	addErrFile         bool   // addErr is of a file to import, not of the address
+	addServerEl        ui.Element
+	addRemember        bool // its Remember password, applied as it connects
+	addForm0           addForm
 	searchQuery        string
 	searchEl           ui.Element
 	editOpen           bool // the Edit dialog of a saved computer
 	editFor            string
 	editIsRDP          bool
 	editForm           rdpForm
+	editForm0          rdpForm // as the dialog opened
 	editErr            string
+	editErrAt          editField // the field editErr is about
+	editEls            [editFields]ui.Element
+	editSizeNote       ui.Element
 	settingsOpen       bool
 	settingsPage       string // the settings page shown
 	settingsSnap       settingsSnapshot
@@ -216,7 +225,7 @@ type app struct {
 	orient0            int
 	zoom, clipKiB      float64
 	wheelLines         float64
-	errText            string                // the home page's own error: a bad address, an import
+	errText            string                // the home page's own error: a bad address
 	thumbs             map[string]*ui.Bitmap // by server, nil for none
 	pendingToasts      []pendingToast
 
@@ -226,6 +235,10 @@ type app struct {
 	nextTab  int  // the last tab's id
 	closeAsk bool // "Close N sessions?" shows
 	closeOK  bool // the user said yes: the window closes
+	// The question whether to stop file transfers and disconnect.
+	stopAsk   bool
+	stopTab   *tab // the tab to close, nil for the window
+	stopCount int
 
 	// The session view.
 	pill      pillDrag
@@ -250,6 +263,17 @@ type app struct {
 	credUser string
 	credPass string // empty keeps the stored password
 	credHas  bool   // a password is stored for credFor
+	credErr  string // why the store refused the password
+
+	// removed are the computers removed from Home whose picture and
+	// passwords are still kept: true once the time to Undo is over.
+	removed map[string]bool
+
+	// The question before Remember password goes off: how many computers
+	// lose their passwords, and what goes on once the user says yes.
+	forgetAsk   bool
+	forgetCount int
+	forgetYes   func()
 
 	// Platform hooks; nil in tests but post.
 	// confirmStart tells the updater that this version started well; set
@@ -283,7 +307,8 @@ type app struct {
 	exportFile              func()
 	importRDP               func()
 	exportRDP               func(server string)
-	setLocale               func(tag string) // "" follows the system
+	showFile                func(path string) // shows a file in the system's file manager
+	setLocale               func(tag string)  // "" follows the system
 
 	perf *perfTest // -perftest, else nil
 	hd   *hiddenDesktopCtrl
@@ -291,7 +316,14 @@ type app struct {
 	bg   *macBackground // macOS only, else nil
 
 	touch                                        touchState
-	screenRect, pillRect, hpBannerRect, chipRect ui.Rect // of the last frame, in window DIPs, for touch
+	screenRect, pillRect, hpBannerRect, chipRect ui.Rect    // of the last frame, in window DIPs, for touch
+	toastRects                                   []*ui.Rect // the toasts' that show
+
+	// Kept while other views show.
+	tabsRoom     float32         // the tab strip's width
+	tabsScroll   *ui.ScrollState // where the tab strip was left
+	homeScroll   *ui.ScrollState // where the home page was left
+	fromSettings bool            // the home page gives its Settings button the focus
 }
 
 // setThemeSource applies the saved appearance: system, light or dark.
@@ -310,9 +342,10 @@ func newApp(dir string) *app {
 	a := &app{
 		dir: dir, known: &viewer.KnownHosts{Path: filepath.Join(dir, "known_hosts.json")},
 		log: slog.New(slog.DiscardHandler), focused: true,
-		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{},
+		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{}, removed: map[string]bool{},
 		wheelNow: time.Now, proto: viewer.SchemeVNC, auth: viewer.AuthAuto,
 		secrets: mygo.Secrets, rev: ui.NewSignal(0), frameRev: ui.NewSignal(0),
+		tabsScroll: ui.NewScrollState(), homeScroll: ui.NewScrollState(),
 	}
 	a.initTouch()
 	cfg, err := viewer.LoadConfig(filepath.Join(dir, "config.json"))
@@ -330,8 +363,8 @@ func newApp(dir string) *app {
 			a.proto = t.Scheme // the dialog opens on the protocol last saved
 		}
 	}
-	a.hd = newHiddenDesktopCtrl(runtime.GOOS == "windows", a.cfg.HiddenDesktopPort)
-	a.mh = newMacHostCtrl(runtime.GOOS == "darwin", a.cfg.MacHostPort)
+	a.hd = newHiddenDesktopCtrl(runtime.GOOS == "windows", &a.cfg.HiddenDesktopPort)
+	a.mh = newMacHostCtrl(runtime.GOOS == "darwin", &a.cfg.MacHostPort)
 	a.mh.adaptiveFPS = a.cfg.EffectiveMacHostAdaptiveFPS()
 	a.mh.curtain = a.cfg.EffectiveMacHostCurtain()
 	a.settingsSnap = cfgSnapshot(a.cfg)
@@ -415,6 +448,16 @@ func (a *app) notify(msg string) {
 	a.refresh()
 }
 
+// notifyError queues a toast that says what failed: it stays longer than
+// notify's, looks like an error and is read out at once.
+func (a *app) notifyError(msg string) {
+	if msg == "" {
+		return
+	}
+	a.pendingToasts = append(a.pendingToasts, pendingToast{msg: msg, failed: true})
+	a.refresh()
+}
+
 // notifyAction queues a non-blocking toast with an action button.
 func (a *app) notifyAction(msg, action string, onAct func()) {
 	if msg == "" {
@@ -422,6 +465,71 @@ func (a *app) notifyAction(msg, action string, onAct func()) {
 	}
 	a.pendingToasts = append(a.pendingToasts, pendingToast{msg: msg, action: action, onAct: onAct})
 	a.refresh()
+}
+
+// importTiger takes the settings and the computer of a .tigervnc file.
+func (a *app) importTiger(path string) {
+	p := tigerParams(&a.cfg)
+	server, err := a.loadTiger(p, path)
+	if err != nil {
+		a.importError(err)
+		return
+	}
+	a.applyParams(p)
+	if server != "" {
+		a.cfg.AddServer(server)
+		a.server = server
+		a.credRows = nil
+	}
+	a.saveConfig()
+	if a.settingsOpen {
+		a.openSettings() // its controls keep values of their own
+	}
+	a.imported(filepath.Base(path), server)
+}
+
+// imported says that a file was read, and offers to connect to the
+// computer in it.
+func (a *app) imported(name, server string) {
+	if server == "" {
+		a.notify(locales.ImportedFile(name))
+		return
+	}
+	a.notifyAction(locales.ImportedFile(name), locales.Connect(), func() {
+		if a.settingsOpen {
+			a.closeSettings()
+		}
+		a.server = server
+		a.connect()
+	})
+}
+
+// importError says why a file was not imported, nil for a dialog the user
+// canceled: in the Add computer dialog while it is open, else in a toast.
+func (a *app) importError(err error) {
+	if err == nil {
+		return
+	}
+	msg := locales.ImportFailed(err.Error())
+	if !a.addOpen {
+		a.notifyError(msg)
+		return
+	}
+	if a.errText == a.addErr {
+		a.errText = "" // the refused address msg takes the place of
+	}
+	a.addErr, a.addErrFile = msg, true
+	a.svc.Announce(msg)
+}
+
+// exported says how writing path went; "" is a dialog the user canceled.
+func (a *app) exported(path string, err error) {
+	switch {
+	case err != nil:
+		a.notifyError(locales.ExportFailed(err.Error()))
+	case path != "":
+		a.notify(locales.ExportedFile(filepath.Base(path)))
+	}
 }
 
 // openSettingsFromSession opens Settings while keeping active sessions alive.
@@ -446,6 +554,29 @@ func (a *app) requestClipboard() {
 	if t := a.active; t != nil && t.sess != nil && !a.cfg.ViewOnly && a.cfg.AcceptClipboard {
 		t.sess.RequestClipboard()
 	}
+}
+
+// fetchClipboard is requestClipboard for the user who asked for it, who
+// hears whether anything came.
+func (a *app) fetchClipboard(c *ui.Context, t *tab) {
+	t.clipAsked = true
+	a.requestClipboard()
+	c.After(time.Second, a.on(func() {
+		if t.clipAsked {
+			t.clipAsked = false
+			a.notify(locales.ClipboardNothingNew())
+		}
+	}))
+}
+
+// remoteHome is the folder the download form starts in.
+func (a *app) remoteHome(t *tab) string { return "/Users/" + a.tabUser(t) + "/" }
+
+// downloadNamed reports whether the download form names something to
+// download: not nothing, nor the whole home folder it starts with.
+func (a *app) downloadNamed(t *tab) bool {
+	p := strings.TrimRight(strings.TrimSpace(t.dlPath), "/")
+	return p != "" && p != strings.TrimRight(a.remoteHome(t), "/")
 }
 
 // tabUser returns t's authenticated username, falling back to a.user.
@@ -479,11 +610,11 @@ func (a *app) dropFiles(paths []string) {
 		return
 	}
 	if !t.sess.FileCopyAvailable() {
-		a.notify(locales.TransferUnavailable())
+		a.notifyError(locales.TransferUnavailable())
 		return
 	}
 	if a.cfg.ViewOnly {
-		a.notify(locales.TransferBlockedViewOnly())
+		a.notifyError(locales.TransferBlockedViewOnly())
 		return
 	}
 	a.sendFiles(t, paths)
@@ -503,11 +634,11 @@ func (a *app) startDownload(t *tab) {
 		return
 	}
 	if !t.sess.FileCopyAvailable() {
-		a.notify(locales.TransferUnavailable())
+		a.notifyError(locales.TransferUnavailable())
 		return
 	}
 	if a.cfg.ViewOnly {
-		a.notify(locales.TransferBlockedViewOnly())
+		a.notifyError(locales.TransferBlockedViewOnly())
 		return
 	}
 	home, err := os.UserHomeDir()
@@ -744,8 +875,10 @@ func main() {
 					t.sess.Close()
 				}
 			}
+			a.sweepRemoved(true)
 		})
 		a.setLocale = mygo.App.SetLocale
+		a.showFile = mygo.Shell.ShowItemInFolder
 		mygo.App.OnLocaleChanged(func(string) {
 			for _, t := range a.tabs {
 				t.title = "" // said again in the new language
@@ -776,22 +909,10 @@ func main() {
 			go func() {
 				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: locales.ImportTigerTitle(), Filters: filters})
 				if err != nil || len(paths) == 0 {
+					a.post(func() { a.importError(err) })
 					return
 				}
-				a.post(func() {
-					p := tigerParams(&a.cfg)
-					server, err := a.loadTiger(p, paths[0])
-					if err != nil {
-						a.errText = err.Error()
-						return
-					}
-					a.applyParams(p)
-					if server != "" {
-						a.cfg.AddServer(server)
-						a.server = server
-					}
-					a.saveConfig()
-				})
+				a.post(func() { a.importTiger(paths[0]) })
 			}()
 		}
 		a.exportFile = func() {
@@ -799,18 +920,14 @@ func main() {
 			go func() {
 				path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: locales.ExportTigerTitle(),
 					DefaultPath: "MyVNC.tigervnc", Filters: filters})
-				if err != nil || path == "" {
-					return
-				}
 				a.post(func() {
-					var b strings.Builder
-					err := tigerParams(&a.cfg).Save(&b, server)
-					if err == nil {
-						err = os.WriteFile(path, []byte(b.String()), 0o600)
+					if err == nil && path != "" {
+						var b strings.Builder
+						if err = tigerParams(&a.cfg).Save(&b, server); err == nil {
+							err = os.WriteFile(path, []byte(b.String()), 0o600)
+						}
 					}
-					if err != nil {
-						a.errText = err.Error()
-					}
+					a.exported(path, err)
 				})
 			}()
 		}
@@ -819,16 +936,17 @@ func main() {
 			go func() {
 				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: locales.ImportRDPTitle(), Filters: rdpFilters})
 				if err != nil || len(paths) == 0 {
+					a.post(func() { a.importError(err) })
 					return
 				}
 				data, err := os.ReadFile(paths[0])
 				if err != nil {
-					a.post(func() { a.errText = err.Error() })
+					a.post(func() { a.importError(err) })
 					return
 				}
 				parsed, err := viewer.ParseRDPFile(data)
 				if err != nil {
-					a.post(func() { a.errText = err.Error() })
+					a.post(func() { a.importError(err) })
 					return
 				}
 				name := filepath.Base(paths[0])
@@ -838,6 +956,7 @@ func main() {
 					a.errText = ""
 					a.addOpen = false
 					a.saveConfig()
+					a.imported(name, server)
 				})
 			}()
 		}
@@ -845,19 +964,17 @@ func main() {
 			comp := a.cfg.Computers[server]
 			content, err := viewer.FormatRDPFile(server, comp)
 			if err != nil {
-				a.errText = err.Error()
+				a.exported("", err)
 				return
 			}
 			defName := viewer.RDPDefaultFilename(server, comp)
 			go func() {
 				path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: locales.ExportRDPTitle(),
 					DefaultPath: defName, Filters: rdpFilters})
-				if err != nil || path == "" {
-					return
+				if err == nil && path != "" {
+					err = os.WriteFile(path, []byte(content), 0o600)
 				}
-				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-					a.post(func() { a.errText = err.Error() })
-				}
+				a.post(func() { a.exported(path, err) })
 			}()
 		}
 		wireKeyboard(a, win)

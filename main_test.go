@@ -374,7 +374,7 @@ func TestConnectError(t *testing.T) {
 	a.until("the error again", func() bool { return tb.errText != "" && !tb.connecting })
 	a.server = "[::1"
 	a.connect()
-	if a.errText != "unmatched [ in hostname" {
+	if a.errText != "An IPv6 address needs both brackets, as in [::1]." {
 		t.Errorf("error %q", a.errText)
 	}
 }
@@ -820,7 +820,7 @@ func TestAddComputerRefusesBadAddress(t *testing.T) {
 	if !a.addOpen {
 		t.Error("the form closed on a bad address")
 	}
-	if !strings.Contains(a.errText, "unsupported scheme") || !a.tt.HasText(a.errText) {
+	if !strings.Contains(a.errText, "Start the address with vnc://") || !a.tt.HasText(a.errText) {
 		t.Errorf("error %q, texts %q", a.errText, a.tt.Texts())
 	}
 	if a.tab().sess != nil || a.tab().connecting || slices.Contains(a.cfg.Servers, "ssh://192.0.2.10") {
@@ -871,7 +871,7 @@ func TestAddComputerProtocol(t *testing.T) {
 	if err := a.tt.Click("Connect"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.addOpen || !strings.Contains(a.errText, "invalid host") {
+	if !a.addOpen || !strings.Contains(a.errText, "not a valid host name") {
 		t.Errorf("open %v, error %q", a.addOpen, a.errText)
 	}
 }
@@ -1134,6 +1134,101 @@ func TestAuthPromptShowsServerContext(t *testing.T) {
 	a.until("auth canceled", func() bool { return !a.tab().connecting && !a.tab().authOpen })
 }
 
+// A toast takes the pointer over all of it: a click on its text does not
+// reach the card under it, and the pointer resting there keeps it.
+func TestToastTakesThePointer(t *testing.T) {
+	a := newTestApp(t)
+	// Enough computers for a card to be under the toast.
+	for i := range 9 {
+		a.cfg.AddServer(fmt.Sprintf("192.0.2.%d", i+1))
+	}
+	a.tt.Frame()
+	a.removeServerWithUndo("192.0.2.1")
+	a.tt.Advance(time.Second)
+	r, ok := a.tt.Find("Removed 192.0.2.1")
+	if !ok {
+		t.Fatalf("no toast: %q", a.tt.Texts())
+	}
+	a.tt.ClickAt(ui.Point{X: r.X + 20, Y: r.Y + 6}) // over a card
+	if len(a.tabs) != 0 {
+		t.Fatalf("a click on the toast's text opened %q", a.active.target)
+	}
+	a.tt.Advance(10 * time.Second)
+	if !a.tt.HasText("Undo") {
+		t.Error("the toast went with the pointer on its text")
+	}
+	a.tt.MoveTo(ui.Point{X: 2, Y: 300})
+	a.tt.Advance(10 * time.Second)
+	if a.tt.HasText("Undo") {
+		t.Error("the toast stayed after the pointer left it")
+	}
+}
+
+// What failed stays longer than what went well, and is read out at once.
+func TestErrorToast(t *testing.T) {
+	a := newTestApp(t)
+	a.notify("Copied")
+	a.notifyError("It failed")
+	a.tt.Frame()
+	if _, ok := a.tt.AccessByRole(ui.RoleStatus, "Copied"); !ok {
+		t.Error("the message is not a status")
+	}
+	if _, ok := a.tt.AccessByRole(ui.RoleAlert, "It failed"); !ok {
+		t.Error("the error is not an alert")
+	}
+	a.tt.Advance(8 * time.Second)
+	if a.tt.HasText("Copied") || !a.tt.HasText("It failed") {
+		t.Errorf("after 8 s: %q", a.tt.Texts())
+	}
+	a.tt.Advance(4 * time.Second)
+	if a.tt.HasText("It failed") {
+		t.Error("the error stays")
+	}
+}
+
+// The app's own texts grow with the desktop's text size, as the stock
+// widgets' do, and the dialogs keep their buttons within the window.
+func TestTextScale(t *testing.T) {
+	a := newTestApp(t)
+	height := func(text string) float32 {
+		t.Helper()
+		r, ok := a.tt.Find(text)
+		if !ok {
+			t.Fatalf("no %q in %q", text, a.tt.Texts())
+		}
+		return r.H
+	}
+	a.tt.Click("Settings")
+	const hint = "Dynamic resolution manages scaling automatically."
+	a.tt.Resize(1600, 900)
+	was, item := height(hint), height("Clipboard")
+	a.tt.SetPreferences(ui.Preferences{TextScale: 2.25})
+	a.tt.Frame()
+	if h := height(hint); h < 2*was {
+		t.Errorf("the hint is %v high at 225%% text, %v at 100%%", h, was)
+	}
+	if h := height("Clipboard"); h <= item {
+		t.Errorf("the sidebar's item stays %v high", h)
+	}
+	a.tt.Click("Back")
+	for _, scale := range []float32{1, 1.5, 2.25} {
+		a.tt.SetPreferences(ui.Preferences{TextScale: scale})
+		a.tt.Resize(420, 480) // the least the window can be
+		a.openAddDialog()
+		a.tt.Frame()
+		a.tt.Advance(time.Second)
+		if err := a.tt.Click("Cancel"); err != nil {
+			t.Errorf("at %v× text: %v", scale, err)
+		}
+		if a.addOpen {
+			t.Errorf("at %v× text: Cancel is out of reach", scale)
+			a.addOpen = false
+		}
+		a.tt.Frame()
+		a.tt.Advance(time.Second)
+	}
+}
+
 func TestTransferBlockedToasts(t *testing.T) {
 	server, _ := fakeServer(t, 1, 64, 32)
 	a := newTestApp(t)
@@ -1143,8 +1238,8 @@ func TestTransferBlockedToasts(t *testing.T) {
 	// Non-ARD server: dropping files shows non-blocking toast instead of failing silently.
 	a.dropFiles([]string{"/tmp/report.pdf"})
 	a.tt.Frame()
-	if !a.tt.HasText("This computer does not support file transfers.") {
-		t.Fatalf("missing transfer unavailable toast: %q", a.tt.Texts())
+	if _, ok := a.tt.AccessByRole(ui.RoleAlert, "This computer does not support file transfers."); !ok {
+		t.Fatalf("missing transfer unavailable error toast: %q", a.tt.Texts())
 	}
 
 	// Download on non-ARD server also notifies instead of failing silently.

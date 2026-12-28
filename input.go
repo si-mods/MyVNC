@@ -89,6 +89,9 @@ func (a *app) pointer(t *tab, ev ptrEvent) bool {
 		return false
 	}
 	t.ptrX, t.ptrY = ev.X, ev.Y
+	if t.swallow(ev) {
+		return true
+	}
 	if a.cfg.ViewOnly {
 		return false
 	}
@@ -154,6 +157,31 @@ func (a *app) pointer(t *tab, ev ptrEvent) bool {
 	a.flushAltGr()
 	a.sendPointer(t, x, y, t.buttons)
 	return true
+}
+
+// swallow reports whether ev belongs to the press that closed the session
+// panel, which is not for the remote computer: that press, the moves and
+// the wheel while it is held, and its release. Dropping only some of them
+// would leave a button held down there.
+func (t *tab) swallow(ev ptrEvent) bool {
+	if (ev.Kind == ptrDown || ev.Kind == ptrUp) && (ev.Button < 0 || ev.Button >= len(pointerMask)) {
+		return t.swallowed != 0
+	}
+	switch ev.Kind {
+	case ptrDown:
+		bit := pointerMask[ev.Button]
+		if !t.menuShut && t.swallowed&^bit == 0 {
+			t.swallowed = 0 // a new press; the release of the last one was lost if any
+			return false
+		}
+		t.swallowed |= bit
+		return true
+	case ptrUp:
+		took := t.swallowed&pointerMask[ev.Button] != 0
+		t.swallowed = 0 // MyGo tells of the first release only, of buttons held together
+		return took
+	}
+	return t.swallowed != 0
 }
 
 // keyInput passes a key or text that reaches the screen to the session,
@@ -361,7 +389,7 @@ func (a *app) flushAltGr() {
 // the active tab's, or the window's. A background tab's prompts wait.
 func (a *app) modal() bool {
 	t := a.active
-	return a.settingsOpen || a.closeAsk || a.editOpen || a.addOpen || a.credOpen || t != nil && (t.menuOpen || t.authOpen || t.keyOpen || t.warnOpen || t.certOpen || t.sessOpen || t.dlOpen || t.xfers.Asking() != nil)
+	return a.settingsOpen || a.closeAsk || a.stopAsk || a.editOpen || a.addOpen || a.credOpen || t != nil && (t.menuOpen || t.authOpen || t.keyOpen || t.warnOpen || t.certOpen || t.sessOpen || t.dlOpen || t.xfers.Asking() != nil)
 }
 
 // wantRemoteKeys reports whether the active remote session (non-RDP,

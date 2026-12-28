@@ -31,6 +31,7 @@ type tab struct {
 
 	// Connecting.
 	connecting bool
+	since      time.Time // when the attempt began
 	cancel     context.CancelFunc
 	stage      int           // stageConnect, stageAuthenticate, or stageFirstFrame
 	step       func() string // what connecting does, said in the language shown
@@ -60,7 +61,11 @@ type tab struct {
 	wheelLast       time.Time
 	wheelAccel      float32 // 1-3, from how fast the wheel repeats
 	menuOpen        bool
-	ungrabbed       bool // the user released the grab with the shortcut keys
+	toXfers         bool   // the session panel opens at its transfers
+	menuShut        bool   // the session panel closed in this very event
+	swallowed       uint16 // the buttons whose press closed the panel (swallow)
+	clipAsked       bool   // the user asked for the server's clipboard and waits for it
+	ungrabbed       bool   // the user released the grab with the shortcut keys
 	srvLED          uint32
 	dyn             viewer.Resizer
 	openSize        image.Point // virtual display pixel size requested on connect
@@ -87,6 +92,7 @@ type tab struct {
 	rdpLocal                   bool // this PC scales the picture; see localDesktop
 	rdpZoomed                  bool // the control zooms the picture for rdpLocal
 	rdpAside                   bool // hidden while a window dialog shows
+	rdpUp                      bool // the login completed: the session ran
 
 	// Prompts of the connection goroutine.
 	authPairing        bool // the prompt asks for a pairing code, not a password
@@ -94,6 +100,7 @@ type tab struct {
 	authUserNeeded     bool // the negotiated type authenticates an account
 	authUser, authPass string
 	authMsg            string // why the account name is wanted, if it is
+	authRejected       bool   // the server did not accept the last sign-in
 	authReply          chan creds
 	keyOpen            bool
 	keyMsg             string
@@ -112,8 +119,9 @@ type tab struct {
 	dlOpen      bool
 	dlPath      string
 	xfers       *viewer.Transfers
-	conflictAll bool // the name-clash dialog's "apply to all"
-	conflictOn  bool // the dialog shows; Escape clears it
+	ended       *viewer.Transfer // ended a moment ago, or failed unseen: the chip says so
+	conflictAll bool             // the name-clash dialog's "apply to all"
+	conflictOn  bool             // the dialog shows
 }
 
 // newTab adds a tab and makes it the active one.
@@ -122,6 +130,7 @@ func (a *app) newTab() *tab {
 	t := &tab{id: a.nextTab, step: locales.StepConnecting, srvLED: keymap.LEDUnknown}
 	t.xfers = viewer.NewTransfers(func(f func()) { a.post(f) })
 	t.xfers.Log = a.log
+	t.xfers.OnEnd = func(j *viewer.Transfer) { a.transferEnded(t, j) }
 	a.tabs = append(a.tabs, t)
 	a.activate(t)
 	return t
@@ -140,6 +149,12 @@ func (t *tab) waiting() bool {
 // reconnect.
 func (t *tab) failed() bool {
 	return !t.connecting && t.sess == nil && t.rdp == nil && !t.rc.active
+}
+
+// signInAs has a failed tab sign in anew as user, with nothing kept from
+// its last try: the user changed the computer's credentials.
+func (t *tab) signInAs(user string) {
+	t.user, t.pass, t.compToken, t.authRejected = user, "", "", false
 }
 
 // live reports whether t holds a session or is getting one.
@@ -192,9 +207,9 @@ func (a *app) activate(t *tab) {
 	if a.win != nil {
 		a.win.SetTitle(title)
 	}
-	// Full screen is the window's: it stays between sessions and ends on a
-	// tab without one.
-	full := t != nil && t.sess != nil && a.cfg.FullScreen
+	// Full screen is the window's: it stays between sessions, and while one
+	// reconnects, and ends on a tab without one.
+	full := t != nil && (t.sess != nil || t.rc.active) && a.cfg.FullScreen
 	if a.win == nil || a.win.IsFullScreen() != full {
 		a.fullScreen(full)
 	}
@@ -221,7 +236,7 @@ func (a *app) leave(t *tab) {
 		x, y := a.toFramebuffer(t, a.screenRect, t.ptrX, t.ptrY)
 		a.sendPointer(t, x, y, 0)
 	}
-	t.buttons, t.ptrMove, t.wheelPend, t.scrollAcc = 0, false, nil, [2]float32{}
+	t.buttons, t.swallowed, t.ptrMove, t.wheelPend, t.scrollAcc = 0, 0, false, nil, [2]float32{}
 	a.saveThumbnail(t.server, s.Snapshot())
 	s.SetBackground(true)
 	s.SetMuted(true)
@@ -248,6 +263,32 @@ func (a *app) liveTabs() int {
 	return n
 }
 
+// askCloseTab closes t for the user, who is asked first when that stops
+// file transfers.
+func (a *app) askCloseTab(t *tab) {
+	if t == nil {
+		return
+	}
+	n := t.xfers.Underway()
+	if n == 0 {
+		a.closeTab(t)
+		return
+	}
+	t.menuOpen = false
+	a.stopAsk, a.stopTab, a.stopCount = true, t, n
+	a.syncKeyboardCapture()
+}
+
+// transfersUnderway counts the file transfers of all tabs under way or
+// waiting to start.
+func (a *app) transfersUnderway() int {
+	n := 0
+	for _, t := range a.tabs {
+		n += t.xfers.Underway()
+	}
+	return n
+}
+
 // closeTab ends t's connection, as Disconnect does, and removes it. When
 // t was shown, the tab to its right is shown, else the one to its left,
 // else the home tab.
@@ -270,6 +311,10 @@ func (a *app) closeTab(t *tab) {
 		return
 	}
 	a.tabs = slices.Delete(a.tabs, i, i+1)
+	a.sweepRemoved(false) // t may have been the last to need a password
+	if a.stopTab == t {
+		a.stopAsk, a.stopTab = false, nil // it ended by itself
+	}
 	if a.active == t {
 		var next *tab
 		switch {

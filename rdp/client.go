@@ -323,7 +323,7 @@ func (c *Client) negotiateAndAuth(
 		if opt.VerifyCertificate != nil {
 			verr := verifyCertChain(state.PeerCertificates, c.cfg.host)
 			if err := opt.VerifyCertificate(state.PeerCertificates, verr); err != nil {
-				return fmt.Errorf("%w: %v", ErrCertificateRejected, err)
+				return fmt.Errorf("%w: %w", ErrCertificateRejected, err)
 			}
 		}
 		c.setConn(tlsConn)

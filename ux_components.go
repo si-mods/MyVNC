@@ -19,6 +19,8 @@ type noticeAction struct {
 	Label   string
 	Primary bool
 	OnClick func()
+	// Disabled turns the button off while it is true, nil for never.
+	Disabled func() bool
 }
 
 // colorsTo animates an element's colors, and its shadows with shadows,
@@ -34,36 +36,43 @@ func unset[V ui.StringValue](v V) bool {
 	return ok && str == ""
 }
 
-// settingsSummaryCard draws a compact header summary card for Settings pages
-// or the Session popover, showing an icon medallion, title, concise status
-// detail, and an optional live status indicator dot.
+// settingsSummaryCard draws a compact header summary card for Settings pages,
+// showing an icon medallion, title, concise status detail, and an optional
+// live status indicator dot. The icon keeps its own color, as in the
+// settings' sidebar.
 func settingsSummaryCard[T, D ui.StringValue](iconName string, title T, detail D, live bool) ui.Element {
-	k := colorsOf()
-	accent := toneOf(toneAccent)
-	tileBg, tileBorder, tileFg := k.hover, k.panelBorder, k.textMuted
+	var dot func() s.Color
 	if live {
-		tileBg, tileBorder, tileFg = accent.bg, accent.border, accent.fg
+		dot = func() s.Color { return colorsOf().ok }
 	}
+	return summaryCard(func() {
+		if iconName != "" {
+			contentIcon(iconName, 18, nil)
+		}
+	}, title, detail, dot)
+}
+
+// summaryCard is settingsSummaryCard with the medallion's icon as medal
+// draws it and the dot in the color of dot, nil for no dot.
+func summaryCard[T, D ui.StringValue](medal func(), title T, detail D, dot func() s.Color) ui.Element {
+	k := colorsOf()
 	el := card(ui.Row().Style(s.Gap(12), s.Padding(12, 14), s.Align(s.Center)), k).Style(colorsTo(160, true))
 	el.Children(func() {
 		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-			s.Background(tileBg), s.BorderWidth(1), s.BorderColor(tileBorder), colorsTo(150, false)).
-			Children(func() {
-				if iconName != "" {
-					ui.Icon(icon(iconName)).Style(s.Width(17), s.Height(17), s.TextColor(tileFg))
-				}
-			})
+			s.Background(k.hover), s.BorderWidth(1), s.BorderColor(k.panelBorder)).
+			Children(medal)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Row().Style(s.Gap(7), s.Align(s.Center), s.MinWidth(0)).Children(func() {
-				ui.Text(title).Style(s.FontSize(14), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
-				if live {
-					ui.Box().Style(s.Width(12), s.Height(12), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(k.ok.Alpha(0.20))).Children(func() {
-						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(k.ok))
+				ui.Text(title).Style(s.FontSize(scaled(14)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
+				if dot != nil {
+					ui.Box().Style(s.Width(12), s.Height(12), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+						s.Background(func() s.Color { return dot().Alpha(0.20) })).Children(func() {
+						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dot))
 					})
 				}
 			})
 			if !unset(detail) {
-				ui.Text(detail).Style(s.FontSize(12.5), s.TextColor(k.textMuted))
+				ui.Text(detail).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted))
 			}
 		})
 	})
@@ -82,14 +91,14 @@ func emptyStateCard[T ui.StringValue](iconName string, title T, subtitle, action
 			ui.Box().Style(s.Width(52), s.Height(52), s.Radius(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 				s.Background(accent.bg), s.BorderWidth(1), s.BorderColor(accent.border)).
 				Children(func() {
-					ui.Icon(icon(iconName)).Style(s.Width(24), s.Height(24), s.TextColor(accent.fg))
+					contentIcon(iconName, 24, nil)
 				})
 		}
 		if !unset(title) {
-			ui.Text(title).Style(s.FontSize(16), s.FontWeight(600), s.TextColor(k.text), s.TextAlign(s.Center))
+			ui.Text(title).Style(s.FontSize(scaled(16)), s.FontWeight(600), s.TextColor(k.text), s.TextAlign(s.Center))
 		}
 		if subtitle != "" {
-			ui.Text(subtitle).Style(s.FontSize(13), s.TextColor(k.textMuted), s.TextAlign(s.Center), s.MaxWidth(320))
+			ui.Text(subtitle).Style(s.FontSize(scaled(13)), s.TextColor(k.textMuted), s.TextAlign(s.Center), s.MaxWidth(320))
 		}
 		if actionLabel != "" {
 			b := ui.PrimaryButton(actionLabel).Style(s.Margin(6, 0, 0, 0))
@@ -134,11 +143,11 @@ func stepProgress(steps []string, active func() int) ui.Element {
 						ui.Show(func() bool { return state() == stepDone }, func() {
 							ui.Icon(icon("check")).Style(s.Width(12), s.Height(12), s.TextColor(good.fg))
 						}, func() {
-							ui.Text(strconv.Itoa(i+1)).Style(s.FontSize(11), s.FontWeight(600), s.TextColor(k.textFaint), s.SingleLine(true),
+							ui.Text(strconv.Itoa(i+1)).Style(s.FontSize(scaled(11)), s.FontWeight(600), s.TextColor(k.textFaint), s.SingleLine(true),
 								s.When(func() bool { return state() == stepActive }, s.TextColor(accent.fg)))
 						})
 					})
-				ui.Text(step).Style(s.FontSize(11.5), s.FontWeight(400), s.TextColor(k.textFaint), s.SingleLine(true),
+				ui.Text(step).Style(s.FontSize(scaled(11.5)), s.FontWeight(400), s.TextColor(k.textFaint), s.SingleLine(true),
 					s.When(func() bool { return state() == stepDone }, s.FontWeight(500), s.TextColor(k.textMuted)),
 					s.When(func() bool { return state() == stepActive }, s.FontWeight(600), s.TextColor(k.text)))
 			})
@@ -179,17 +188,17 @@ func calmNoticeCard[T, D ui.StringValue](tone badgeTone, iconName string, title 
 				s.Background(t.bg), s.BorderWidth(1), s.BorderColor(t.border)).
 				Children(func() {
 					if iconName != "" {
-						ui.Icon(icon(iconName)).Style(s.Width(15), s.Height(15), s.TextColor(t.fg))
+						toneIcon(iconName, 16, tone)
 					} else {
 						ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(t.dot))
 					}
 				})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 				if !unset(title) {
-					ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(k.text))
+					ui.Text(title).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text))
 				}
 				if !unset(detail) {
-					ui.Text(detail).Style(s.FontSize(12.5), s.TextColor(k.textMuted))
+					ui.Text(detail).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted))
 				}
 			})
 		})
@@ -214,6 +223,9 @@ func calmNoticeCard[T, D ui.StringValue](tone badgeTone, iconName string, title 
 					}
 					if act.OnClick != nil {
 						btn.OnClick(act.OnClick)
+					}
+					if act.Disabled != nil {
+						btn.Disabled(act.Disabled)
 					}
 				}
 			})

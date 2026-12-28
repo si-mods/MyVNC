@@ -35,16 +35,24 @@
   "localScaleHint": "For servers that ignore the scale, such as xrdp.",
   "followThisPC": "Follow this PC",
   "appliesNextConnection": "Changes apply at the next connection.",
-  "badSize": "Width and height must be from 200 to 8192, and the width must be even.",
+  "badSize": "Use 200 to 8192 for both, and an even width.",
+  "sizeHint": "From 200 to 8192. The width must be even.",
   "computerAlreadyExists": "A computer with this address already exists.",
   "neverConnected": "Never connected",
   "lastConnected": "Last connected {when, date, medium} {when, time, short}",
   "@lastConnected": {
-    "description": "Under a computer's card.",
+    "description": "The tooltip of lastConnectedAt.",
+    "placeholders": { "when": { "type": "DateTime" } }
+  },
+  "lastConnectedAt": "{when, date, medium} {when, time, short}",
+  "@lastConnectedAt": {
+    "description": "On a computer's card, where there is little room: when it last connected.",
     "placeholders": { "when": { "type": "DateTime" } }
   },
   "server": "Server",
   "serverPlaceholder": "IP or host name",
+  "serverHint": "Add the port if it is not the default, as in pc.local:5901.",
+  "@serverHint": { "description": "Under the Server field of the Add computer and Edit dialogs." },
   "protocol": "Protocol",
   "@protocol": { "description": "The Add computer form's row that chooses VNC, Apple Remote Desktop or Remote Desktop." },
   "protocolVNC": "VNC",
@@ -63,6 +71,17 @@
   "usernamePlaceholder": "If the server asks for one",
   "password": "Password",
   "rememberPassword": "Remember password",
+  "rememberPasswordOffHint": "Turning this off deletes the passwords saved on this computer.",
+  "@rememberPasswordOffHint": { "description": "Settings, Credentials: hint under the Remember password switch." },
+  "forgetPasswordsTitle": "Forget saved passwords?",
+  "@forgetPasswordsTitle": { "description": "Title of the question asked before Remember password is turned off while passwords are saved." },
+  "forgetPasswordsMessage": "{count, plural, one {The saved password of 1 computer is deleted.} other {The saved passwords of # computers are deleted.}} This cannot be undone.",
+  "@forgetPasswordsMessage": {
+    "description": "Message of the question asked before Remember password is turned off.",
+    "placeholders": { "count": { "type": "int", "example": "3" } }
+  },
+  "forgetPasswords": "Forget Passwords",
+  "@forgetPasswords": { "description": "Button that turns Remember password off and deletes every saved password." },
   "credentials": "Credentials",
   "credentialsHelp": "One account per computer, kept in the system credential store. Passwords are saved only while Remember password is on.",
   "credentialTitle": "Credentials for {server}",
@@ -75,9 +94,38 @@
   "noSavedPassword": "No saved password",
   "edit": "Edit",
   "forget": "Forget",
+  "editCredentialsFor": "Edit credentials for {server}",
+  "@editCredentialsFor": {
+    "description": "Accessible name of the Edit button of a computer on the Credentials page.",
+    "placeholders": { "server": { "type": "String", "example": "macmini.local" } }
+  },
+  "forgetCredentialsFor": "Forget credentials for {server}",
+  "@forgetCredentialsFor": {
+    "description": "Accessible name of the Forget button of a computer on the Credentials page.",
+    "placeholders": { "server": { "type": "String", "example": "macmini.local" } }
+  },
+  "forgotCredentials": "Forgot the credentials for {server}",
+  "@forgotCredentials": {
+    "description": "Toast after the Forget button on the Credentials page; its action is undo.",
+    "placeholders": { "server": { "type": "String", "example": "macmini.local" } }
+  },
+  "restoredCredentials": "Restored the credentials for {server}",
+  "@restoredCredentials": {
+    "description": "Toast after undoing Forget on the Credentials page.",
+    "placeholders": { "server": { "type": "String", "example": "macmini.local" } }
+  },
   "save": "Save",
   "keepPassword": "Leave empty to keep the saved password",
+  "passwordNotKept": "Turn on Remember password to save one",
+  "@passwordNotKept": { "description": "Hint under a password field that is off, as passwords are not saved." },
+  "credentialNotSaved": "Could not save the password: {err}",
+  "@credentialNotSaved": {
+    "description": "Credentials dialog: the system credential store refused the password.",
+    "placeholders": { "err": { "type": "String", "example": "access denied" } }
+  },
   "authNeedsAccount": "This server authenticates an account: enter the account name as well as its password.",
+  "authRejected": "The server did not accept that sign-in. Try again.",
+  "@authRejected": { "description": "In the sign-in prompt shown again after the server refused the account or the password." },
   "preferredEncoding": "Preferred encoding",
   "videoMode": "Video mode",
   "modeWebRTC": "ARD High Performance",
@@ -134,18 +182,26 @@
   "@mcpHelp": { "description": "Muted help under the MCP switch in Settings; warns what turning it on allows." },
   "fetchClipboard": "Copy the server's clipboard here",
   "@fetchClipboard": { "description": "Session menu button: fetches the clipboard text the server announced into the local clipboard." },
+  "clipboardCopied": "Clipboard copied",
+  "@clipboardCopied": { "description": "Toast after the user asked for the server's clipboard text and it came." },
+  "clipboardNothingNew": "Nothing new on the server's clipboard",
+  "@clipboardNothingNew": { "description": "Toast after the user asked for the server's clipboard text and none came." },
   "downloadFile": "Download a file…",
   "@downloadFile": { "description": "Session menu button: opens the remote-path form for an ARD file download." },
   "downloadTitle": "Download from the remote computer",
   "@downloadTitle": { "description": "Title of the form asking for a path on the Mac." },
   "remotePath": "Remote path",
   "@remotePath": { "description": "Text field label: absolute path of the file or folder to download." },
+  "downloadPathHint": "Type the file or folder name",
+  "@downloadPathHint": { "description": "Hint under the remote path while it names no file or folder yet." },
   "download": "Download",
   "downloadDone": "Saved {path}",
   "@downloadDone": {
     "description": "Transfer row state after a download finished.",
     "placeholders": { "path": { "type": "String", "example": "C:\\Users\\jdoe\\Downloads\\report.pdf" } }
   },
+  "showInFolder": "Show in folder",
+  "@showInFolder": { "description": "Button of a finished download: shows the file in the system's file manager." },
   "transfers": "Transfers",
   "@transfers": { "description": "Session panel heading over the list of file transfers." },
   "transferMore": "{name} and {n} more",
@@ -271,7 +327,7 @@
   "exportTiger": "Export .tigervnc…",
   "tigerVNC": "TigerVNC files",
   "@tigerVNC": { "description": "Settings page: reading and writing .tigervnc files." },
-  "tigerHelp": "A .tigervnc file holds a server address and video settings. Importing one applies its settings and connects; exporting writes the current ones. Either leaves the settings.",
+  "tigerHelp": "A .tigervnc file holds a server address and video settings. Importing one adds its computer and applies its settings; exporting writes the current ones.",
   "@tigerHelp": { "description": "Settings, TigerVNC files: what the page's two rows do." },
   "importTigerTitle": "Import .tigervnc",
   "exportTigerTitle": "Export .tigervnc",
@@ -279,13 +335,40 @@
   "exportRDP": "Export .rdp…",
   "importRDPTitle": "Import .rdp",
   "exportRDPTitle": "Export .rdp",
+  "importedFile": "Imported {name}",
+  "@importedFile": {
+    "description": "Toast after reading a .tigervnc or .rdp file; its action connects to the computer in it.",
+    "placeholders": { "name": { "type": "String", "example": "studio.tigervnc" } }
+  },
+  "exportedFile": "Exported {name}",
+  "@exportedFile": {
+    "description": "Toast after writing a .tigervnc or .rdp file.",
+    "placeholders": { "name": { "type": "String", "example": "studio.tigervnc" } }
+  },
+  "importFailed": "Could not import the file: {err}",
+  "@importFailed": {
+    "description": "Toast, or in the Add computer dialog: a .tigervnc or .rdp file could not be read.",
+    "placeholders": { "err": { "type": "String", "example": "open studio.tigervnc: access denied" } }
+  },
+  "exportFailed": "Could not export the file: {err}",
+  "@exportFailed": {
+    "description": "Toast: a .tigervnc or .rdp file could not be written.",
+    "placeholders": { "err": { "type": "String", "example": "open studio.tigervnc: access denied" } }
+  },
   "stepConnecting": "Connecting…",
   "stepAuthenticating": "Authenticating…",
   "stepWaitingApproval": "Waiting for approval…",
   "stepFirstFrame": "Waiting for the first frame…",
   "sessionMenu": "Session menu",
+  "remoteScreen": "Remote screen of {name}",
+  "@remoteScreen": {
+    "description": "Accessible name of the remote picture in a session.",
+    "placeholders": { "name": { "type": "String", "example": "macmini" } }
+  },
   "showStats": "Show statistics",
   "sendCtrlAltDel": "Send Ctrl+Alt+Del",
+  "turnOffViewOnly": "Turn off View only first",
+  "@turnOffViewOnly": { "description": "Tooltip of a session menu item that View only turns off." },
   "levelSecure": "Encrypted and authenticated",
   "levelEncrypted": "Encrypted only",
   "levelUnencrypted": "Unencrypted",
@@ -301,8 +384,6 @@
   "modeStandard": "Standard",
   "modeHighPerformance": "High Performance ({detail})",
   "@modeHighPerformance": { "placeholders": { "detail": { "type": "String", "example": "HEVC 4:4:4 1920×1080" } } },
-  "highPerformance": "High Performance (macOS)",
-  "@highPerformance": { "description": "Settings: ask a Mac for its HEVC/H.264 media stream; applies on (re)connect." },
   "retryHighPerformance": "Retry High Performance",
   "videoDecoding": "Video decoding",
   "@videoDecoding": { "description": "Settings: where High Performance and H.264 video is decoded; applies on (re)connect. Choices: Auto, videoDecodingHardware, videoDecodingSoftware." },
@@ -439,6 +520,12 @@
     "description": "A title bar tab's close button, for screen readers.",
     "placeholders": { "name": { "type": "String", "example": "mac-mini" } }
   },
+  "tabNeedsAnswer": "Needs your answer",
+  "@tabNeedsAnswer": { "description": "State of a tab whose connection waits for a password or another answer, in its tooltip." },
+  "tabFailed": "Connection failed",
+  "@tabFailed": { "description": "State of a tab whose connection failed or ended, in its tooltip." },
+  "tabReconnecting": "Reconnecting…",
+  "@tabReconnecting": { "description": "State of a tab that is getting a dropped connection back, in its tooltip." },
   "close": "Close",
   "@close": { "description": "A failed tab's button that removes the tab." },
   "retry": "Retry",
@@ -452,6 +539,20 @@
   "@closeSessionsMessage": { "description": "Message of the question when the window closes with several sessions open." },
   "closeSessions": "Close All",
   "@closeSessions": { "description": "The button that closes the window and its sessions." },
+  "closeSessionsTransfers": "{count, plural, one {It also stops # file transfer.} other {It also stops # file transfers.}}",
+  "@closeSessionsTransfers": {
+    "description": "Second sentence of the question when the window closes with several sessions open, while files transfer.",
+    "placeholders": { "count": { "type": "int", "example": "1" } }
+  },
+  "stopTransfersTitle": "{count, plural, one {Stop # file transfer and disconnect?} other {Stop # file transfers and disconnect?}}",
+  "@stopTransfersTitle": {
+    "description": "Title of the question when a session with file transfers under way is about to be closed.",
+    "placeholders": { "count": { "type": "int", "example": "1" } }
+  },
+  "keepConnected": "Keep connected",
+  "@keepConnected": { "description": "The button that keeps the session and its file transfers." },
+  "stopAndDisconnect": "Stop and disconnect",
+  "@stopAndDisconnect": { "description": "The button that stops the file transfers and closes the session." },
   "searchComputers": "Search computers…",
   "@searchComputers": { "description": "Home search field placeholder for filtering saved computers." },
   "noMatchingComputers": "No computers match “{query}”.",
@@ -479,6 +580,11 @@
   "@protocolBadgeCompanion": { "description": "Compact protocol badge for MDP (MyVNC Display Protocol) computers." },
   "moreActions": "More actions",
   "@moreActions": { "description": "Tooltip and accessible label for the card overflow button." },
+  "moreActionsFor": "More actions for {name}",
+  "@moreActionsFor": {
+    "description": "Accessible name of the overflow button on a computer's card.",
+    "placeholders": { "name": { "type": "String", "example": "macmini" } }
+  },
   "removedComputer": "Removed {name}",
   "@removedComputer": {
     "description": "Undo toast message after removing a saved computer.",
@@ -493,6 +599,10 @@
   },
   "errEmptyServer": "Enter a server address to connect.",
   "@errEmptyServer": { "description": "Inline validation error when trying to connect with an empty server field." },
+  "errBadHost": "This is not a valid host name or IP address.",
+  "errBadPort": "The port must be from 1 to 65535.",
+  "errBadBracket": "An IPv6 address needs both brackets, as in [::1].",
+  "errBadScheme": "Start the address with vnc://, ard://, rdp:// or mdp://, or with the host name.",
   "rememberPasswordHint": "Applies to all saved computers on this device.",
   "@rememberPasswordHint": { "description": "Helper note under the global Remember password toggle in the Add computer dialog." },
   "stepLabelConnect": "Connect",
@@ -503,6 +613,8 @@
   "@stepLabelFirstFrame": { "description": "Third step label in the connecting progress indicator." },
   "waitingFirstFrameNote": "Connected. Waiting for the remote computer to send its first screen frame.",
   "@waitingFirstFrameNote": { "description": "Calm helper note shown while waiting for the first frame." },
+  "connectingSlow": "This is taking longer than usual. Check that the computer is awake.",
+  "@connectingSlow": { "description": "Helper note after ten seconds without an answer from the computer." },
   "escToCancel": "Press Esc to cancel",
   "@escToCancel": { "description": "Muted keyboard hint on the connecting view." },
   "errTitleTimeout": "Connection timed out",
@@ -520,6 +632,15 @@
   "errTitleSecurity": "Security mismatch",
   "@errTitleSecurity": { "description": "Actionable error headline when TLS or security negotiation fails." },
   "errHintSecurity": "This server does not support the security level required by your settings. Review the server's encryption settings or adjust Connection in Settings.",
+  "errTitleIdentity": "This computer's identity has changed",
+  "@errTitleIdentity": { "description": "Failed connection: the host key or the certificate is not the one trusted before." },
+  "errHintIdentity": "Someone may be posing as this computer to read your password. Connect only if you know why it changed, such as a reinstall or a new certificate.",
+  "errIdentityDetail": "{addr} now shows {fingerprint}. If you expected this, remove its entry from known_hosts.json, then retry.",
+  "@errIdentityDetail": {
+    "description": "Below errHintIdentity.",
+    "placeholders": { "addr": { "type": "String", "example": "desktop.local:5900" }, "fingerprint": { "type": "String", "example": "AB:CD" } }
+  },
+  "errTitleCanceled": "Connection canceled",
   "@errHintSecurity": { "description": "Recovery guidance for a security or TLS mismatch." },
   "errTitleDropped": "Connection dropped",
   "@errTitleDropped": { "description": "Actionable error headline when an active session disconnects unexpectedly." },
@@ -540,13 +661,19 @@
     "description": "Calm headline while automatically reconnecting to a dropped server.",
     "placeholders": { "server": { "type": "String", "example": "desktop.local" } }
   },
-  "reconnectingCalmDetail": "Attempt {attempt} of {total}. Waiting for the network to come back—your saved settings are kept.",
+  "reconnectingCalmDetail": "Attempt {attempt} of {total}. Next try in {seconds} s.",
   "@reconnectingCalmDetail": {
-    "description": "Calm supporting line while automatically reconnecting.",
+    "description": "Calm supporting line while waiting to reconnect, counting down.",
     "placeholders": {
       "attempt": { "type": "int", "example": "2" },
-      "total": { "type": "int", "example": "8" }
+      "total": { "type": "int", "example": "8" },
+      "seconds": { "type": "int", "example": "12" }
     }
+  },
+  "reconnectingNow": "Attempt {attempt} of {total}: connecting…",
+  "@reconnectingNow": {
+    "description": "The same line while the try is under way.",
+    "placeholders": { "attempt": { "type": "int", "example": "2" }, "total": { "type": "int", "example": "8" } }
   },
   "summaryVideoTitle": "Video quality",
   "@summaryVideoTitle": { "description": "Settings summary card title on the Video page." },
@@ -636,6 +763,18 @@
   "@transferSending": { "description": "Compact session transfer chip label during an upload." },
   "transferDownloading": "Downloading…",
   "@transferDownloading": { "description": "Compact session transfer chip label during a download." },
+  "transferSavedName": "Saved {name}",
+  "@transferSavedName": {
+    "description": "Transfer chip or toast after a download is done.",
+    "placeholders": { "name": { "type": "String", "example": "report.pdf" } }
+  },
+  "transferSentName": "Sent {name}",
+  "@transferSentName": {
+    "description": "Transfer chip or toast after an upload is done.",
+    "placeholders": { "name": { "type": "String", "example": "report.pdf" } }
+  },
+  "view": "View",
+  "@view": { "description": "Button of a toast about a file transfer of another tab: shows that tab and its transfers." },
   "signInToServer": "Sign in to {server}",
   "@signInToServer": {
     "description": "Auth modal subtitle showing which server is asking for credentials.",
@@ -651,6 +790,10 @@
   "@copy": { "description": "Button to copy a value to the clipboard." },
   "appliesNextStart": "Applies the next time it starts.",
   "@appliesNextStart": { "description": "Hint indicating a setting takes effect on the next server start." },
+  "restartNow": "Restart Now",
+  "@restartNow": { "description": "Button that starts the Hidden Desktop or the Mac Companion again, so that changed settings apply." },
+  "portRange": "Enter a port from 1024 to 65535.",
+  "@portRange": { "description": "Error under a port field whose value was refused." },
   "hiddenDesktop": "Hidden Desktop",
   "@hiddenDesktop": { "description": "Settings page title for the Windows hidden-desktop VNC server." },
   "hiddenDesktopHelp": "Run apps on an invisible Windows desktop inside your current session and view them over VNC without disturbing your main screen.",
@@ -662,6 +805,8 @@
     "description": "Status card detail showing the hidden desktop VNC address.",
     "placeholders": { "address": { "type": "String", "example": "vnc://127.0.0.1:5901" } }
   },
+  "hiddenDesktopRestartDetail": "Restart it to apply your changes. Programs running in it will close.",
+  "@hiddenDesktopRestartDetail": { "description": "Status card detail: settings changed while the hidden desktop runs." },
   "hiddenDesktopStarting": "Starting Hidden Desktop…",
   "@hiddenDesktopStarting": { "description": "Status card headline while the hidden desktop server is starting." },
   "hiddenDesktopStartingDetail": "Creating the isolated desktop and starting the VNC server.",
@@ -684,6 +829,8 @@
   "@hiddenDesktopPasswordCopied": { "description": "Toast after copying the hidden desktop password." },
   "hiddenDesktopPasswordUpdated": "Generated a new hidden desktop password.",
   "@hiddenDesktopPasswordUpdated": { "description": "Toast after regenerating the hidden desktop password." },
+  "hiddenDesktopPasswordNotSaved": "Could not save the new password. The old one still works.",
+  "@hiddenDesktopPasswordNotSaved": { "description": "Toast: the credential store refused a regenerated hidden desktop password." },
   "hiddenDesktopEnable": "Enable Hidden Desktop",
   "@hiddenDesktopEnable": { "description": "Toggle that starts or stops the hidden desktop VNC server." },
   "hiddenDesktopEnableHint": "Starts automatically when MyVNC opens and stops when MyVNC closes.",
@@ -700,7 +847,7 @@
   "@hiddenDesktopAppCustom": { "description": "Option to launch a custom executable command." },
   "hiddenDesktopCustomCmd": "Custom command",
   "@hiddenDesktopCustomCmd": { "description": "Label for the custom startup command text field." },
-  "hiddenDesktopCustomCmdHint": "Executable and arguments to launch on the hidden desktop.",
+  "hiddenDesktopCustomCmdHint": "Executable and arguments to launch on the hidden desktop. Put quotes around a path with spaces.",
   "@hiddenDesktopCustomCmdHint": { "description": "Hint under the custom startup command input." },
   "hiddenDesktopResolution": "Resolution",
   "@hiddenDesktopResolution": { "description": "Label for the hidden desktop resolution selector." },
@@ -718,6 +865,13 @@
   "@hiddenDesktopPasswordHint": { "description": "Hint under the VNC password row." },
   "hiddenDesktopRegenerate": "Regenerate",
   "@hiddenDesktopRegenerate": { "description": "Button to generate a fresh random VNC password." },
+  "hiddenDesktopRegenerateTitle": "Generate a new password?",
+  "@hiddenDesktopRegenerateTitle": { "description": "Title of the question asked before the hidden desktop password is replaced." },
+  "hiddenDesktopRegenerateMessage": "{running, select, yes {Hidden Desktop restarts to use it: programs running in it close, and viewers have to enter the new password.} other {Viewers have to enter the new password.}}",
+  "@hiddenDesktopRegenerateMessage": {
+    "description": "Message of the question asked before the hidden desktop password is replaced.",
+    "placeholders": { "running": { "type": "String", "example": "yes" } }
+  },
   "macHost": "Share This Mac",
   "@macHost": { "description": "Settings page title for the bundled macOS Companion Host (MYC1 custom protocol)." },
   "macHostHelp": "Share this Mac using MyVNC's native high-speed protocol (TLS 1.3, HEVC/H.264 up to 120 fps, virtual display, and audio). Connect with mdp:// or switch from an active VNC/ARD session.",
@@ -729,6 +883,8 @@
     "description": "Status card detail showing the Mac Companion address.",
     "placeholders": { "address": { "type": "String", "example": "mdp://192.0.2.10:5910" } }
   },
+  "macHostRestartDetail": "Restart it to apply your changes. Connected viewers are disconnected.",
+  "@macHostRestartDetail": { "description": "Status card detail: settings changed while the macOS Companion Host runs." },
   "macHostStarting": "Starting Mac Companion…",
   "@macHostStarting": { "description": "Status card headline while the macOS Companion Host is starting." },
   "macHostStartingDetail": "Preparing TLS 1.3 identity and starting the native host service.",
@@ -739,6 +895,8 @@
   "@macHostStoppedDetail": { "description": "Status card detail when stopped." },
   "macHostErrorTitle": "Mac Companion failed to start",
   "@macHostErrorTitle": { "description": "Error card headline when starting the macOS Companion Host fails." },
+  "macHostRetryingTitle": "Mac Companion stopped. Starting it again…",
+  "@macHostRetryingTitle": { "description": "Status card headline while the macOS Companion Host waits to start again after it ended on its own." },
   "macHostCopyAddress": "Copy Address",
   "@macHostCopyAddress": { "description": "Button that copies the Mac Companion URL." },
   "macHostCopyToken": "Copy Pairing Code",
@@ -753,6 +911,13 @@
   "@macHostFingerprintCopied": { "description": "Toast after copying the Mac Companion TLS fingerprint." },
   "macHostTokenUpdated": "Generated a new pairing code.",
   "@macHostTokenUpdated": { "description": "Toast after regenerating the Mac Companion pairing code." },
+  "macHostRegenerateTitle": "Generate a new pairing code?",
+  "@macHostRegenerateTitle": { "description": "Title of the question asked before the Mac Companion pairing code is replaced." },
+  "macHostRegenerateMessage": "{running, select, yes {Mac Companion restarts to use it, which disconnects viewers. Devices paired with the current code have to enter the new one.} other {Devices paired with the current code have to enter the new one.}}",
+  "@macHostRegenerateMessage": {
+    "description": "Message of the question asked before the Mac Companion pairing code is replaced.",
+    "placeholders": { "running": { "type": "String", "example": "yes" } }
+  },
   "macHostPermissionsTitle": "Permissions required",
   "@macHostPermissionsTitle": { "description": "Warning card headline when macOS Screen Recording or Accessibility permission is missing." },
   "macHostPermissionsDetail": "Grant Screen Recording and Accessibility access to MyVNC in System Settings so remote devices can view and control this Mac.",
@@ -763,6 +928,13 @@
   "@macHostOpenAccessibility": { "description": "Button that opens macOS Accessibility privacy settings." },
   "macHostRecheckPermissions": "Recheck",
   "@macHostRecheckPermissions": { "description": "Button to recheck macOS Screen Recording and Accessibility permissions." },
+  "macHostPermStillMissing": "Still not granted: {names}",
+  "@macHostPermStillMissing": {
+    "description": "Toast after Recheck found no newly granted permission; its action restarts the host.",
+    "placeholders": { "names": { "type": "String", "example": "Screen Recording · Accessibility" } }
+  },
+  "macHostPermCheckFailed": "Could not check the permissions.",
+  "@macHostPermCheckFailed": { "description": "Toast: asking macOS for the permissions failed." },
   "macHostEnable": "Enable Mac Companion Host",
   "@macHostEnable": { "description": "Toggle that starts or stops the bundled macOS Companion Host." },
   "macHostEnableHint": "Closing the window keeps sharing on: MyVNC stays in the menu bar. Quit from its icon there to stop.",
@@ -850,6 +1022,10 @@
   "@macHostLaunchAtLogin": { "description": "Toggle to register a macOS LaunchAgent so MyVNC host starts at login and restarts after a crash." },
   "macHostLaunchAtLoginHint": "Register a macOS LaunchAgent so this Mac stays reachable after sign-in and restarts automatically after a crash.",
   "@macHostLaunchAtLoginHint": { "description": "Hint under the Launch at login toggle." },
+  "macHostLaunchAtLoginOnFailed": "Could not turn on Launch at login.",
+  "@macHostLaunchAtLoginOnFailed": { "description": "Toast: registering the LaunchAgent failed." },
+  "macHostLaunchAtLoginOffFailed": "Could not turn off Launch at login.",
+  "@macHostLaunchAtLoginOffFailed": { "description": "Toast: removing the LaunchAgent failed." },
   "macHostLidAwake": "Keep awake with lid closed",
   "@macHostLidAwake": { "description": "Toggle to keep clamshell MacBooks awake during active MDP sessions." },
   "macHostLidAwakeHint": "Prevent clamshell MacBooks from sleeping while a remote MDP session is active.",
@@ -872,14 +1048,21 @@
   "@macHostOneTimeCodeHint": { "description": "Hint under the One-time pairing code section." },
   "macHostGenerateCode": "Generate 6-Digit Code",
   "@macHostGenerateCode": { "description": "Button to generate a fresh 6-digit one-time pairing code." },
-  "macHostCodeValidHint": "Valid for 2 minutes · single use",
-  "@macHostCodeValidHint": { "description": "Hint displayed beneath an active 6-digit one-time pairing code." },
+  "macHostCodeExpires": "Expires in {time} · single use",
+  "@macHostCodeExpires": {
+    "description": "Beneath an active 6-digit one-time pairing code: the time it is still good for.",
+    "placeholders": { "time": { "type": "String", "example": "1:42" } }
+  },
+  "macHostCodeFailed": "Could not generate a code. Try again.",
+  "@macHostCodeFailed": { "description": "Toast: the host did not take the request for a one-time pairing code." },
   "macHostPairingLockedTitle": "Pairing is locked",
   "@macHostPairingLockedTitle": { "description": "Warning headline when brute-force protection has locked pairing on this Mac." },
   "macHostPairingLockedDetail": "Too many incorrect pairing attempts were received. Reset lockout to allow new devices to pair.",
   "@macHostPairingLockedDetail": { "description": "Warning detail explaining how to reset pairing lockout." },
   "macHostResetLockout": "Reset Lockout",
   "@macHostResetLockout": { "description": "Button to clear pairing brute-force lockout on the host Mac." },
+  "macHostResetFailed": "Could not reset the lockout. Try again.",
+  "@macHostResetFailed": { "description": "Toast: the host did not take the request to reset the pairing lockout." },
   "trayOpen": "Open MyVNC",
   "@trayOpen": { "description": "Menu bar icon's item that shows the window again." },
   "trayQuit": "Quit and Stop Sharing",

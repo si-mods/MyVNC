@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"math"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,10 +81,74 @@ func TestBadgeToneContrast(t *testing.T) {
 	}
 }
 
+// Everything that has to be read stands out from what it is on: the cards
+// and panels over each part of the window's gradient, and the title bar.
+func TestTextContrast(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		k := palette(dark)
+		on := map[string]style.Color{"title bar": k.bgTop}
+		for i, bg := range []style.Color{k.bgTop, k.bgMid, k.bgLow, k.bgBottom} {
+			on[fmt.Sprint("card ", i)] = k.card.Over(bg)
+			on[fmt.Sprint("panel ", i)] = k.panel.Over(bg)
+			on[fmt.Sprint("hovered panel ", i)] = k.hover.Over(k.panel.Over(bg))
+		}
+		for where, bg := range on {
+			for name, fg := range map[string]style.Color{"text": k.text, "textMuted": k.textMuted, "textFaint": k.textFaint} {
+				if name == "textFaint" && strings.HasPrefix(where, "hovered") {
+					continue // the panels' rows have none
+				}
+				if r := contrastRatio(fg, bg); r < 4.5 {
+					t.Errorf("dark=%v: %s on the %s has the contrast %.2f, want 4.5", dark, name, where, r)
+				}
+			}
+			ring := themeFor(dark, 1).Focus.Over(bg)
+			if r := contrastRatio(ring, bg); r < 3 {
+				t.Errorf("dark=%v: the focus ring on the %s has the contrast %.2f, want 3", dark, where, r)
+			}
+		}
+	}
+}
+
+// A duotone icon's details stand out from its body, as a keyhole from its
+// lock, and the icon from the card it is on.
+func TestIconContrast(t *testing.T) {
+	inks := map[string]iconColor{}
+	for name, art := range icons {
+		if art.duo != nil {
+			inks[name] = art.color
+		}
+	}
+	for tone, c := range toneInks {
+		inks[fmt.Sprint("tone ", tone)] = c
+	}
+	for name, c := range inks {
+		for _, dark := range []bool{false, true} {
+			ink, body := themeFor(dark, 1).Resolve(c.ink), themeFor(dark, 1).Resolve(c.body)
+			if r := contrastRatio(ink, body); r < 2.5 {
+				t.Errorf("dark=%v: the details of %q have the contrast %.2f to its body, want 2.5", dark, name, r)
+			}
+			k := palette(dark)
+			for _, bg := range []style.Color{k.bgTop, k.bgMid, k.bgLow, k.bgBottom} {
+				if r := contrastRatio(ink, k.card.Over(bg)); r < 3 {
+					t.Errorf("dark=%v: %q has the contrast %.2f to its card, want 3", dark, name, r)
+				}
+			}
+		}
+	}
+}
+
 func TestIconsDraw(t *testing.T) {
-	for name := range lineIcons {
-		if w, h := icon(name).Size(); w <= 0 || h <= 0 {
-			t.Errorf("icon %q has the size %vx%v", name, w, h)
+	for name, art := range icons {
+		if art.line == nil && art.duo == nil {
+			t.Errorf("icon %q has no drawing", name)
+		}
+		if art.line != nil {
+			if w, h := icon(name).Size(); w <= 0 || h <= 0 {
+				t.Errorf("icon %q has the size %vx%v", name, w, h)
+			}
+		}
+		if art.duo != nil && (!art.color.ink.IsSet() || art.duo().Name() != name) {
+			t.Errorf("icon %q draws %q in the color %v", name, art.duo().Name(), art.color.ink)
 		}
 	}
 }
@@ -90,14 +156,23 @@ func TestIconsDraw(t *testing.T) {
 // An icon moves while the pointer is anywhere over its button, comes to
 // rest by itself, and stays still under reduced motion.
 func TestIconMovesWithItsButton(t *testing.T) {
+	for name, button := range map[string]func(k *colors){
+		"line":    func(k *colors) { iconButton(k, "settings", "Settings", 60, 24) },
+		"duotone": func(k *colors) { menuItem(k, "settings", "Settings", style.Color{}) },
+	} {
+		t.Run(name, func(t *testing.T) { testIconMoves(t, button) })
+	}
+}
+
+func testIconMoves(t *testing.T, button func(k *colors)) {
 	for _, reduce := range []bool{false, true} {
 		tt := ui.NewTester(func() {
 			ui.Current().SetTheme(themeFor(false, 1))
 			k := colorsOf()
 			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(16)).Children(func() {
-				iconButton(k, "settings", "Settings", 60, 24)
+				button(k)
 			})
-		}, 120, 100)
+		}, 160, 100)
 		tt.SetReduceMotion(reduce)
 		tt.Frame()
 		r, ok := tt.Find("Settings")
