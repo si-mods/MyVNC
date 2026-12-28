@@ -227,6 +227,10 @@ type app struct {
 	nextTab  int  // the last tab's id
 	closeAsk bool // "Close N sessions?" shows
 	closeOK  bool // the user said yes: the window closes
+	// The question whether to stop file transfers and disconnect.
+	stopAsk   bool
+	stopTab   *tab // the tab to close, nil for the window
+	stopCount int
 
 	// The session view.
 	pill      pillDrag
@@ -284,7 +288,8 @@ type app struct {
 	exportFile              func()
 	importRDP               func()
 	exportRDP               func(server string)
-	setLocale               func(tag string) // "" follows the system
+	showFile                func(path string) // shows a file in the system's file manager
+	setLocale               func(tag string)  // "" follows the system
 
 	perf *perfTest // -perftest, else nil
 	hd   *hiddenDesktopCtrl
@@ -292,9 +297,12 @@ type app struct {
 	bg   *macBackground // macOS only, else nil
 
 	touch                                        touchState
-	screenRect, pillRect, hpBannerRect, chipRect ui.Rect // of the last frame, in window DIPs, for touch
+	screenRect, pillRect, hpBannerRect, chipRect ui.Rect    // of the last frame, in window DIPs, for touch
+	toastRects                                   []*ui.Rect // the toasts' that show
 
 	// Kept while other views show.
+	tabsRoom     float32         // the tab strip's width
+	tabsScroll   *ui.ScrollState // where the tab strip was left
 	homeScroll   *ui.ScrollState // where the home page was left
 	fromSettings bool            // the home page gives its Settings button the focus
 }
@@ -318,7 +326,7 @@ func newApp(dir string) *app {
 		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{},
 		wheelNow: time.Now, proto: viewer.SchemeVNC, auth: viewer.AuthAuto,
 		secrets: mygo.Secrets, rev: ui.NewSignal(0), frameRev: ui.NewSignal(0),
-		homeScroll: ui.NewScrollState(),
+		tabsScroll: ui.NewScrollState(), homeScroll: ui.NewScrollState(),
 	}
 	a.initTouch()
 	cfg, err := viewer.LoadConfig(filepath.Join(dir, "config.json"))
@@ -462,6 +470,29 @@ func (a *app) requestClipboard() {
 	if t := a.active; t != nil && t.sess != nil && !a.cfg.ViewOnly && a.cfg.AcceptClipboard {
 		t.sess.RequestClipboard()
 	}
+}
+
+// fetchClipboard is requestClipboard for the user who asked for it, who
+// hears whether anything came.
+func (a *app) fetchClipboard(c *ui.Context, t *tab) {
+	t.clipAsked = true
+	a.requestClipboard()
+	c.After(time.Second, a.on(func() {
+		if t.clipAsked {
+			t.clipAsked = false
+			a.notify(locales.ClipboardNothingNew())
+		}
+	}))
+}
+
+// remoteHome is the folder the download form starts in.
+func (a *app) remoteHome(t *tab) string { return "/Users/" + a.tabUser(t) + "/" }
+
+// downloadNamed reports whether the download form names something to
+// download: not nothing, nor the whole home folder it starts with.
+func (a *app) downloadNamed(t *tab) bool {
+	p := strings.TrimRight(strings.TrimSpace(t.dlPath), "/")
+	return p != "" && p != strings.TrimRight(a.remoteHome(t), "/")
 }
 
 // tabUser returns t's authenticated username, falling back to a.user.
@@ -762,6 +793,7 @@ func main() {
 			}
 		})
 		a.setLocale = mygo.App.SetLocale
+		a.showFile = mygo.Shell.ShowItemInFolder
 		mygo.App.OnLocaleChanged(func(string) {
 			for _, t := range a.tabs {
 				t.title = "" // said again in the new language

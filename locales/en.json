@@ -134,18 +134,26 @@
   "@mcpHelp": { "description": "Muted help under the MCP switch in Settings; warns what turning it on allows." },
   "fetchClipboard": "Copy the server's clipboard here",
   "@fetchClipboard": { "description": "Session menu button: fetches the clipboard text the server announced into the local clipboard." },
+  "clipboardCopied": "Clipboard copied",
+  "@clipboardCopied": { "description": "Toast after the user asked for the server's clipboard text and it came." },
+  "clipboardNothingNew": "Nothing new on the server's clipboard",
+  "@clipboardNothingNew": { "description": "Toast after the user asked for the server's clipboard text and none came." },
   "downloadFile": "Download a file…",
   "@downloadFile": { "description": "Session menu button: opens the remote-path form for an ARD file download." },
   "downloadTitle": "Download from the remote computer",
   "@downloadTitle": { "description": "Title of the form asking for a path on the Mac." },
   "remotePath": "Remote path",
   "@remotePath": { "description": "Text field label: absolute path of the file or folder to download." },
+  "downloadPathHint": "Type the file or folder name",
+  "@downloadPathHint": { "description": "Hint under the remote path while it names no file or folder yet." },
   "download": "Download",
   "downloadDone": "Saved {path}",
   "@downloadDone": {
     "description": "Transfer row state after a download finished.",
     "placeholders": { "path": { "type": "String", "example": "C:\\Users\\jdoe\\Downloads\\report.pdf" } }
   },
+  "showInFolder": "Show in folder",
+  "@showInFolder": { "description": "Button of a finished download: shows the file in the system's file manager." },
   "transfers": "Transfers",
   "@transfers": { "description": "Session panel heading over the list of file transfers." },
   "transferMore": "{name} and {n} more",
@@ -286,6 +294,8 @@
   "sessionMenu": "Session menu",
   "showStats": "Show statistics",
   "sendCtrlAltDel": "Send Ctrl+Alt+Del",
+  "turnOffViewOnly": "Turn off View only first",
+  "@turnOffViewOnly": { "description": "Tooltip of a session menu item that View only turns off." },
   "levelSecure": "Encrypted and authenticated",
   "levelEncrypted": "Encrypted only",
   "levelUnencrypted": "Unencrypted",
@@ -439,6 +449,12 @@
     "description": "A title bar tab's close button, for screen readers.",
     "placeholders": { "name": { "type": "String", "example": "mac-mini" } }
   },
+  "tabNeedsAnswer": "Needs your answer",
+  "@tabNeedsAnswer": { "description": "State of a tab whose connection waits for a password or another answer, in its tooltip." },
+  "tabFailed": "Connection failed",
+  "@tabFailed": { "description": "State of a tab whose connection failed or ended, in its tooltip." },
+  "tabReconnecting": "Reconnecting…",
+  "@tabReconnecting": { "description": "State of a tab that is getting a dropped connection back, in its tooltip." },
   "close": "Close",
   "@close": { "description": "A failed tab's button that removes the tab." },
   "retry": "Retry",
@@ -452,6 +468,20 @@
   "@closeSessionsMessage": { "description": "Message of the question when the window closes with several sessions open." },
   "closeSessions": "Close All",
   "@closeSessions": { "description": "The button that closes the window and its sessions." },
+  "closeSessionsTransfers": "{count, plural, one {It also stops # file transfer.} other {It also stops # file transfers.}}",
+  "@closeSessionsTransfers": {
+    "description": "Second sentence of the question when the window closes with several sessions open, while files transfer.",
+    "placeholders": { "count": { "type": "int", "example": "1" } }
+  },
+  "stopTransfersTitle": "{count, plural, one {Stop # file transfer and disconnect?} other {Stop # file transfers and disconnect?}}",
+  "@stopTransfersTitle": {
+    "description": "Title of the question when a session with file transfers under way is about to be closed.",
+    "placeholders": { "count": { "type": "int", "example": "1" } }
+  },
+  "keepConnected": "Keep connected",
+  "@keepConnected": { "description": "The button that keeps the session and its file transfers." },
+  "stopAndDisconnect": "Stop and disconnect",
+  "@stopAndDisconnect": { "description": "The button that stops the file transfers and closes the session." },
   "searchComputers": "Search computers…",
   "@searchComputers": { "description": "Home search field placeholder for filtering saved computers." },
   "noMatchingComputers": "No computers match “{query}”.",
@@ -503,6 +533,8 @@
   "@stepLabelFirstFrame": { "description": "Third step label in the connecting progress indicator." },
   "waitingFirstFrameNote": "Connected. Waiting for the remote computer to send its first screen frame.",
   "@waitingFirstFrameNote": { "description": "Calm helper note shown while waiting for the first frame." },
+  "connectingSlow": "This is taking longer than usual. Check that the computer is awake.",
+  "@connectingSlow": { "description": "Helper note after ten seconds without an answer from the computer." },
   "escToCancel": "Press Esc to cancel",
   "@escToCancel": { "description": "Muted keyboard hint on the connecting view." },
   "errTitleTimeout": "Connection timed out",
@@ -540,13 +572,19 @@
     "description": "Calm headline while automatically reconnecting to a dropped server.",
     "placeholders": { "server": { "type": "String", "example": "desktop.local" } }
   },
-  "reconnectingCalmDetail": "Attempt {attempt} of {total}. Waiting for the network to come back—your saved settings are kept.",
+  "reconnectingCalmDetail": "Attempt {attempt} of {total}. Next try in {seconds} s.",
   "@reconnectingCalmDetail": {
-    "description": "Calm supporting line while automatically reconnecting.",
+    "description": "Calm supporting line while waiting to reconnect, counting down.",
     "placeholders": {
       "attempt": { "type": "int", "example": "2" },
-      "total": { "type": "int", "example": "8" }
+      "total": { "type": "int", "example": "8" },
+      "seconds": { "type": "int", "example": "12" }
     }
+  },
+  "reconnectingNow": "Attempt {attempt} of {total}: connecting…",
+  "@reconnectingNow": {
+    "description": "The same line while the try is under way.",
+    "placeholders": { "attempt": { "type": "int", "example": "2" }, "total": { "type": "int", "example": "8" } }
   },
   "summaryVideoTitle": "Video quality",
   "@summaryVideoTitle": { "description": "Settings summary card title on the Video page." },
@@ -636,6 +674,18 @@
   "@transferSending": { "description": "Compact session transfer chip label during an upload." },
   "transferDownloading": "Downloading…",
   "@transferDownloading": { "description": "Compact session transfer chip label during a download." },
+  "transferSavedName": "Saved {name}",
+  "@transferSavedName": {
+    "description": "Transfer chip or toast after a download is done.",
+    "placeholders": { "name": { "type": "String", "example": "report.pdf" } }
+  },
+  "transferSentName": "Sent {name}",
+  "@transferSentName": {
+    "description": "Transfer chip or toast after an upload is done.",
+    "placeholders": { "name": { "type": "String", "example": "report.pdf" } }
+  },
+  "view": "View",
+  "@view": { "description": "Button of a toast about a file transfer of another tab: shows that tab and its transfers." },
   "signInToServer": "Sign in to {server}",
   "@signInToServer": {
     "description": "Auth modal subtitle showing which server is asking for credentials.",

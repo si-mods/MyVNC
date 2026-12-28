@@ -16,9 +16,10 @@ import (
 
 // noticeAction is an action button shown inside calmNoticeCard.
 type noticeAction struct {
-	Label   string
-	Primary bool
-	OnClick func()
+	Label    string
+	Primary  bool
+	OnClick  func()
+	Disabled func() bool // nil for never
 }
 
 // colorsTo animates an element's colors, and its shadows with shadows,
@@ -34,27 +35,38 @@ func unset[V ui.StringValue](v V) bool {
 	return ok && str == ""
 }
 
-// settingsSummaryCard draws a compact header summary card for Settings pages
-// or the Session popover, showing an icon medallion, title, concise status
-// detail, and an optional live status indicator dot. The icon keeps its own
-// color, as in the settings' sidebar.
+// settingsSummaryCard draws a compact header summary card for Settings pages,
+// showing an icon medallion, title, concise status detail, and an optional
+// live status indicator dot. The icon keeps its own color, as in the
+// settings' sidebar.
 func settingsSummaryCard[T, D ui.StringValue](iconName string, title T, detail D, live bool) ui.Element {
+	var dot func() s.Color
+	if live {
+		dot = func() s.Color { return colorsOf().ok }
+	}
+	return summaryCard(func() {
+		if iconName != "" {
+			contentIcon(iconName, 18, nil)
+		}
+	}, title, detail, dot)
+}
+
+// summaryCard is settingsSummaryCard with the medallion's icon as medal
+// draws it and the dot in the color of dot, nil for no dot.
+func summaryCard[T, D ui.StringValue](medal func(), title T, detail D, dot func() s.Color) ui.Element {
 	k := colorsOf()
 	el := card(ui.Row().Style(s.Gap(12), s.Padding(12, 14), s.Align(s.Center)), k).Style(colorsTo(160, true))
 	el.Children(func() {
 		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			s.Background(k.hover), s.BorderWidth(1), s.BorderColor(k.panelBorder)).
-			Children(func() {
-				if iconName != "" {
-					contentIcon(iconName, 18, nil)
-				}
-			})
+			Children(medal)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Row().Style(s.Gap(7), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 				ui.Text(title).Style(s.FontSize(scaled(14)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"))
-				if live {
-					ui.Box().Style(s.Width(12), s.Height(12), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Background(k.ok.Alpha(0.20))).Children(func() {
-						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(k.ok))
+				if dot != nil {
+					ui.Box().Style(s.Width(12), s.Height(12), s.Radius(6), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+						s.Background(func() s.Color { return dot().Alpha(0.20) })).Children(func() {
+						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dot))
 					})
 				}
 			})
@@ -210,6 +222,9 @@ func calmNoticeCard[T, D ui.StringValue](tone badgeTone, iconName string, title 
 					}
 					if act.OnClick != nil {
 						btn.OnClick(act.OnClick)
+					}
+					if act.Disabled != nil {
+						btn.Disabled(act.Disabled)
 					}
 				}
 			})
