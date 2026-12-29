@@ -733,3 +733,47 @@ func TestSettingsWidth(t *testing.T) {
 		t.Errorf("a control lies past the settings' right edge: %v", zoom)
 	}
 }
+
+// While Settings show, the window cannot be dragged wider than it was, or
+// than they can use; it is free again as they close.
+func TestSettingsLimitWindowWidth(t *testing.T) {
+	a := newTestApp(t)
+	width, maximized, full := 700, false, false
+	limit := 0
+	a.windowState = func() (int, bool, bool) { return width, maximized, full }
+	a.setWidthLimit = func(w int) { limit = w }
+	expect := func(what string, want int) {
+		t.Helper()
+		a.refresh()
+		a.tt.Frame()
+		if limit != want {
+			t.Errorf("%s: limit %d, want %d", what, limit, want)
+		}
+	}
+	expect("home", 0)
+	a.openSettings()
+	expect("small window", settingsMaxW)
+	width = 900
+	expect("dragged wider", settingsMaxW)
+	a.closeSettings()
+	expect("closed", 0)
+
+	width = 1400
+	a.openSettings()
+	expect("wide window", 1401)
+	width = 1000
+	expect("dragged narrower", 1401)
+	full = true
+	expect("full screen", 0)
+	full = false
+	expect("left full screen", 1001)
+	maximized = true // as macOS calls a window as large as its limit
+	expect("at its limit", 1001)
+	a.closeSettings()
+	expect("closed again", 0)
+
+	a.openSettings()
+	expect("maximized", 0)
+	maximized, width = false, 1200
+	expect("restored", 1201)
+}
