@@ -1,4 +1,4 @@
-// The window's own chrome, after GoRex and Yosei: a title bar drawn by the app
+// The window's own chrome, after Yosei: a title bar drawn by the app
 // with the window's controls, keyboard-accessible icon buttons, session tool
 // buttons, semantic pills, cards, and banners.
 // SPDX-License-Identifier: GPL-2.0-or-later

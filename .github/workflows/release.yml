@@ -17,7 +17,7 @@ jobs:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     # si-mods runs no jobs on GitHub-hosted runners (ubuntu-latest stays queued);
-    # use the org's ephemeral instabox runner, matching si-mods/gorex.
+    # use the org's ephemeral instabox runner.
     runs-on: instabox-medium
     timeout-minutes: 15
     permissions:

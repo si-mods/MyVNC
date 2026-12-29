@@ -180,4 +180,4 @@ Portions derived from TigerVNC, Copyright (C) 1999-2025 TigerVNC Team and many o
 
 ## Acknowledgements
 
-TigerVNC (viewer core), remotex (ARD media), rootshell-vnc (Mac login, clipboard and curtain messages), MyGo (UI), GoRex (look), purego, go-text/typesetting, golang.org/x/text, Kubai Icons (icons), FFmpeg, PyCryptodome, Parsec (UX inspiration). Full attribution in [README.third-party.md](README.third-party.md).
+TigerVNC (viewer core), remotex (ARD media), rootshell-vnc (Mac login, clipboard and curtain messages), MyGo (UI), purego, go-text/typesetting, golang.org/x/text, Kubai Icons (icons), FFmpeg, PyCryptodome, Parsec (UX inspiration). Full attribution in [README.third-party.md](README.third-party.md).

@@ -374,7 +374,7 @@ The first stable 1.0. It has everything from the four betas; these are the chang
 
 ## 0.1.0
 
-- New look, after GoRex: a gradient window background, cards for computers and settings, and
+- New look: a gradient window background, cards for computers and settings, and
   light and dark palettes of its own (the Windows accent color is no longer used).
 - The window draws its own title bar with minimize, maximize (with Windows 11 snap layouts)
   and close. In a windowed session it shows the computer's name, the security level and a
