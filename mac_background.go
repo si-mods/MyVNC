@@ -45,7 +45,7 @@ func (a *app) toBackground() bool {
 		a.closeTab(t)
 	}
 	a.closeAsk, a.closeOK = false, false
-	a.settingsOpen = false
+	a.closeSettings()
 	a.flushConfigSave()
 	a.bg.hidden = true
 	a.bg.setWindow(false)

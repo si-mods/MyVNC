@@ -116,6 +116,7 @@ func TestEditDialogPasswordNeedsRemember(t *testing.T) {
 	}
 	a.editOpen = false
 	a.tt.Frame()
+	a.openSettings()
 	a.editCredential(credRow{server: "192.0.2.10"})
 	a.tt.Frame()
 	if in, _ := a.tt.AccessByRole(ui.RoleTextField, "Password"); !in.Disabled {
@@ -302,6 +303,7 @@ func TestEnterSubmitsForms(t *testing.T) {
 			a.tt.Frame()
 		}
 	}
+	a.openSettings()
 	for _, field := range []string{"Username", "Password"} {
 		a.editCredential(credRow{server: server})
 		a.tt.Frame()
@@ -314,6 +316,7 @@ func TestEnterSubmitsForms(t *testing.T) {
 			a.tt.Frame()
 		}
 	}
+	a.closeSettings()
 	// The sign-in prompt goes on to the password first.
 	tb := a.newTab()
 	reply := make(chan creds, 1)

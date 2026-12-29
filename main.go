@@ -207,7 +207,10 @@ type app struct {
 	editErrAt          editField // the field editErr is about
 	editEls            [editFields]ui.Element
 	editSizeNote       ui.Element
-	settingsOpen       bool
+	settingsOpen       bool         // the Settings window is
+	inSettings         bool         // the user is in it, not in the main one
+	settingsWin        *mygo.Window // nil in tests
+	settingsSvc        services
 	settingsPage       string // the settings page shown
 	settingsSnap       settingsSnapshot
 	saveTimer          *time.Timer
@@ -269,11 +272,8 @@ type app struct {
 	// passwords are still kept: true once the time to Undo is over.
 	removed map[string]bool
 
-	// The question before Remember password goes off: how many computers
-	// lose their passwords, and what goes on once the user says yes.
-	forgetAsk   bool
-	forgetCount int
-	forgetYes   func()
+	// Asked by the Add computer dialog, and by Settings.
+	addForget, settingsForget forgetQuestion
 
 	// Platform hooks; nil in tests but post.
 	// confirmStart tells the updater that this version started well; set
@@ -295,13 +295,13 @@ type app struct {
 	newRDP                  func() (*win32.RDP, error)
 	rdpConnect              func(r *win32.RDP, host string, port int, user, pass, domain string) error
 	setFullScreen           func(bool)
-	windowState             func() (width int, maximized, full bool)
-	setWidthLimit           func(width int) // 0 for none
-	widthLimit              int             // as set last
-	setGrab                 func(on bool)   // toggles low-level keyboard grab of Win, Alt+Tab…
-	closeKeyboard           func()          // uninstalls the Win32 keyboard hook & grab on shutdown
-	grabbed                 bool            // last grab state applied via setGrab
-	remoteKeyOwned          bool            // whether a remote session owned keyboard input on last sync
+	showSettings            func()        // shows the Settings window in front
+	hideSettings            func()        // closes it
+	focusMain               func()        // brings the main window to the front
+	setGrab                 func(on bool) // toggles low-level keyboard grab of Win, Alt+Tab…
+	closeKeyboard           func()        // uninstalls the Win32 keyboard hook & grab on shutdown
+	grabbed                 bool          // last grab state applied via setGrab
+	remoteKeyOwned          bool          // whether a remote session owned keyboard input on last sync
 	beep                    func()
 	localLED                func() uint32
 	setLED                  func(uint32) error
@@ -323,10 +323,9 @@ type app struct {
 	toastRects                                   []*ui.Rect // the toasts' that show
 
 	// Kept while other views show.
-	tabsRoom     float32         // the tab strip's width
-	tabsScroll   *ui.ScrollState // where the tab strip was left
-	homeScroll   *ui.ScrollState // where the home page was left
-	fromSettings bool            // the home page gives its Settings button the focus
+	tabsRoom   float32         // the tab strip's width
+	tabsScroll *ui.ScrollState // where the tab strip was left
+	homeScroll *ui.ScrollState // where the home page was left
 }
 
 // setThemeSource applies the saved appearance: system, light or dark.
@@ -485,9 +484,6 @@ func (a *app) importTiger(path string) {
 		a.credRows = nil
 	}
 	a.saveConfig()
-	if a.settingsOpen {
-		a.openSettings() // its controls keep values of their own
-	}
 	a.imported(filepath.Base(path), server)
 }
 
@@ -499,9 +495,7 @@ func (a *app) imported(name, server string) {
 		return
 	}
 	a.notifyAction(locales.ImportedFile(name), locales.Connect(), func() {
-		if a.settingsOpen {
-			a.closeSettings()
-		}
+		a.toMain()
 		a.server = server
 		a.connect()
 	})
@@ -824,7 +818,7 @@ func main() {
 			HideWindowButtons: ownControls,
 			// macOS centers the buttons in its own, lower title bar.
 			TrafficLightPosition: &mygo.Point{X: trafficInset, Y: trafficInset},
-			BackgroundColor:      "light-dark(#efe1e6, #231e27)",
+			BackgroundColor:      windowBackground,
 			Content:              ui.View(a.view),
 			Hidden:               runtime.GOOS == "darwin" && backgroundHost,
 		})
@@ -864,6 +858,7 @@ func main() {
 			}
 		})
 		win.OnClosed(func() {
+			a.closeSettings()
 			a.stopHiddenDesktop()
 			a.stopMacHost()
 			a.flushConfigSave()
@@ -887,6 +882,9 @@ func main() {
 				t.title = "" // said again in the new language
 				a.setTitle(t, t.sess != nil && t.sess.Encrypted())
 			}
+			if a.settingsWin != nil {
+				a.settingsWin.SetTitle(locales.Settings())
+			}
 			a.refresh()
 		})
 		a.beep = mygo.Shell.Beep
@@ -905,27 +903,14 @@ func main() {
 					}
 				}
 			}
-			if on {
-				a.applyWidthLimit(0) // a limited window could not fill the screen
-			}
 			win.SetFullScreen(on)
 		}
-		a.windowState = func() (int, bool, bool) {
-			width, _ := win.Size()
-			return width, win.IsMaximized(), win.IsFullScreen()
-		}
-		a.setWidthLimit = func(width int) {
-			win.SetMaximumSize(width, 0)
-			win.SetMaximizable(width == 0)
-		}
-		// Its state can change after its last resize.
-		for _, on := range []func(func()) func(){win.OnUnmaximize, win.OnEnterFullScreen, win.OnLeaveFullScreen} {
-			on(func() { a.post(func() {}) })
-		}
+		a.wireSettings(win)
 		filters := []mygo.FileFilter{{Name: "TigerVNC", Extensions: []string{"tigervnc"}}}
 		a.importFile = func() {
+			parent := a.settingsWin // Settings offer both
 			go func() {
-				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: locales.ImportTigerTitle(), Filters: filters})
+				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: parent, Title: locales.ImportTigerTitle(), Filters: filters})
 				if err != nil || len(paths) == 0 {
 					a.post(func() { a.importError(err) })
 					return
@@ -934,9 +919,9 @@ func main() {
 			}()
 		}
 		a.exportFile = func() {
-			server := a.server
+			server, parent := a.server, a.settingsWin
 			go func() {
-				path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, Title: locales.ExportTigerTitle(),
+				path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: parent, Title: locales.ExportTigerTitle(),
 					DefaultPath: "MyVNC.tigervnc", Filters: filters})
 				a.post(func() {
 					if err == nil && path != "" {

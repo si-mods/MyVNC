@@ -627,14 +627,13 @@ func TestModalHookKeyAndTabActivateCleanup(t *testing.T) {
 	tb2 := a.newTab()
 	tb2.rdp = &win32.RDP{}
 
-	// editOpen, addOpen, and credOpen all report modal() and suppress hookKey and rdpShown().
+	// editOpen and addOpen report modal() and suppress hookKey and rdpShown().
 	for _, tc := range []struct {
 		name string
 		set  func(bool)
 	}{
 		{"editOpen", func(v bool) { a.editOpen = v }},
 		{"addOpen", func(v bool) { a.addOpen = v }},
-		{"credOpen", func(v bool) { a.credOpen = v }},
 	} {
 		tc.set(true)
 		if !a.modal() {
@@ -651,18 +650,13 @@ func TestModalHookKeyAndTabActivateCleanup(t *testing.T) {
 		tc.set(false)
 	}
 
-	// Activating another tab clears edit/add dialogs and passwords, and keeps RDP aside when Settings is open.
+	// Activating another tab clears edit/add dialogs and passwords.
 	a.editOpen, a.editForm.pass = true, "edit-secret"
 	a.addOpen, a.pass, a.addErr, a.errText = true, "add-secret", "bad host", "bad host"
-	a.settingsOpen = true
 	a.activate(tb1)
 	if a.editOpen || a.editForm.pass != "" || a.addOpen || a.pass != "" || a.addErr != "" || a.errText != "" {
 		t.Fatalf("activate did not clear modal state: editOpen=%v editPass=%q addOpen=%v pass=%q addErr=%q errText=%q",
 			a.editOpen, a.editForm.pass, a.addOpen, a.pass, a.addErr, a.errText)
-	}
-	a.activate(tb2)
-	if !tb2.rdpAside || a.rdpShown() {
-		t.Fatalf("activate RDP tab while settingsOpen: rdpAside=%v rdpShown=%v, want true, false", tb2.rdpAside, a.rdpShown())
 	}
 	tb2.rdp = nil // avoid nil-handle native cleanup on close
 
@@ -758,17 +752,6 @@ func TestKeyboardCaptureSyncsAcrossModalsFocusAndDirectText(t *testing.T) {
 	a.bump()
 	if !a.grabbed {
 		t.Fatalf("grab did not restore after closing session menu: log=%v", grabLog)
-	}
-
-	a.settingsOpen = true
-	a.bump()
-	if a.grabbed {
-		t.Fatalf("grab stayed active while settings opened: log=%v", grabLog)
-	}
-	a.settingsOpen = false
-	a.bump()
-	if !a.grabbed {
-		t.Fatalf("grab did not restore after closing settings: log=%v", grabLog)
 	}
 
 	// Blur releases grab and suppresses direct text; focus restores both.

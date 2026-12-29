@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/locales"
@@ -174,7 +175,6 @@ type screen struct {
 
 const (
 	screenHome = iota
-	screenSettings
 	screenRDP
 	screenSession
 	screenConnecting
@@ -183,8 +183,6 @@ const (
 
 func (a *app) screen() screen {
 	switch t := a.active; {
-	case a.settingsOpen:
-		return screen{screenSettings, nil}
 	case t == nil:
 		return screen{screenHome, nil}
 	case t.rdp != nil:
@@ -198,12 +196,24 @@ func (a *app) screen() screen {
 	}
 }
 
-func (a *app) view() {
+// windowView starts the view of a window: its themes, its menus, and the
+// toasts queued while the user is in it.
+func (a *app) windowView(settings bool) (*ui.Context, *colors) {
 	c := ui.Current()
-	a.svc = services{c}
 	setAppThemes(c)
 	c.SetMenuPresentation(ui.PopoverMenus)
-	k := colorsOf()
+	ui.Watch(a.rev.Get, func(int, int) {
+		if a.inSettings == settings {
+			a.flushPendingToasts(c)
+		}
+	})
+	return c, colorsOf()
+}
+
+// view is the main window's.
+func (a *app) view() {
+	c, k := a.windowView(false)
+	a.svc = services{c}
 	size := c.Size()
 	a.winSize = size.Peek()
 	ui.Watch(size.Get, func(sz, _ ui.Size) { a.winSize = sz })
@@ -212,28 +222,9 @@ func (a *app) view() {
 			a.rootScale = sc
 		}
 	})
-	ui.Watch(a.rev.Get, func(int, int) {
-		a.flushPendingToasts(c)
-	})
-	a.watchWidth(size)
-	// Settings cover an embedded Remote Desktop control, a native window.
-	ui.Watch(func() *tab {
-		a.rev.Get()
-		if a.settingsOpen {
-			return a.active
-		}
-		return nil
-	}, func(t, _ *tab) {
-		if t != nil && t.rdp != nil && a.win != nil {
-			t.rdp.Show(false)
-			t.rdpAside = true
-		}
-	})
 	a.tabKeys()
 	keyed(a, a.screen, func(sc screen) {
 		switch sc.kind {
-		case screenSettings:
-			a.settingsView()
 		case screenHome:
 			a.homeView()
 		case screenRDP:
@@ -247,11 +238,28 @@ func (a *app) view() {
 		}
 	})
 	a.prompts()
-	a.toastViewport(k)
+	a.toastViewport(k, false)
 }
 
-// services are the window's clipboard and redraws, for what is not a view.
+// services are a window's clipboard, toasts and announcements, for what is
+// not a view.
 type services struct{ c *ui.Context }
+
+// front are the services of the window the user is in.
+func (a *app) front() services {
+	if a.inSettings {
+		return a.settingsSvc
+	}
+	return a.svc
+}
+
+// textScale is how many times larger than usual the desktop wants text.
+func (sv services) textScale() float32 {
+	if sv.c == nil {
+		return 1
+	}
+	return ui.Untrack(func() float32 { return textScale(sv.c) })
+}
 
 func (sv services) WriteClipboard(text string) {
 	if sv.c != nil {
@@ -307,8 +315,8 @@ func (a *app) flushPendingToasts(c *ui.Context) {
 	}
 }
 
-// toastViewport renders non-blocking app-styled toasts across all screens.
-func (a *app) toastViewport(k *colors) {
+// toastViewport shows a window's toasts, in the app's look.
+func (a *app) toastViewport(k *colors, settings bool) {
 	ui.ToastViewportBase(func(viewport ui.Element) {
 		// At the bottom, in the middle; the pointer goes through to the
 		// window but for the toasts.
@@ -316,7 +324,7 @@ func (a *app) toastViewport(k *colors) {
 			s.Padding(func() s.Edges {
 				a.rev.Get()
 				bottom := float32(16)
-				if h := a.chipRect.H; h > 0 {
+				if h := a.chipRect.H; h > 0 && !settings {
 					bottom += h + 8 // above the transfer chip
 				}
 				return s.Pad(16, 16, bottom, 16)
@@ -326,10 +334,12 @@ func (a *app) toastViewport(k *colors) {
 		// its text stays off what is under it, and resting there holds it.
 		// Typing stays where it was, as with the remote screen.
 		toast.Root.KeepFocus().OnPointer(func(ui.PointerEvent) {})
-		box, root := &ui.Rect{}, toast.Root
-		a.toastRects = append(a.toastRects, box)
-		ui.OnCleanup(func() { a.toastRects = slices.DeleteFunc(a.toastRects, func(r *ui.Rect) bool { return r == box }) })
-		root.Draw(trackRect(&root, box, nil))
+		if !settings { // touches on the remote screen go around them
+			box, root := &ui.Rect{}, toast.Root
+			a.toastRects = append(a.toastRects, box)
+			ui.OnCleanup(func() { a.toastRects = slices.DeleteFunc(a.toastRects, func(r *ui.Rect) bool { return r == box }) })
+			root.Draw(trackRect(&root, box, nil))
+		}
 		panelLook(toast.Root, k).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(10, 14), s.Radius(12), s.MaxWidth(scaled(480)),
 			ui.Animate(&ui.Transition{Colors: true, Opacity: true, Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}}),
 			s.Enter(s.Y(12), s.Opacity(0)),
@@ -356,9 +366,12 @@ func (a *app) toastViewport(k *colors) {
 }
 
 // page lays out a view on the window's gradient, under the title bar.
-func (a *app) page(k *colors, bar, body func()) {
+func (a *app) page(k *colors, bar, body func()) { a.pageOf(a.win, k, bar, body) }
+
+// pageOf is page in the window win.
+func (a *app) pageOf(win *mygo.Window, k *colors, bar, body func()) {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(paintBackground).Children(func() {
-		a.titleBar(k, bar)
+		a.titleBar(win, k, bar)
 		body()
 	})
 }
@@ -579,7 +592,7 @@ func (a *app) tabKeys() {
 			list = append(list, shortcut{m, key, keymap.ActionTab1 + keymap.Action(i)})
 		}
 	}
-	a.show(func() bool { return !a.settingsOpen && len(a.tabs) > 0 }, func() {
+	a.show(func() bool { return len(a.tabs) > 0 }, func() {
 		for _, sc := range list {
 			ui.Shortcut(sc.mods, sc.key, a.on(func() { a.tabAction(sc.act) }))
 		}

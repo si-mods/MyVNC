@@ -53,7 +53,7 @@ func TestForgetAllTakesRemovedComputers(t *testing.T) {
 	a := newTestApp(t)
 	a.store("192.0.2.10", "192.0.2.11")
 	a.removeServerWithUndo("192.0.2.10")
-	a.setRemember(false, func() {})
+	a.setRemember(&a.addForget, false, func() {})
 	a.tt.Frame()
 	if !a.tt.HasText("The saved passwords of 2 computers are deleted. This cannot be undone.") {
 		t.Fatalf("texts %q", a.tt.Texts())

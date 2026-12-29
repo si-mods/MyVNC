@@ -117,14 +117,46 @@ type testApp struct {
 // testTester is the tests' window. Its Frame first tells the view that
 // the app's state changed (bump), as the window's handlers and posts do:
 // the tests change the state directly.
+//
+// It is the window the user is in: opening Settings makes it theirs, and
+// closing them, or toMain, the main one again.
 type testTester struct {
 	*ui.Tester
-	a *app
+	a              *app
+	main, settings *ui.Tester
+	closed         *ui.Tester // goes in the next frame, not inside its own handler
+	height         float32    // Resize's
+}
+
+func newTestTester(a *app) *testTester {
+	t := &testTester{a: a, main: ui.NewTester(a.view, 800, 600)}
+	t.Tester = t.main
+	a.showSettings = func() {
+		if t.settings == nil {
+			t.settings = ui.NewTester(a.settingsWindow, settingsW, max(settingsH, t.height))
+		}
+		t.Tester = t.settings
+	}
+	a.hideSettings = func() { t.Tester, t.settings, t.closed = t.main, nil, t.settings }
+	a.focusMain = func() { t.Tester = t.main }
+	return t
+}
+
+func (t *testTester) Resize(w, h float32) {
+	t.height = h
+	t.Tester.Resize(w, h)
 }
 
 func (t *testTester) Frame() {
+	if t.closed != nil {
+		t.closed.Close()
+		t.closed = nil
+	}
 	t.a.bump()
-	t.Tester.Frame()
+	t.main.Frame()
+	if t.settings != nil {
+		t.settings.Frame()
+	}
 }
 
 // menuItems are the items of the menu the window draws (PopoverMenus).
@@ -180,7 +212,7 @@ func newTestApp(t *testing.T) *testApp {
 	a.secrets = memSecrets{}
 	a.post = func(f func()) { a.posted <- func() { f(); a.bump() } }
 	a.postFrame = func(f func()) { a.posted <- func() { f(); a.bumpFrame() } }
-	a.tt = &testTester{ui.NewTester(a.view, 800, 600), a.app}
+	a.tt = newTestTester(a.app)
 	a.tt.Frame()
 	return a
 }
@@ -1210,7 +1242,8 @@ func TestTextScale(t *testing.T) {
 	if h := height("Clipboard"); h <= item {
 		t.Errorf("the sidebar's item stays %v high", h)
 	}
-	a.tt.Click("Back")
+	a.closeSettings()
+	a.tt.Frame()
 	for _, scale := range []float32{1, 1.5, 2.25} {
 		a.tt.SetPreferences(ui.Preferences{TextScale: scale})
 		a.tt.Resize(420, 480) // the least the window can be

@@ -184,13 +184,9 @@ func (a *app) activate(t *tab) {
 			title = t.title
 		}
 		if t.rdp != nil {
-			if a.settingsOpen {
-				t.rdpAside = true
-			} else {
-				// rdpView fits and raises it in the next frame.
-				t.rdp.Show(true)
-				t.rdp.Focus()
-			}
+			// rdpView fits and raises it in the next frame.
+			t.rdp.Show(true)
+			t.rdp.Focus()
 		}
 		if s := t.sess; s != nil {
 			s.SetBackground(false)

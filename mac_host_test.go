@@ -834,7 +834,8 @@ func TestMacHostPageAsksForThePairingState(t *testing.T) {
 	a.click("Reset Lockout")
 	a.until("no lockout", func() bool { return !a.mh.pairingLockedOut })
 
-	a.click("Back")
+	a.closeSettings()
+	a.tt.Frame()
 	a.tt.Advance(2 * time.Second)
 	mu.Lock()
 	before := asked

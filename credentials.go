@@ -354,7 +354,7 @@ func (a *app) forgetServerWithUndo(server string) {
 	}
 	user := a.cfg.Computers[server].Username
 	setUser("")
-	a.svc.AddToast(ui.Toast{
+	a.front().AddToast(ui.Toast{
 		ID:      "forget:" + server,
 		Title:   locales.ForgotCredentials(server),
 		Action:  locales.Undo(),
@@ -386,8 +386,8 @@ func (a *app) forgetServerWithUndo(server string) {
 
 // setRemember turns remembering passwords on or off, then runs then. Turning
 // it off deletes the stored passwords, so it asks first where there are any;
-// then does not run if the user says no.
-func (a *app) setRemember(on bool, then func()) {
+// q, of the window the user is in; then does not run if the user says no.
+func (a *app) setRemember(q *forgetQuestion, on bool, then func()) {
 	apply := func() {
 		if on != a.cfg.Remember {
 			a.cfg.Remember = on
@@ -397,7 +397,7 @@ func (a *app) setRemember(on bool, then func()) {
 	}
 	if !on && a.cfg.Remember {
 		if n := a.savedPasswords(); n > 0 {
-			a.forgetCount, a.forgetAsk, a.forgetYes = n, true, apply
+			*q = forgetQuestion{open: true, count: n, yes: apply}
 			return
 		}
 	}
@@ -409,7 +409,7 @@ func (a *app) setRemember(on bool, then func()) {
 func (a *app) rememberSwitched() {
 	on := a.cfg.Remember
 	a.cfg.Remember = !on
-	a.setRemember(on, func() {})
+	a.setRemember(&a.settingsForget, on, func() {})
 }
 
 // applyRemember applies a change to a.cfg.Remember: turning it off forgets

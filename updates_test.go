@@ -199,8 +199,8 @@ func TestImportTigerReportsItsResult(t *testing.T) {
 		t.Fatalf("texts %q", a.tt.Texts())
 	}
 	a.click("Connect")
-	if a.settingsOpen || a.active == nil || a.active.target != "127.0.0.1::1" {
-		t.Errorf("Connect: settings open %v, tab %+v", a.settingsOpen, a.active)
+	if a.inSettings || a.active == nil || a.active.target != "127.0.0.1::1" {
+		t.Errorf("Connect: in settings %v, tab %+v", a.inSettings, a.active)
 	}
 	a.exported(filepath.Join(a.dir, "out.tigervnc"), nil)
 	a.tt.Frame()

@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/locales"
@@ -28,12 +29,15 @@ const (
 // Windows, whose own would look like none of the rest of it.
 var ownControls = runtime.GOOS == "windows"
 
+// windowBackground shows until a window draws its first frame.
+const windowBackground = "light-dark(#efe1e6, #231e27)"
+
 // closeRed is the face of the close button under the pointer: Windows 11's.
 var closeRed = s.Hex("#c42b1c")
 
 // titleBar draws a title bar that drags the window: fn's elements, then
-// the window's controls.
-func (a *app) titleBar(k *colors, fn func()) {
+// the controls of the window, win.
+func (a *app) titleBar(win *mygo.Window, k *colors, fn func()) {
 	bar := ui.Current().TitleBar()
 	ui.Row().Style(s.Height(titleH), s.NoShrink(true), s.Gap(10), s.Align(s.Center),
 		s.Padding(func() s.Edges {
@@ -47,14 +51,14 @@ func (a *app) titleBar(k *colors, fn func()) {
 			return s.Pad(0, max(b.Right, 8), 0, left)
 		})).DragWindow().Children(func() {
 		fn()
-		a.windowControls(k)
+		a.windowControls(win, k)
 	})
 }
 
 // rdpShown reports whether a Remote Desktop control covers the window
 // under the title bar.
 func (a *app) rdpShown() bool {
-	return a.active != nil && a.active.rdp != nil && !a.settingsOpen && !a.modal()
+	return a.active != nil && a.active.rdp != nil && !a.modal()
 }
 
 // barTip is e's tooltip in the title bar. Under the title bar a Remote
@@ -80,31 +84,31 @@ func barTip[V ui.StringValue](e ui.Element, text V, beside, after bool) ui.Eleme
 // windowControls draws the buttons that minimize, maximize and close the
 // window, when it has none of its own; close's face turns red, as
 // Windows has it.
-func (a *app) windowControls(k *colors) {
-	win := a.win
+func (a *app) windowControls(win *mygo.Window, k *colors) {
 	if !ownControls || win == nil {
 		return
 	}
-	beside := a.rdpShown()
+	beside := win == a.win && a.rdpShown()
 	a.show(func() bool { return !win.IsFullScreen() }, func() {
 		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			ui.Box().Style(s.Width(1), s.Height(16), s.Margin(0, 6), s.Background(k.tabSep))
 			barTip(captionButton(k, "minus", locales.WindowMinimize(), 16), locales.WindowMinimize(), beside, false).OnClick(win.Minimize)
 			keyed(a, win.IsMaximized, func(maximized bool) {
+				if !win.IsMaximizable() {
+					return
+				}
 				glyph, label := "square", locales.WindowMaximize()
 				if maximized {
 					glyph, label = "copy", locales.WindowRestore()
 				}
 				// MaximizeButton shows Windows 11's snap layouts over the button.
-				barTip(captionButton(k, glyph, label, 13), label, beside, false).MaximizeButton().
-					Disabled(a.is(func() bool { return a.settingsOpen && !maximized })). // see watchWidth
-					OnClick(a.on(func() {
-						if maximized {
-							win.Unmaximize()
-						} else {
-							win.Maximize()
-						}
-					}))
+				barTip(captionButton(k, glyph, label, 13), label, beside, false).MaximizeButton().OnClick(a.on(func() {
+					if maximized {
+						win.Unmaximize()
+					} else {
+						win.Maximize()
+					}
+				}))
 			})
 			white := s.TextColor(s.Hex("#ffffff"))
 			b := ui.ButtonBase().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(30/2.6),

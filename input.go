@@ -386,10 +386,10 @@ func (a *app) flushAltGr() {
 }
 
 // modal reports whether a dialog takes the keyboard from the session:
-// the active tab's, or the window's. A background tab's prompts wait.
+// the active tab's, or the main window's. A background tab's prompts wait.
 func (a *app) modal() bool {
 	t := a.active
-	return a.settingsOpen || a.closeAsk || a.stopAsk || a.editOpen || a.addOpen || a.credOpen || t != nil && (t.menuOpen || t.authOpen || t.keyOpen || t.warnOpen || t.certOpen || t.sessOpen || t.dlOpen || t.xfers.Asking() != nil)
+	return a.closeAsk || a.stopAsk || a.editOpen || a.addOpen || t != nil && (t.menuOpen || t.authOpen || t.keyOpen || t.warnOpen || t.certOpen || t.sessOpen || t.dlOpen || t.xfers.Asking() != nil)
 }
 
 // wantRemoteKeys reports whether the active remote session (non-RDP,

@@ -51,7 +51,7 @@ func (a *app) rdpView(t *tab) {
 	keyed(a, func() bool { return a.win != nil && a.win.IsFullScreen() }, func(full bool) {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(paintBackground).Children(func() {
 			if !full {
-				a.titleBar(k, func() {
+				a.titleBar(a.win, k, func() {
 					a.tabsBar(k, true)
 					barTip(iconButton(k, "unplug", locales.Disconnect(), 30, 16), locales.Disconnect()+"  Ctrl+Alt+Shift+Q", true, false).
 						OnClick(a.on(func() { a.closeTab(t) }))
@@ -1000,7 +1000,7 @@ func (a *app) transferEnded(t *tab, j *viewer.Transfer) {
 	if !a.has(t) {
 		return
 	}
-	if t == a.active && !a.settingsOpen {
+	if t == a.active {
 		if t.menuOpen {
 			return // the panel lists it
 		}
@@ -1012,7 +1012,7 @@ func (a *app) transferEnded(t *tab, j *viewer.Transfer) {
 	}
 	toast := pendingToast{msg: transferEnd(j), action: locales.View(), onAct: a.on(func() {
 		if a.has(t) {
-			a.settingsOpen = false
+			a.toMain()
 			a.activate(t)
 			a.openTransfers(t)
 		}

@@ -1,8 +1,6 @@
 {
   "@@locale": "en",
   "settings": "Settings",
-  "back": "Back",
-  "@back": { "description": "Settings title bar button that applies the settings and returns home." },
   "cancel": "Cancel",
   "ok": "OK",
   "dismiss": "Dismiss",

@@ -158,8 +158,8 @@ func TestRememberSwitchAsksBeforeForgetting(t *testing.T) {
 	}
 	// With nothing to lose it just turns.
 	a.click("Remember password", "Remember password")
-	if a.cfg.Remember || a.forgetAsk {
-		t.Errorf("remember %v, asking %v", a.cfg.Remember, a.forgetAsk)
+	if a.cfg.Remember || a.settingsForget.open {
+		t.Errorf("remember %v, asking %v", a.cfg.Remember, a.settingsForget.open)
 	}
 }
 

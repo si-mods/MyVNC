@@ -1390,6 +1390,9 @@ func (a *app) applyParams(p *params.Viewer) {
 	if a.sc != nil {
 		a.sc.SetModifiers(a.mods)
 	}
+	if a.settingsOpen {
+		a.loadSettings()
+	}
 }
 
 // loadTiger reads a .tigervnc file into p and returns its server.

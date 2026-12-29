@@ -51,7 +51,7 @@ func TestLocales(t *testing.T) {
 					t.Errorf("settings: no %q in %q", s, a.tt.Texts())
 				}
 			}
-			a.settingsOpen = false
+			a.closeSettings()
 			a.server = server
 			a.connect()
 			a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
