@@ -3,6 +3,19 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 1.0.0-beta.4
+
+- MyVNC keeps up to 500 saved computers. Before, it kept 50.
+- Removing a computer moves the focus to the next card. Ctrl+Z (Cmd+Z on a Mac) brings it back while the Undo message shows.
+- An address that starts with a protocol, such as `rdp://`, sets the protocol of the computer.
+- The shortcut that opens the session panel also closes it, and the full screen shortcut works while the panel is open.
+- "Keyboard ungrabbed" says what it means. Click it to send system shortcuts to the remote computer again.
+- File transfers say what they wait for, and show a spinner when the size is unknown.
+- When a connection fails, the main button has the focus and Escape closes the tab.
+- Settings: Scaling and Zoom are off while Dynamic resolution is on, as they have no effect then. Max fps and H.264 GOP are menus.
+- MyVNC follows the high-contrast setting of the system. Most dialogs and the session panel open and close with a short animation.
+- MyVNC says so when it cannot save your settings.
+
 ## 1.0.0-beta.3
 
 - Settings open in a window of their own. Its width is fixed; drag its top or bottom edge to change its height. A remote session stays in view beside it. Close it with its close button or Escape.
