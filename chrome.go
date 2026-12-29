@@ -96,13 +96,15 @@ func (a *app) windowControls(k *colors) {
 					glyph, label = "copy", locales.WindowRestore()
 				}
 				// MaximizeButton shows Windows 11's snap layouts over the button.
-				barTip(captionButton(k, glyph, label, 13), label, beside, false).MaximizeButton().OnClick(a.on(func() {
-					if maximized {
-						win.Unmaximize()
-					} else {
-						win.Maximize()
-					}
-				}))
+				barTip(captionButton(k, glyph, label, 13), label, beside, false).MaximizeButton().
+					Disabled(a.is(func() bool { return a.settingsOpen && !maximized })). // see watchWidth
+					OnClick(a.on(func() {
+						if maximized {
+							win.Unmaximize()
+						} else {
+							win.Maximize()
+						}
+					}))
 			})
 			white := s.TextColor(s.Hex("#ffffff"))
 			b := ui.ButtonBase().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(30/2.6),

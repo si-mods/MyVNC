@@ -215,6 +215,7 @@ func (a *app) view() {
 	ui.Watch(a.rev.Get, func(int, int) {
 		a.flushPendingToasts(c)
 	})
+	a.watchWidth(size)
 	// Settings cover an embedded Remote Desktop control, a native window.
 	ui.Watch(func() *tab {
 		a.rev.Get()

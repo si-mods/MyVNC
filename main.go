@@ -295,10 +295,13 @@ type app struct {
 	newRDP                  func() (*win32.RDP, error)
 	rdpConnect              func(r *win32.RDP, host string, port int, user, pass, domain string) error
 	setFullScreen           func(bool)
-	setGrab                 func(on bool) // toggles low-level keyboard grab of Win, Alt+Tab…
-	closeKeyboard           func()        // uninstalls the Win32 keyboard hook & grab on shutdown
-	grabbed                 bool          // last grab state applied via setGrab
-	remoteKeyOwned          bool          // whether a remote session owned keyboard input on last sync
+	windowState             func() (width int, maximized, full bool)
+	setWidthLimit           func(width int) // 0 for none
+	widthLimit              int             // as set last
+	setGrab                 func(on bool)   // toggles low-level keyboard grab of Win, Alt+Tab…
+	closeKeyboard           func()          // uninstalls the Win32 keyboard hook & grab on shutdown
+	grabbed                 bool            // last grab state applied via setGrab
+	remoteKeyOwned          bool            // whether a remote session owned keyboard input on last sync
 	beep                    func()
 	localLED                func() uint32
 	setLED                  func(uint32) error
@@ -902,7 +905,22 @@ func main() {
 					}
 				}
 			}
+			if on {
+				a.applyWidthLimit(0) // a limited window could not fill the screen
+			}
 			win.SetFullScreen(on)
+		}
+		a.windowState = func() (int, bool, bool) {
+			width, _ := win.Size()
+			return width, win.IsMaximized(), win.IsFullScreen()
+		}
+		a.setWidthLimit = func(width int) {
+			win.SetMaximumSize(width, 0)
+			win.SetMaximizable(width == 0)
+		}
+		// Its state can change after its last resize.
+		for _, on := range []func(func()) func(){win.OnUnmaximize, win.OnEnterFullScreen, win.OnLeaveFullScreen} {
+			on(func() { a.post(func() {}) })
 		}
 		filters := []mygo.FileFilter{{Name: "TigerVNC", Extensions: []string{"tigervnc"}}}
 		a.importFile = func() {
