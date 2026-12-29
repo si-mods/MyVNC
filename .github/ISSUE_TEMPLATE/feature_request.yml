@@ -1,0 +1,32 @@
+name: Feature request / 功能建议
+description: Something MyVNC should do, or do better. / 希望新增或改进的功能
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in English or Chinese. / 中英文均可。
+        The [roadmap](https://github.com/si-mods/MyVNC/blob/main/ROADMAP.md) lists what is planned. / 已有计划见路线图。
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do? / 你想做什么？
+      description: The task, and what is in the way today. / 使用场景，以及现在哪里不方便。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How should it work? / 希望怎样实现？
+      description: Your idea, or another app that does it well. / 你的想法，或做得好的其他软件。
+  - type: checkboxes
+    id: where
+    attributes:
+      label: Where / 涉及范围
+      options:
+        - label: Windows
+        - label: macOS
+        - label: Mac Companion (mdp://)
+        - label: Apple Remote Desktop (ard://)
+        - label: Remote Desktop (rdp://)
+        - label: VNC (vnc://)

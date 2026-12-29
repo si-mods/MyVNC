@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: FAQ
+    url: https://github.com/si-mods/MyVNC/blob/main/docs/FAQ.md
+    about: Which protocol to use, permissions, slow links, lid-closed Macs.
+  - name: 常见问题
+    url: https://github.com/si-mods/MyVNC/blob/main/docs/FAQ.zh-CN.md
+    about: 协议选择、权限、弱网、合盖使用等。
