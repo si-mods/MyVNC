@@ -6,13 +6,14 @@ sessions.
 - **Windows**: embeds the system `mstscax.dll` ActiveX control in a child
   window of the app, so NLA/CredSSP, RemoteFX/H.264, audio and clipboard
   are handled by Windows itself.
-- **macOS / Linux (non-Windows)**: uses MyVNC's built-in pure-Go RDP
-  protocol stack (`rdp/`), supporting TLS & CredSSP (NLA/NTLMv2),
-  Fast-Path output, RDP 6.0 Planar and Interleaved RLE bitmaps, remote
-  cursors, keyboard & mouse/wheel input, text clipboard (`cliprdr`), and
-  dynamic display resize (`drdynvc` / `MS-RDPEDISP`), rendered directly on
-  MyVNC's standard session canvas with full tab, scaling, and shortcut
-  support.
+- **macOS**: uses MyVNC's own RDP client in pure Go (`rdp/`), with TLS and
+  CredSSP (NLA/NTLMv2). It speaks the RDP 8+ graphics pipeline
+  (`MS-RDPEGFX`) with H.264 (AVC420 and AVC444), ClearCodec, RemoteFX
+  Progressive and Planar. VideoToolbox decodes the H.264 and Metal draws it.
+  A server without that pipeline sends the older bitmap updates, which can
+  use Planar or Interleaved RLE. Remote cursors, keyboard, mouse and wheel,
+  text clipboard (`cliprdr`) and dynamic resize (`MS-RDPEDISP`) work; sound
+  does not. The picture is drawn on the same canvas as a VNC session.
 
 ## Use
 
@@ -31,10 +32,10 @@ card's context menu (**Export .rdp…**). Exported `.rdp` files never include
 passwords.
 
 The account name and password come from the connection dialog, or from
-Settings → Credentials when the server has a record there. A password the
-control accepts is kept in the system credential store, like a VNC one. If
-no password is given, the control shows its own credential prompt.
-Certificate prompts are suppressed (authentication level 0).
+Settings → Credentials when the server has a record there. While **Remember
+password** is on, a password that the server accepted is kept in the system
+credential store, like a VNC one. If no password is given, the control asks
+for it on Windows, and MyVNC asks on macOS.
 
 The scheme is what selects RDP: a bare `host:3389` stays a VNC address, as
 TigerVNC reads it, and VNC against an RDP port waits for a banner that never
@@ -42,10 +43,25 @@ comes. `viewer.ParseURL` validates the address first, so an unknown scheme,
 a host that cannot be dialled or a port out of range is refused with a
 reason before anything is saved or dialled.
 
-Each RDP session opens in its own tab, next to VNC and ARD tabs
-([tabs.md](tabs.md)). While an RDP tab is shown, the native control covers
-the window below the title bar and receives all input, except two kinds of
-keys that the keyboard hook takes first:
+### Server certificates
+
+- **Windows**: MyVNC does not warn when the server's certificate cannot be
+  verified (it sets the control's `AuthenticationLevel` to 0). Another computer
+  on the way could pose as the server without you noticing. Connect only over a
+  network you trust, or through a VPN.
+- **macOS**: MyVNC asks about a certificate it does not know for that address.
+  You can reject it, accept it once or always accept it. If the server later
+  shows another certificate than the one you always accept, MyVNC refuses to
+  connect.
+
+### Tabs and keys
+
+Each RDP session opens in its own tab, next to the other tabs
+([tabs.md](tabs.md)).
+
+**On Windows** the native control covers the window below the title bar while
+the tab is shown, and receives all input, except two kinds of keys that the
+keyboard hook takes first:
 
 - **Ctrl+Alt+Shift+Q** closes that tab; the other tabs stay open.
 - The tab shortcuts (with the shortcut modifiers, Ctrl+Alt by default):
@@ -53,35 +69,44 @@ keys that the keyboard hook takes first:
   right one is AltGr on many layouts and types characters with Ctrl+Alt.
 
 The mouse can always switch tabs in the title bar. Full screen does not
-apply to RDP tabs: showing one leaves full screen, and a VNC tab shown
-after it goes back to it.
+apply to RDP tabs on Windows: showing one leaves full screen, and a VNC tab
+shown after it goes back to it.
 
 Signing out or disconnecting on the remote side closes the tab. Any other
 end leaves the tab with the error and Retry.
 
+**On macOS** an RDP tab works like a VNC tab, with the session panel, full
+screen and the same shortcuts. When the remote side ends the session, also by
+signing out, that counts as a dropped connection: MyVNC reconnects if
+**Reconnect when the connection drops** is on.
+
+### Size and scale
+
 By default the remote desktop follows the window size and the scale of this
 PC. To set them by hand, right-click the computer's card and choose
-**Edit...**. **Resolution** is Follow window, a common size or a custom
+**Edit…**. **Resolution** is Follow window, a common size or a custom
 width and height (200 to 8192, the width even); a fixed size does not follow
-the window, and a picture larger than the window is scaled down to it (smart
-sizing never scales up). **Scale** is Follow this PC
-or 100 to 300 percent. **Scale the picture on this PC** is for servers that
-ignore the scale, such as xrdp: the remote desktop gets the size of the window
-divided by the scale, at 100%, and the control zooms the picture up by the
-scale (the `ZoomLevel` property of `IMsRdpExtendedSettings`, as mstsc's Zoom
-menu), so text has the size of this PC's. All are kept per computer and apply
-at the next connection.
+the window. **Scale** is Follow this PC or 100 to 300 percent. **Scale the
+picture on this PC** is for servers that ignore the scale, such as xrdp. All are
+kept per computer and apply at the next connection.
 
-## How it is hosted
+On Windows a picture larger than the window is scaled down to it; smart sizing
+never scales up. With **Scale the picture on this PC** the remote desktop gets
+the size of the window divided by the scale, at 100%, and the control zooms the
+picture up by the scale (the `ZoomLevel` property of `IMsRdpExtendedSettings`,
+as mstsc's Zoom menu), so text has the size of this PC's.
+
+## How the Windows control is hosted
 
 `internal/win32/rdp_windows.go`:
 
 1. `OleInitialize` on the UI thread.
 2. `CoCreateInstance` of a Microsoft RDP Client Control CLSID (version 13/12/
    11/10, whichever is registered).
-3. `IDispatch` automation for `Server`, `UserName`, `AdvancedSettings2`
-   (`RDPPort`, `AuthenticationLevel`, `EnableCredSspSupport`, `SmartSizing`,
-   `ClearTextPassword`, desktop size) and `Connect`.
+3. `IDispatch` automation: `Server`, `UserName`, `Domain`, `DesktopWidth` and
+   `DesktopHeight` on the control itself; `RDPPort`, `AuthenticationLevel`,
+   `EnableCredSspSupport`, `SmartSizing` and `ClearTextPassword` on its
+   `AdvancedSettings2`; then `Connect`.
 4. In-place activation through a minimal `IOleClientSite` / `IOleInPlaceSite`
    implemented with `syscall.NewCallback`, then `DoVerb(OLEIVERB_INPLACEACTIVATE)`.
 5. The control's window is parented to a `STATIC` child of the main window and
@@ -104,19 +129,7 @@ at the next connection.
    SmartSizing stays on as a fallback for servers without dynamic resize; it
    only scales a desktop larger than the window down. xrdp ignores both the
    resize and the scale factor.
-
-## Limits
-
-- The embedded ActiveX host (`mstscax.dll`) is Windows-only (OS component, no
-  extra download). On macOS, MyVNC uses its built-in pure-Go RDP 8+
-  (`MS-RDPEGFX`) client instead, with VideoToolbox/Metal GPU H.264 decoding.
-- On Windows ActiveX sessions, the app cannot see connection state: the
-  control shows its own errors and disconnect UI. Ctrl+Alt+Shift+Q closes
-  the tab.
-- `DesktopWidth`/`DesktopHeight` are properties of the control itself; set
-  on `AdvancedSettings2`, as before this release, they were ignored.
-- Verified against a live Windows host (192.0.2.20) with a saved
-  `MicrosoftAccount\jdoe` credential: `Connected=true`, negotiated desktop
-  1262x853, TCP and UDP transports established, and the remote desktop
-  rendered inside the app. CI has no Windows host, so this stays a local
-  check.
+8. An event sink (`internal/win32/rdpevents_windows.go`) reports the control's
+   events. After `OnLoginComplete` MyVNC keeps the account and the password,
+   `OnLogonError` goes to the log, and `OnDisconnected` closes the tab or shows
+   the error.

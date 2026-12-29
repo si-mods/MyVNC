@@ -126,6 +126,24 @@ and the second row's old values were measured with one more network hop.
 growing before. With real capture of a 1080p60 display full of motion, a
 4 Mbit/s link settled at 20 to 28 pictures a second and about 0.1 s. With `MYVNC_TEST_TOKEN` the test measures a real host.
 
+### Still pictures
+
+A still picture is encoded again in small steps, each on top of the one before
+(`StillRefiner`). A second encoder for still pictures, apart from the moving
+ones, was considered and measured against this: with scrolling text the first
+pictures after a pause are 7 to 40 ms late, so there is nothing to gain, and
+each still would cost 0.6 to 1 MB. Below 8 Mbit/s a step can take the link for
+half a second. VideoToolbox does not keep to `DataRateLimits` for these steps.
+
+### Parity for lost datagrams (FEC)
+
+Over UDP a lost datagram costs a round trip, and every picture behind it waits.
+From 0.2% loss on a way of 20 ms and more the Mac adds one parity datagram to
+each 10 (from 1% to each 5) datagrams of a picture or of sound (`ParityPlan` in
+`MediaPath.swift`). The client's reports tell the loss. Measured with scrolling
+text at 100 ms and 2% loss: 4 to 49 pictures a second became 47 to 51, and the
+usual delay of a picture fell from about 100 to 15 ms. A local network gets none.
+
 ## Decode capacity (High Performance)
 
 The network loop above sees only the link. `viewer/decodelimit.go` adds
@@ -179,17 +197,19 @@ without asking and only TCP pushes back. Nothing there is changed.
 
 ## Profiles
 
-`viewer.Config.ApplyProfile` sets a coherent preset:
+The presets on **Settings → Video** set these values together
+(`applyVideoPreset` in `settings_view.go`, `viewer.Config.ApplyProfile`):
 
-| Profile | JPEG | Compression | Max fps | H.264 kbit/s | GOP |
+| Preset | JPEG | Compression | Max fps | Video bitrate limit (kbit/s) | Keyframe interval (pictures) |
 |---|---:|---:|---:|---:|---:|
-| LAN | 8 | 2 | unlimited | adaptive | 0 (no forced keyframe) |
-| WAN | 6 | 4 | 30 | 15000 | 60 |
-| Mobile | 4 | 6 | 30 | 8000 | 120 |
+| Automatic | 8 | 2 | unlimited | adaptive | 0 (no forced keyframe) |
+| Crisper text | 9 | 1 | unlimited | adaptive | 0 (no forced keyframe) |
+| Smoother | 6 | 4 | 30 | 15000 | 60 |
+| Low data | 4 | 6 | 30 | 8000 | 120 |
 
-A profile is applied when selected; it is not a mode that tracks later
-manual edits. The video page warns when Legacy MJPEG is selected:
-MJPEG can use 5-20x the bandwidth of H.264 at similar quality.
+A preset is applied when selected; it is not a mode that tracks later
+manual edits. The video page warns when **JPEG (Tight)** is selected:
+it can use 5-20x the bandwidth of H.264 at similar quality.
 
 ## Caches
 
@@ -203,6 +223,24 @@ cached. The cache holds at most 8 MiB and only tiles up to 256x256.
 CopyRect areas and ARD cursor shapes are counted when reused. The HUD
 shows cache hits/misses, CopyRect rectangles and per-encoding traffic
 when more than one encoding is in use.
+
+## Parallel decoding
+
+`rfb/decodemgr.go` decodes the rectangles of a standard update on several
+goroutines: one per processor Go may use, at most 16. It keeps TigerVNC's rules
+for which rectangles must stay in order.
+
+When this came in (commit 1e38d19, 2026-10-18, first released in v0.0.4), a 4K
+frame in Tight went from about 100 ms to about 21 ms. The computer and the test
+picture were not recorded. To measure your own:
+
+```sh
+go test -run x -bench SessionFrames ./viewer
+```
+
+It sends full-screen updates over a local connection at 1920x1080 and 3840x2160.
+`ns/op` is the time per frame; `decode-ms/frame` adds up the time of all
+goroutines.
 
 ## Mixed encodings
 
@@ -219,10 +257,10 @@ server feature, not something a viewer can impose.
 The ARD media receiver counts access units, key pictures, key-picture
 bytes and pictures since the last key. It asks for a keyframe (PLI or a
 Refresh for the current size) when the depacketizer reports loss, at most
-once per 500 ms. A positive `GOP` additionally asks for one after that
-many pictures; 0 lets the Mac choose. The HUD shows keyframes per second
-and their share of the traffic; the stats tell whether a fixed GOP is
-worth its recovery cost.
+once per 500 ms. A positive keyframe interval (`GOP`) additionally asks for
+one after that many pictures; 0 lets the Mac choose. The HUD shows keyframes
+per second and their share of the traffic; the stats tell whether a fixed
+interval is worth its recovery cost.
 
 RFB H.264 has no standard GOP/LTR control: the server's encoder owns it.
 A viewer can only advertise the encoding and report what it measured.
@@ -242,17 +280,3 @@ and AV1 screen tools save 2-4x over generic HEVC for text and UI.
   back to software.
 - No stock RFB server sends either. This is future-proofing for a native
   PiKVM/NanoKVM-style transport, not a change a stock server can use.
-
-A still picture is encoded again in small steps, each on top of the one before
-(`StillRefiner`). A second encoder for still pictures, apart from the moving
-ones, was considered and measured against this: with scrolling text the first
-pictures after a pause are 7 to 40 ms late, so there is nothing to gain, and
-each still would cost 0.6 to 1 MB. Below 8 Mbit/s a step can take the link for
-half a second. VideoToolbox does not keep to `DataRateLimits` for these steps.
-
-Over UDP a lost datagram costs a round trip, and every picture behind it waits.
-From 0.2% loss on a way of 20 ms and more the Mac adds one parity datagram to
-each 10 (from 1% to each 5) datagrams of a picture or of sound (`ParityPlan` in
-`MediaPath.swift`). The client's reports tell the loss. Measured with scrolling
-text at 100 ms and 2% loss: 4 to 49 pictures a second became 47 to 51, and the
-usual delay of a picture fell from about 100 to 15 ms. A local network gets none.
