@@ -1,4 +1,4 @@
-// The app's look, after GoRex and Yosei: a soft warm-neutral gradient behind
+// The app's look, after Yosei: a soft warm-neutral gradient behind
 // translucent cards, in light and dark palettes of its own; the stock widgets
 // take the same colors. The font is Segoe UI Variable on Windows and the
 // platform's native system UI font elsewhere.

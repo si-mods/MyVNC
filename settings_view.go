@@ -136,7 +136,7 @@ func (a *app) toMain() {
 }
 
 // settingsView is what the Settings window shows: a sidebar of
-// pages and the one chosen beside it, as GoRex's. The values of the
+// pages and the one chosen beside it. The values of the
 // controls hold as they are changed, and leaving applies them all.
 func (a *app) settingsView() {
 	k := colorsOf()

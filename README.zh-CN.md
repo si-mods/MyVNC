@@ -180,4 +180,4 @@ MyVNC 源代码采用 GNU 通用公共许可证第 2 版或（由你选择）任
 
 ## 致谢
 
-TigerVNC（查看器核心）、remotex（ARD 媒体通路）、rootshell-vnc（Mac 登录、剪贴板与隐私黑屏消息）、MyGo（原生 UI）、GoRex（视觉风格）、purego、go-text/typesetting、golang.org/x/text、Kubai Icons（图标）、FFmpeg、PyCryptodome、Parsec（交互灵感）。完整署名见 [README.third-party.md](README.third-party.md)。
+TigerVNC（查看器核心）、remotex（ARD 媒体通路）、rootshell-vnc（Mac 登录、剪贴板与隐私黑屏消息）、MyGo（原生 UI）、purego、go-text/typesetting、golang.org/x/text、Kubai Icons（图标）、FFmpeg、PyCryptodome、Parsec（交互灵感）。完整署名见 [README.third-party.md](README.third-party.md)。

@@ -12,7 +12,6 @@ MyVNC 自身的源代码采用 GPL-2.0-or-later（[LICENSE](LICENSE)）。二进
 | [remotex](https://github.com/aleonnet/remotex) | MIT ([LICENSES/remotex-MIT.txt](LICENSES/remotex-MIT.txt)) | ARD High Performance: media offer, reply parsing, SRTP/SRTCP, RTP depacketizer, RTCP feedback, display configuration (`rfb/ard/media`, `rfb/hp.go`) / ARD 高性能通路:媒体 offer、应答解析、SRTP/SRTCP、RTP 解包、RTCP 反馈、显示配置 |
 | [rootshell-vnc](https://github.com/kitknox/rootshell-vnc) | MIT ([LICENSES/rootshell-vnc-MIT.txt](LICENSES/rootshell-vnc-MIT.txt)) | Mac login (security type 33), Apple's clipboard and curtain messages (`rfb/auth/apple33.go`, `rfb/apple`) / Mac 登录(安全类型 33)、Apple 的剪贴板与隐私幕布消息 |
 | [Kubai Icons](https://icons.kubai.design) | MIT ([LICENSES/kubai-icons-MIT.txt](LICENSES/kubai-icons-MIT.txt)) | The title bar, settings, computer and session icons and their motion, in the line and duotone styles / 标题栏、设置、计算机与会话图标及其动效,采用线性与双色风格 |
-| GoRex | GPL-2.0-or-later | The look: palettes, gradient background, cards, title bar and window controls (`theme.go`, `chrome.go`). The parts used here belong to si-mods and are released under the license of MyVNC / 外观:配色、渐变背景、卡片、标题栏与窗口按钮。这里使用的部分归 si-mods 所有,按 MyVNC 的许可证发布 |
 | X.Org | MIT-style / MIT 风格 ([x11-keysyms.txt](LICENSES/x11-keysyms.txt), [xf86-input-evdev.txt](LICENSES/xf86-input-evdev.txt)) | By way of TigerVNC: the keysym tables (`viewer/keymap`) and the middle-button emulation (`viewer/emulatemb`) / 经由 TigerVNC:键盘符号表与中键模拟 |
 
 ## Libraries linked into the app / 链接进应用的库
