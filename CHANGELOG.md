@@ -3,6 +3,27 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 1.0.0
+
+The first stable 1.0. It has everything from the four betas; these are the changes since 0.10.14.
+
+- New look: two-tone icons, each in its own color, that move when you point at their button. Light mode is easier to read, and MyVNC follows the text size of Windows and the high-contrast setting of the system.
+- Settings open in a window of their own, so a remote session stays in view beside it.
+- New: choose Stable or Beta under Settings → Updates → Update channel. A beta you installed moves on to this version, and then follows Stable unless you chose Beta.
+- An update that cannot start is undone: the next start brings the previous version back.
+- Security questions: Enter no longer accepts an unknown certificate or host key. When a computer's identity changed, MyVNC says so and does not try again by itself.
+- Passwords: turning off "Remember password" asks before it deletes the saved ones. Removing a computer also deletes its passwords once Undo is over.
+- MyVNC keeps up to 500 saved computers. Before, it kept 50. Ctrl+Z (Cmd+Z on a Mac) brings back a computer you just removed.
+- File transfers say what they wait for, and when they are done or have failed. Closing a tab or the window asks before it stops one.
+- Tabs: the + button and the window buttons stay in view, and the active tab scrolls into view. Full screen stays while a session reconnects.
+- Hidden Desktop and Share This Mac: changed settings wait for "Restart Now" and no longer end running apps or sessions at once.
+- Fixed: on standard VNC servers every notch of the wheel also scrolled one step to the left.
+- Fixed: the click that closes the session menu, and clicks on a message, also clicked on the remote computer.
+- Fixed: without the Windows keyboard hook, as on a Mac, typing did not reach the remote computer until you clicked its screen.
+- Fixed: `MyVNC vnc://host` on the command line failed with a file error. Parameters before an `ard://`, `rdp://` or `mdp://` address, such as `-ViewOnly`, are no longer ignored.
+- Fixed: on Windows, installing a second update without restarting MyVNC in between failed with "Access is denied".
+- Fixed: after too many wrong pairing codes, the button to reset the lockout never showed on the Mac.
+
 ## 1.0.0-beta.4
 
 - MyVNC keeps up to 500 saved computers. Before, it kept 50.
