@@ -3,6 +3,15 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 1.0.1
+
+- Fixed: on a Mac, a Control-click reached the remote computer as a right click. It is now Ctrl and a left click, so selecting several items in Windows works, also while dragging. A real right click stays a right click.
+- New: Settings → About shows the version and the licenses. The license texts and third-party notices now come with the app.
+- Removed "Keep awake with lid closed" from Share This Mac: it needs a helper that the app does not include, so it had no effect.
+- Settings, Video: "Video bitrate limit" and "Keyframe interval" are the new names of "H.264 kbps" and "H.264 GOP". Max fps and Keyframe interval are off in the modes that do not use them.
+- On macOS 13, Share This Mac no longer shows, as it needs macOS 14. Connecting to other computers works there as before.
+- Fixed: `MyVNC --help` showed nothing in a Windows terminal.
+
 ## 1.0.0
 
 The first stable 1.0. It has everything from the four betas; these are the changes since 0.10.14.
