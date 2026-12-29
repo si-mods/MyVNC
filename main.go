@@ -375,7 +375,7 @@ func newApp(dir string) *app {
 		}
 	}
 	a.hd = newHiddenDesktopCtrl(runtime.GOOS == "windows", &a.cfg.HiddenDesktopPort)
-	a.mh = newMacHostCtrl(runtime.GOOS == "darwin", &a.cfg.MacHostPort)
+	a.mh = newMacHostCtrl(macSharingSupported(), &a.cfg.MacHostPort)
 	a.mh.adaptiveFPS = a.cfg.EffectiveMacHostAdaptiveFPS()
 	a.mh.curtain = a.cfg.EffectiveMacHostCurtain()
 	a.settingsSnap = cfgSnapshot(a.cfg)
@@ -761,6 +761,8 @@ func main() {
 	}
 	args, shotPath := takeShotArg(args)
 	args, backgroundHost := takeBackgroundHostArg(args)
+	// Without a host to run, a start in the background would show nothing.
+	backgroundHost = backgroundHost && macSharingSupported()
 	dir, err := mygo.App.Path(mygo.PathUserData)
 	if perf != nil {
 		dir, err = os.MkdirTemp("", "myvnc-perftest") // the user's settings stay as they are

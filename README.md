@@ -70,8 +70,8 @@ All figures below are measured on real builds and documented in [CHANGELOG.md](C
 
 Download prebuilt, CI-checksummed binaries from [GitHub Releases](https://github.com/si-mods/MyVNC/releases/latest) — no runtime installation required, with built-in delta auto-updates — or install via a package manager:
 
-- **macOS 14 or later (Apple Silicon)**:
-  - Homebrew:
+- **macOS 13 or later (Apple Silicon)**; sharing the Mac needs macOS 14 or later:
+  - Homebrew (macOS 14 or later):
     ```sh
     brew install --cask si-mods/tap/myvnc
     ```
