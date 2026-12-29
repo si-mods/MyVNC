@@ -61,7 +61,8 @@ func NewViewer() *Viewer {
 			SecurityTypeNames, SecurityTypeNames),
 		Shared:     NewBool("Shared", "Don't disconnect other viewers upon connection", false),
 		AutoSelect: NewBool("AutoSelect", "Auto select pixel format and encoding", true),
-		// TigerVNC also has JPEG; MyVNC decodes these. H.264 is Windows only.
+		// TigerVNC also has JPEG; MyVNC decodes these. H.264 decodes on
+		// Windows and macOS only.
 		PreferredEncoding: NewEnum("PreferredEncoding", "Preferred encoding to use (Tight, ZRLE, Hextile, H.264, AV1, Raw)",
 			[]string{"Tight", "ZRLE", "Hextile", "H.264", "AV1", "Raw"}, "Tight"),
 		CustomCompressLevel: NewBool("CustomCompressLevel",

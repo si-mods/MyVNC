@@ -146,7 +146,7 @@ func TestRDPLoginCompleteEmptyAndRememberedPasswords(t *testing.T) {
 	const removedServer, removedAddr = "rdp://192.0.2.13", "192.0.2.13:3389"
 	a.openWithUser(removedServer, "dave", "pw")
 	tb4 := a.active
-	a.removeServer(removedServer)
+	a.removeServerWithUndo(removedServer)
 	tb4.rdp.OnLoginComplete()
 	a.rdpLoginComplete(tb4, tb4.rdp, removedServer, removedAddr, "dave", "pw")
 	if _, ok := a.cfg.Computers[removedServer]; ok {

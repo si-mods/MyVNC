@@ -285,7 +285,7 @@ func (t *Transfers) Cancel(j *Transfer) {
 	running := j.cancel != nil
 	for i, f := range j.Files {
 		if f.State == FileSending {
-			// ponytail: a cancel inside the start delay, before NewItem,
+			// Limitation: a cancel inside the start delay, before NewItem,
 			// leaves nothing; the UI cannot tell and lists it anyway.
 			j.leftPartial(i)
 		}

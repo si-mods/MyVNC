@@ -1461,6 +1461,9 @@ func usage() string {
 	for _, p := range tigerParams(&viewer.Config{}).Params() {
 		fmt.Fprintf(&b, "  %s - %s (default=%s)\n", p.Name(), p.Description(), p.DefaultStr())
 	}
-	b.WriteString("  -verbose - debug level in the log\n")
+	b.WriteString("  -verbose - debug level in the log, as with MYVNC_LOG=debug in the environment\n")
+	b.WriteString("\nOther modes, with the flag as the first argument:\n" +
+		"  --mcp [--help] - serve AI agents over MCP on stdin and stdout, without a window\n" +
+		"  --serve-hidden [-help] - serve a hidden desktop over VNC, without a window (Windows only)\n")
 	return b.String()
 }

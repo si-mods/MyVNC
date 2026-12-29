@@ -463,7 +463,7 @@ func toUnicode(vk uint16, state *[256]byte, hkl uintptr, keep bool) (rune, int) 
 	}
 	n := call(0)
 	r := rune(buf[0])
-	// ponytail: bounded where upstream loops forever; no layout needs more than two.
+	// Bounded, where upstream loops forever; no layout needs more than two.
 	for i := 0; n < 0 && i < 4; i++ {
 		if call(0) >= 0 {
 			break

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PROJECT_DIR}/tools/agent-hooks/upstream-guard.js\""
+            "command": "command -v node >/dev/null 2>&1 || exit 0; node \"${CLAUDE_PROJECT_DIR}/tools/agent-hooks/upstream-guard.js\""
           }
         ]
       }

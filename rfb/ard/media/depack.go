@@ -91,7 +91,7 @@ func (c Codec) startsStream(t byte) bool {
 type Depacketizer struct {
 	// DONL: every HEVC payload carries a 16-bit DON after its payload
 	// header (and after the FU header), as the TigerVNC port assumed for
-	// tilesPerFrame > 1. ponytail: unverified against a Mac; the offer
+	// tilesPerFrame > 1. Not verified against a Mac: the offer
 	// asks for one tile, which sends no DONL, and DONs are not reordered.
 	DONL bool
 
@@ -316,7 +316,7 @@ func (d *Depacketizer) finish() *Unit {
 // expandAvcC replaces an MP4 avc1 sample description, which the Mac sends
 // as an H.264 keyframe's first packet instead of SPS/PPS NAL units
 // (remotex docs/apple-vnc-889.md), with the parameter sets in its avcC box.
-// ponytail: layout from ISO/IEC 14496-15, not yet seen from a Mac here.
+// The layout is from ISO/IEC 14496-15 and not yet seen from a Mac here.
 func expandAvcC(nals [][]byte) [][]byte {
 	var out [][]byte
 	for _, n := range nals {
