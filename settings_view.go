@@ -109,6 +109,9 @@ func (a *app) closeSettings() {
 	a.settingsOpen, a.fromSettings = false, a.active == nil
 }
 
+// settingsMaxW is the most width the settings take, sidebar included.
+const settingsMaxW = 960
+
 // settingsView is the settings page, in place of the home: a sidebar of
 // pages and the one chosen beside it, as GoRex's. The values of the
 // controls hold as they are changed, and leaving applies them all.
@@ -126,7 +129,10 @@ func (a *app) settingsView() {
 		// Escape leaves, after the overlays over the page take theirs.
 		ui.Shortcut(0, ui.KeyEscape, a.on(a.closeSettings))
 	}, func() {
-		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Gap(8), s.Padding(0, 8, 8, 8), s.Align(s.Stretch)).Children(func() {
+		// A wide window leaves room at both sides: a control far from its label
+		// is hard to match to it.
+		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Percent(100)), s.MaxWidth(scaled(settingsMaxW)), s.AlignSelf(s.Center),
+			s.Gap(8), s.Padding(0, 8, 8, 8), s.Align(s.Stretch)).Children(func() {
 			pageOf := func() int {
 				return slices.IndexFunc(pages, func(p settingsPage) bool { return p.id == a.settingsPage })
 			}
@@ -151,7 +157,7 @@ func (a *app) settingsView() {
 					return
 				}
 				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.Padding(14, 18, 18, 18)).Children(func() {
-					ui.Column().Style(s.Gap(10), s.MaxWidth(720)).Children(func() {
+					ui.Column().Style(s.Gap(10)).Children(func() {
 						ui.Text(pages[i].title).Style(s.FontSize(scaled(17)), s.FontWeight(700), s.TextColor(k.text), s.Padding(0, 0, 2, 4))
 						pages[i].build(k)
 					})
