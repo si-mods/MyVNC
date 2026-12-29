@@ -3,6 +3,12 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 1.0.0-beta.3
+
+- Settings open in a window of their own. Its width is fixed; drag its top or bottom edge to change its height. A remote session stays in view beside it. Close it with its close button or Escape.
+- Messages and questions show in the window you are working in.
+- Updates is now the last page of Settings.
+
 ## 1.0.0-beta.2
 
 - New icons (Kubai): two-tone, each in its own color, and they move when you point at their button.
