@@ -133,7 +133,7 @@ func buttonStates(k *colors) s.Attr {
 
 // iconButton is a borderless, keyboard-accessible button of an icon, with a
 // calm hover, press, and focus state; label names it for screen readers.
-func iconButton(k *colors, name, label string, size, iconSize float32) ui.Element {
+func iconButton[V ui.StringValue](k *colors, name string, label V, size, iconSize float32) ui.Element {
 	b := iconButtonBase(k, label, size)
 	hover := hoverOf(b)
 	b.Children(func() {
@@ -154,25 +154,32 @@ func captionButton(k *colors, name, label string, iconSize float32) ui.Element {
 }
 
 // iconButtonBase is an icon button without its icon.
-func iconButtonBase(k *colors, label string, size float32) ui.Element {
-	return ui.ButtonBase().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(size/2.6),
-		s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130)).
-		Role(ui.RoleButton).Label(label).Group()
+func iconButtonBase[V ui.StringValue](k *colors, label V, size float32) ui.Element {
+	return ui.ButtonBase().Style(iconButtonLook(k, size)).Role(ui.RoleButton).Label(label).Group()
+}
+
+// iconButtonLook is the look of an icon button without its icon.
+func iconButtonLook(k *colors, size float32) s.Attr {
+	radius := float32(9)
+	if size < 28 {
+		radius = 7
+	}
+	return s.Of(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(radius),
+		s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130))
 }
 
 // sessionToolButton is a compact, tactile icon button for the session title
 // bar with an active accent tint, keyboard focus support, and tooltip.
 func sessionToolButton[V ui.StringValue](iconName string, label, tip V, active func() bool, onClick func()) ui.Element {
 	k := colorsOf()
-	b := ui.ButtonBase().Role(ui.RoleButton).Label(label).Group()
+	b := iconButtonBase(k, label, 30)
 	if t, ok := any(tip).(string); !ok || t != "" {
 		b.Tooltip(tip)
 	} else {
 		b.Tooltip(label)
 	}
 	t := toneOf(toneAccent)
-	b.Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(9),
-		s.Cursor(s.CursorPointer), s.BorderWidth(1), s.BorderColor(s.Transparent), buttonStates(k), colorsAnim(130),
+	b.Style(s.BorderWidth(1), s.BorderColor(s.Transparent),
 		s.When(active, s.Background(t.bg), s.BorderColor(t.border),
 			s.Hover(s.Background(toolHover)), s.FocusVisible(s.Background(toolHover)), s.Pressed(s.Background(toolPressed))))
 	hover := hoverOf(b)
@@ -180,12 +187,18 @@ func sessionToolButton[V ui.StringValue](iconName string, label, tip V, active f
 		if iconName == "" {
 			return
 		}
-		ui.DynamicOn(active, func(on bool) {
-			if on {
-				movingIcon(iconName, 16, t.fg, hover)
-			} else {
-				movingIcon(iconName, 16, k.text, hover).Style(mutedIcon())
+		// Both colors of the icon stay, one fading into the other.
+		ui.Box().Style(s.Width(16), s.Height(16)).Children(func() {
+			face := func(shown func() bool, fn func()) {
+				ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), opacityAnim(130), s.Opacity(func() float32 {
+					if shown() {
+						return 1
+					}
+					return 0
+				})).Children(fn)
 			}
+			face(active, func() { movingIcon(iconName, 16, t.fg, hover) })
+			face(func() bool { return !active() }, func() { movingIcon(iconName, 16, k.text, hover).Style(mutedIcon()) })
 		})
 	})
 	if onClick != nil {

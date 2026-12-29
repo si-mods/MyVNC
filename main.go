@@ -198,7 +198,10 @@ type app struct {
 	addForm0           addForm
 	searchQuery        string
 	searchEl           ui.Element
-	editOpen           bool // the Edit dialog of a saved computer
+	cardEls            map[string]ui.Element // the home page's cards, by server
+	undos              []removal             // the removals that can be undone, the last one last
+	saveFailed         bool                  // the last save of the config failed, which the user was told
+	editOpen           bool                  // the Edit dialog of a saved computer
 	editFor            string
 	editIsRDP          bool
 	editForm           rdpForm
@@ -344,7 +347,7 @@ func newApp(dir string) *app {
 	a := &app{
 		dir: dir, known: &viewer.KnownHosts{Path: filepath.Join(dir, "known_hosts.json")},
 		log: slog.New(slog.DiscardHandler), focused: true,
-		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{}, removed: map[string]bool{},
+		mods: keymap.DefaultShortcutModifiers, thumbs: map[string]*ui.Bitmap{}, removed: map[string]bool{}, cardEls: map[string]ui.Element{},
 		wheelNow: time.Now, proto: viewer.SchemeVNC, auth: viewer.AuthAuto,
 		secrets: mygo.Secrets, rev: ui.NewSignal(0), frameRev: ui.NewSignal(0),
 		tabsScroll: ui.NewScrollState(), homeScroll: ui.NewScrollState(),
@@ -404,8 +407,14 @@ func (a *app) saveConfig() {
 	a.saveDirty = false
 	a.saveGen++
 	a.settingsSnap = cfgSnapshot(a.cfg)
-	if err := a.cfg.Save(filepath.Join(a.dir, "config.json")); err != nil {
+	err := a.cfg.Save(filepath.Join(a.dir, "config.json"))
+	told := a.saveFailed
+	a.saveFailed = err != nil
+	if err != nil {
 		a.log.Error("saving the config", "err", err)
+		if !told { // once, until a save works again
+			a.notifyError(locales.SettingsNotSaved(err.Error()))
+		}
 	}
 }
 

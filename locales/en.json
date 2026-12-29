@@ -453,7 +453,7 @@
   "statsEncrypted": "Encrypted {encrypted, select, yes {yes} other {no}}",
   "@statsEncrypted": { "placeholders": { "encrypted": { "type": "String", "example": "yes" } } },
   "statsLink": "Line {kbps} kbit/s, RTT {rtt} ms",
-  "statsLinkState": "Link state: {state}",
+  "statsLinkState": "Link state: {state, select, good {good} ok {fair} other {poor}}",
   "statsKeys": "Keyframes {keys}, {mb} MB",
   "statsRecovery": "recovered in {ms} ms",
   "statsDecodeCap": "Decoder-limited: bitrate capped at {kbps} kbit/s",
@@ -735,6 +735,22 @@
   "@advanced": { "description": "Disclosure label for expert video and protocol settings." },
   "advancedVideoHint": "Encoding, bitrate, keyframe interval, and decoder tuning.",
   "@advancedVideoHint": { "description": "Muted helper note on the collapsed Advanced video disclosure." },
+  "settingsNotSaved": "Your settings could not be saved: {reason}",
+  "@settingsNotSaved": {
+    "description": "Toast, shown once, when writing the settings file fails.",
+    "placeholders": { "reason": { "type": "String", "example": "access denied" } }
+  },
+  "fullScreenHint": "Sessions open in full screen.",
+  "@fullScreenHint": { "description": "Hint of the Full screen setting while no session is open." },
+  "fullScreenOnHint": "Used the next time you enter full screen.",
+  "@fullScreenOnHint": { "description": "Hint of the setting that chooses the display for full screen." },
+  "noSavedComputers": "No saved computers yet. The ones you add show up here.",
+  "@noSavedComputers": { "description": "Shown on the Credentials page while there are no saved computers." },
+  "keyboardUngrabbedTip": "System shortcuts such as Alt+Tab stay on this computer. {keys, select, none {Click to send them to the remote one.} other {Click or press {keys} to send them to the remote one.}}",
+  "@keyboardUngrabbedTip": {
+    "description": "Tooltip of the Keyboard ungrabbed badge, a button that grabs the keyboard again.",
+    "placeholders": { "keys": { "type": "String", "example": "Ctrl+Alt+G" } }
+  },
   "appliesImmediately": "Applies immediately",
   "@appliesImmediately": { "description": "Hint badge or caption for settings that take effect in the current session." },
   "tipFullscreen": "Fullscreen",

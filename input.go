@@ -362,7 +362,7 @@ func (a *app) keys(evs []keymap.Event) {
 	case keymap.ActionFullScreen:
 		a.toggleFullScreen()
 	case keymap.ActionMenu:
-		a.openMenu()
+		a.toggleMenu(a.active)
 	default:
 		a.tabAction(act)
 	}

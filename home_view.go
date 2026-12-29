@@ -82,6 +82,11 @@ func (a *app) homeView() {
 			a.searchEl.Focus()
 		}
 	})
+	ui.Shortcut(ui.Cmd, ui.KeyZ, a.on(func() {
+		if free() {
+			a.undoRemoval()
+		}
+	}))
 	a.page(k, func() {
 		a.show(func() bool { return len(a.tabs) > 0 }, func() {
 			a.tabsBar(k, false)
@@ -122,7 +127,10 @@ func (a *app) homeView() {
 						if nothing {
 							ui.Box().Style(s.Padding(20, 0, 12, 0), s.Width(s.Percent(100)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 								emptyStateCard("search", a.str(func() string { return locales.NoMatchingComputers(query()) }), locales.NoMatchingComputersHint(),
-									locales.ClearSearch(), a.on(func() { a.searchQuery = "" }))
+									locales.ClearSearch(), a.on(func() {
+										a.searchQuery = ""
+										a.searchEl.Focus()
+									}))
 							})
 							return
 						}
@@ -131,16 +139,11 @@ func (a *app) homeView() {
 							cols := min(max(int((inner+16)/(236+16)), 1), 4)
 							return s.Repeat(cols, s.Fr(1))
 						})).Children(func() {
-							ui.For(func() []cardInfo {
+							ui.For(func() []string {
 								a.rev.Get()
-								shown := a.filteredServers(query())
-								cards := make([]cardInfo, len(shown))
-								for i, server := range shown {
-									cards[i] = a.cardInfo(server)
-								}
-								return cards
-							}, func(ci cardInfo) cardInfo { return ci }, func(ci cardInfo) {
-								a.computerCard(k, ci)
+								return a.filteredServers(query())
+							}, func(server string) string { return server }, func(server string) {
+								a.computerCard(k, server)
 							})
 							a.show(func() bool { return query() == "" }, func() {
 								a.addCard(k)
@@ -157,15 +160,23 @@ func (a *app) homeView() {
 
 // cardButton is a clickable card of the home grid, which rises under the
 // pointer.
-func cardButton(k *colors, label string) ui.Element {
-	return hoverCard(ui.ButtonBase().Label(label).Style(s.Padding(10), s.Justify(s.Start), s.Align(s.Stretch)), k)
+func cardButton[V ui.StringValue](k *colors, label V) ui.Element {
+	return hoverCard(ui.ButtonBase().Label(label).Style(s.Padding(10), s.Justify(s.Start), s.Align(s.Stretch)), k).Style(gridCard)
 }
+
+// gridCard has the cards of the home grid glide to their places as one
+// comes or goes, which fades.
+var gridCard = s.Of(
+	ui.Animate(&ui.Transition{Colors: true, Shadow: true, Opacity: true, Pose: true, Position: true,
+		Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 140 * time.Millisecond}),
+	s.Enter(s.Opacity(0), s.Scale(0.96)),
+	s.Exit(s.Opacity(0), s.Scale(0.96)),
+)
 
 // thumbH is the height of a card's picture.
 const thumbH = 132
 
-// cardInfo is what a computer's card shows: the card is made anew as it
-// changes.
+// cardInfo is what a computer's card shows.
 type cardInfo struct {
 	server, name, title string
 	last, lastTip       string // when it last connected, and that in words
@@ -187,8 +198,18 @@ func (a *app) cardInfo(server string) cardInfo {
 	return ci
 }
 
-func (a *app) computerCard(k *colors, ci cardInfo) {
-	server, name, title := ci.server, ci.name, ci.title
+// computerCard is the card of server. It stays the same element while what
+// it shows changes, so that it keeps the focus.
+func (a *app) computerCard(k *colors, server string) {
+	ci, at := a.cardInfo(server), a.rev.Peek()
+	info := func() cardInfo {
+		// A card on its way out keeps what it showed.
+		if rev := a.rev.Get(); rev != at && slices.Contains(a.cfg.Servers, server) {
+			ci, at = a.cardInfo(server), rev
+		}
+		return ci
+	}
+	title := func() string { return info().title }
 	protoLabel, protoTone := locales.ProtocolBadgeVNC(), toneNeutral
 	isRDP := false
 	if t, err := viewer.ParseURL(server); err == nil {
@@ -216,39 +237,42 @@ func (a *app) computerCard(k *colors, ci cardInfo) {
 		m.Item(locales.RemoveComputer()).Danger().OnClick(a.on(func() { a.removeServerWithUndo(server) }))
 	}
 	el := cardButton(k, title)
+	a.cardEls[server] = el
+	ui.OnCleanup(func() {
+		if a.cardEls[server] == el {
+			delete(a.cardEls, server)
+		}
+	})
 	el.Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(10)).Children(func() {
 			pic := ui.Box().Style(s.Height(thumbH), s.Radius(8), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center), s.Background(k.hover))
 			pic.Children(func() {
-				if ci.thumb != nil {
-					ui.Image(ci.thumb).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-				} else {
-					a.avatar(k, server, name)
+				type picture struct {
+					thumb *ui.Bitmap
+					name  string
 				}
+				ui.DynamicOn(func() picture { ci := info(); return picture{ci.thumb, ci.name} }, func(p picture) {
+					if p.thumb != nil {
+						ui.Image(p.thumb).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+					} else {
+						a.avatar(k, server, p.name)
+					}
+				})
 			})
 			ui.Column().Style(s.Gap(3), s.Padding(0, 4, 2, 4), s.MinWidth(0)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 					ui.Text(title).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
-					more := ui.ButtonBase().Style(s.Width(24), s.Height(24), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(7),
-						s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130)).
-						Label(locales.MoreActionsFor(title)).Tooltip(locales.MoreActions())
-					moreHover := hoverOf(more)
-					more.Children(func() {
-						movingIcon("more-horizontal", 14, k.iconMuted, moreHover)
-					})
+					more := iconButton(k, "more-horizontal", locales.MoreActions(), 24, 14).
+						Label(func() string { return locales.MoreActionsFor(title()) }).Tooltip(locales.MoreActions())
 					more.PopoverMenuButton(cardMenu, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
 				})
-				if title != server {
+				ui.Show(func() bool { return title() != server }, func() {
 					ui.Text(server).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.SingleLine(true), s.Ellipsis("…")).TooltipTruncated()
-				}
+				})
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(2, 0, 0, 0), s.MinWidth(0)).Children(func() {
 					pillBadge("", protoLabel, protoTone)
-					if ci.last != "" {
-						last := ui.Text(ci.last).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-						if ci.lastTip != "" {
-							last.Tooltip(ci.lastTip)
-						}
-					}
+					ui.Text(func() string { return info().last }).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).
+						Tooltip(func() string { return info().lastTip })
 				})
 			})
 		})
@@ -273,12 +297,57 @@ func (a *app) addCard(k *colors) {
 	el.OnClick(a.on(a.openAddDialog))
 }
 
+// removal is a computer removed from the home page that can come back.
+type removal struct {
+	server string
+	undo   func()
+}
+
+// undoRemoval brings back the computer removed last, while its toast shows.
+func (a *app) undoRemoval() {
+	if n := len(a.undos); n > 0 {
+		last := a.undos[n-1]
+		last.undo()
+		a.svc.CloseToast("remove:" + last.server)
+	}
+}
+
+// dropUndo forgets how to bring server back.
+func (a *app) dropUndo(server string) {
+	a.undos = slices.DeleteFunc(a.undos, func(r removal) bool { return r.server == server })
+}
+
+// focusCard moves the focus to server's card on the home page once it is
+// there, or to the search field with none.
+func (a *app) focusCard(server string) {
+	a.post(func() {
+		if a.active != nil || a.inSettings || a.modal() || a.addOpen || a.editOpen {
+			return
+		}
+		if el, ok := a.cardEls[server]; ok {
+			el.Focus()
+		} else if len(a.cfg.Servers) > 0 {
+			a.searchEl.Focus()
+		}
+	})
+}
+
 // removeServerWithUndo removes a saved computer and offers a non-blocking Undo
 // toast that restores its entry, position, metadata, open-tab link, and thumbnail.
 func (a *app) removeServerWithUndo(server string) {
+	shown := a.filteredServers(a.searchQuery)
 	entry, idx, ok := a.cfg.RemoveServerEntry(server)
 	if !ok {
 		return
+	}
+	// The focus goes to the card that takes this one's place.
+	if i := slices.Index(shown, server); i >= 0 {
+		shown = slices.Delete(shown, i, i+1)
+		next := ""
+		if len(shown) > 0 {
+			next = shown[min(i, len(shown)-1)]
+		}
+		a.focusCard(next)
 	}
 	a.credRows = nil
 	title := entry.Computer.DisplayName()
@@ -296,32 +365,38 @@ func (a *app) removeServerWithUndo(server string) {
 		}
 	}
 	a.removed[server] = false
+	undo := func() {
+		a.dropUndo(server)
+		if slices.Contains(a.cfg.Servers, server) {
+			return
+		}
+		delete(a.removed, server)
+		a.cfg.RestoreServerEntry(entry, idx)
+		a.credRows = nil
+		if hasThumb && thumb != nil {
+			a.thumbs[server] = thumb
+		}
+		for _, t := range detached {
+			if a.has(t) && t.server == "" {
+				t.server = server
+			}
+		}
+		a.saveConfig()
+		a.notify(locales.RestoredComputer(title))
+		a.focusCard(server)
+	}
+	a.dropUndo(server)
+	a.undos = append(a.undos, removal{server, undo})
 	a.svc.AddToast(ui.Toast{
-		ID:      "remove:" + server,
-		Title:   locales.RemovedComputer(title),
-		Action:  locales.Undo(),
-		Timeout: 6 * time.Second,
-		OnAction: a.on(func() {
-			if slices.Contains(a.cfg.Servers, server) {
-				return
-			}
-			delete(a.removed, server)
-			a.cfg.RestoreServerEntry(entry, idx)
-			a.credRows = nil
-			if hasThumb && thumb != nil {
-				a.thumbs[server] = thumb
-			}
-			for _, t := range detached {
-				if a.has(t) && t.server == "" {
-					t.server = server
-				}
-			}
-			a.saveConfig()
-			a.notify(locales.RestoredComputer(title))
-		}),
+		ID:       "remove:" + server,
+		Title:    locales.RemovedComputer(title),
+		Action:   locales.Undo(),
+		Timeout:  6 * time.Second,
+		OnAction: a.on(undo),
 		OnClose: func() {
 			// Undo closes the toast before it runs: this waits for it.
 			a.post(func() {
+				a.dropUndo(server)
 				if _, ok := a.removed[server]; ok {
 					a.removed[server] = true
 					a.sweepRemoved(false)
@@ -492,7 +567,7 @@ func (a *app) addView(k *colors) {
 	})
 	dialog(k, open, locales.AddComputer, 420, func() {
 		ui.Field(locales.Protocol(), func() {
-			selectOf(a, &a.proto, addProtocols, protocolName, nil)
+			selectOf(a, &a.proto, addProtocols, protocolName, func() { a.server = withoutScheme(a.server) }).Style(s.Width(s.Fill))
 		})
 		a.serverField(k, &a.server, func() string {
 			if a.addErrFile {
@@ -504,6 +579,7 @@ func (a *app) addView(k *colors) {
 				a.errText = ""
 			}
 			a.addErr = ""
+			a.proto = schemeOf(a.server, a.proto)
 		}, submit).Ref(&a.addServerEl).AutoFocus()
 		a.show(func() bool { return !hideUser() }, func() {
 			ui.Field(locales.Username(), func() {
@@ -515,7 +591,7 @@ func (a *app) addView(k *colors) {
 		})
 		a.show(showAuth, func() {
 			ui.Field(locales.Authentication(), func() {
-				selectOf(a, &a.auth, authChoices, authName, nil)
+				selectOf(a, &a.auth, authChoices, authName, nil).Style(s.Width(s.Fill))
 			})
 		})
 		ui.Column().Style(s.Gap(2)).Children(func() {
@@ -556,6 +632,26 @@ func protocolName(s viewer.Scheme) string {
 		return locales.ProtocolCompanion()
 	}
 	return locales.ProtocolVNC()
+}
+
+// schemeOf is the protocol an address names itself, as rdp://host, else was.
+func schemeOf(field string, was viewer.Scheme) viewer.Scheme {
+	if !strings.Contains(field, "://") {
+		return was
+	}
+	if t, err := viewer.ParseURL(strings.TrimSpace(field)); err == nil && slices.Contains(addProtocols, t.Scheme) {
+		return t.Scheme
+	}
+	return was
+}
+
+// withoutScheme is an address without the protocol it names, for the one
+// chosen beside it to hold.
+func withoutScheme(field string) string {
+	if _, rest, ok := strings.Cut(field, "://"); ok {
+		return rest
+	}
+	return field
 }
 
 // addAddress names the address the dialog's protocol and host field make. A

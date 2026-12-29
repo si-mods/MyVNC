@@ -21,7 +21,12 @@ type noticeAction struct {
 	OnClick func()
 	// Disabled turns the button off while it is true, nil for never.
 	Disabled func() bool
+	// Focus gives the button the focus as the card appears.
+	Focus bool
 }
+
+// tnum gives figures one width, so that a number that changes moves nothing.
+var tnum = s.FontFeatures("tnum")
 
 // colorsTo animates an element's colors, and its shadows with shadows,
 // over d milliseconds.
@@ -72,7 +77,7 @@ func summaryCard[T, D ui.StringValue](medal func(), title T, detail D, dot func(
 				}
 			})
 			if !unset(detail) {
-				ui.Text(detail).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted))
+				ui.Text(detail).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), tnum)
 			}
 		})
 	})
@@ -224,6 +229,9 @@ func calmNoticeCard[T, D ui.StringValue](tone badgeTone, iconName string, title 
 					if act.OnClick != nil {
 						btn.OnClick(act.OnClick)
 					}
+					if act.Focus {
+						btn.AutoFocus()
+					}
 					if act.Disabled != nil {
 						btn.Disabled(act.Disabled)
 					}
@@ -243,9 +251,15 @@ func compactProgressBar(progress func() float32, tone badgeTone) ui.Element {
 	if tone == toneNeutral {
 		fillCol = k.textMuted
 	}
-	track := ui.Box().Style(s.Height(5), s.Width(s.Percent(100)), s.Radius(999), s.Overflow(s.Clip), s.Background(k.hover), colorsTo(150, false))
+	return progressBar(progress, k.hover, func() s.Color { return fillCol })
+}
+
+// progressBar is a rounded bar of the colors track and fill, fill followed
+// as it changes.
+func progressBar(progress func() float32, back s.Color, fill func() s.Color) ui.Element {
+	track := ui.Box().Style(s.Height(5), s.Width(s.Percent(100)), s.Radius(999), s.Overflow(s.Clip), s.Background(back), colorsTo(150, false))
 	track.Children(func() {
-		ui.Box().Style(s.Height(5), s.Radius(999), s.Background(fillCol),
+		ui.Box().Style(s.Height(5), s.Radius(999), s.Background(fill),
 			s.Width(func() s.Length {
 				clamped := progress()
 				if math.IsNaN(float64(clamped)) || clamped < 0 {

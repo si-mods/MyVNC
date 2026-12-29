@@ -169,8 +169,16 @@ func TestSettingsApplyLive(t *testing.T) {
 	if a.cfg.Zoom != zoom {
 		t.Fatalf("zoom changed while disabled in Fit mode: %d -> %d", zoom, a.cfg.Zoom)
 	}
-	// Switching to Zoom mode enables Zoom% and saves live to disk.
+	// Dynamic resolution scales by itself: neither has an effect with it.
 	a.cfg.Scaling = "Zoom"
+	a.tt.Frame()
+	a.tt.Click("Increase")
+	a.tt.Frame()
+	if in, _ := a.tt.AccessByRole(ui.RolePopUpButton, "Scaling"); !in.Disabled || a.cfg.Zoom != zoom {
+		t.Fatalf("dynamic resolution: scaling %+v, zoom %d -> %d", in, zoom, a.cfg.Zoom)
+	}
+	// Switching to Zoom mode enables Zoom% and saves live to disk.
+	a.cfg.DynamicResolution = false
 	a.tt.Frame()
 	if err := a.tt.Click("Increase"); err != nil {
 		t.Fatal(err)
@@ -205,6 +213,8 @@ func TestSettingsSwitchesAndSelectsPersist(t *testing.T) {
 	a.tt.Frame()
 
 	// Select on Interface: Scaling ("Fit to window" -> "1:1").
+	a.cfg.DynamicResolution = false
+	a.tt.Frame()
 	if err := a.tt.Click("Fit to window"); err != nil {
 		t.Fatal(err)
 	}
@@ -257,6 +267,7 @@ func TestSettingsSwitchesAndSelectsPersist(t *testing.T) {
 	}
 
 	// Switch on Window: DynamicResolution (default true -> false).
+	a.cfg.DynamicResolution = true
 	if err := a.tt.Click("Window"); err != nil {
 		t.Fatal(err)
 	}

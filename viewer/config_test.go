@@ -12,14 +12,13 @@ import (
 	"github.com/si-mods/MyVNC/rfb/ard/media"
 )
 
-func TestMaxServersCap50AndEvictionCleanup(t *testing.T) {
-	if MaxServers != 50 {
-		t.Fatalf("MaxServers = %d, want 50", MaxServers)
-	}
+func TestMaxServersCapAndEvictionCleanup(t *testing.T) {
+	const extra = 10
+	host := func(i int) string { return fmt.Sprintf("host-%d:5900", i) }
 	c := DefaultConfig()
 	c.Computers = map[string]Computer{}
-	for i := 1; i <= 60; i++ {
-		addr := fmt.Sprintf("host-%02d:5900", i)
+	for i := 1; i <= MaxServers+extra; i++ {
+		addr := host(i)
 		c.AddServer(addr)
 		c.Computers[addr] = Computer{
 			Name:  fmt.Sprintf("Host %d", i),
@@ -29,11 +28,11 @@ func TestMaxServersCap50AndEvictionCleanup(t *testing.T) {
 	if len(c.Servers) != MaxServers {
 		t.Fatalf("len(Servers) = %d, want %d", len(c.Servers), MaxServers)
 	}
-	if c.Servers[0] != "host-60:5900" || c.Servers[MaxServers-1] != "host-11:5900" {
-		t.Errorf("first=%q last=%q, want host-60:5900 and host-11:5900", c.Servers[0], c.Servers[MaxServers-1])
+	if first, last := host(MaxServers+extra), host(extra+1); c.Servers[0] != first || c.Servers[MaxServers-1] != last {
+		t.Errorf("first=%q last=%q, want %q and %q", c.Servers[0], c.Servers[MaxServers-1], first, last)
 	}
-	for i := 1; i <= 10; i++ {
-		addr := fmt.Sprintf("host-%02d:5900", i)
+	for i := 1; i <= extra; i++ {
+		addr := host(i)
 		if slices.Contains(c.Servers, addr) {
 			t.Errorf("evicted server %q still present in Servers", addr)
 		}

@@ -79,7 +79,9 @@ func (a *app) settingsWindow() {
 	c, k := a.windowView(true)
 	a.settingsSvc = services{c}
 	c.Root().Style(s.Background(k.bgBottom))
-	a.settingsView()
-	a.settingsPrompts()
-	a.toastViewport(k, true)
+	inContrast(c, func() {
+		a.settingsView()
+		a.settingsPrompts()
+		a.toastViewport(colorsOf(), true)
+	})
 }

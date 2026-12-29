@@ -88,9 +88,9 @@ var lightColors = colors{
 	warn:   s.Hex("#b45309"),
 	danger: s.Hex("#d93025"),
 
-	panel:       s.RGBA(252, 252, 253, 0.97),
+	panel:       s.Hex("#fcfcfd"),
 	panelBorder: s.RGBA(0, 0, 0, 0.085),
-	backdrop:    s.RGBA(40, 20, 40, 0.18),
+	backdrop:    s.RGBA(0, 0, 0, 0.40),
 
 	accent: s.Hex("#2e6fd0"), accentHover: s.Hex("#2a64bd"), accentPressed: s.Hex("#2459a8"),
 	surface: s.Hex("#fcfcfd"), surfaceHover: s.Hex("#efeff2"), surfacePressed: s.Hex("#e3e3e8"),
@@ -124,9 +124,9 @@ var darkColors = colors{
 	warn:   s.Hex("#fbbf24"),
 	danger: s.Hex("#ff6b6b"),
 
-	panel:       s.RGBA(38, 38, 42, 0.97),
+	panel:       s.Hex("#262629"),
 	panelBorder: s.RGBA(255, 255, 255, 0.11),
-	backdrop:    s.RGBA(0, 0, 0, 0.36),
+	backdrop:    s.RGBA(0, 0, 0, 0.40),
 
 	accent: s.Hex("#6cb2ff"), accentHover: s.Hex("#82bfff"), accentPressed: s.Hex("#5aa2f0"),
 	surface: s.Hex("#262629"), surfaceHover: s.Hex("#303035"), surfacePressed: s.Hex("#3a3a40"),
@@ -143,40 +143,71 @@ func palette(dark bool) *colors {
 // themeColors are the app's colors as pairs of LightDark: a style holding
 // them shows the light or the dark one as the window's appearance is, and
 // follows it without a binding.
-var themeColors = colors{
-	bgTop: pair(lightColors.bgTop, darkColors.bgTop), bgMid: pair(lightColors.bgMid, darkColors.bgMid),
-	bgLow: pair(lightColors.bgLow, darkColors.bgLow), bgBottom: pair(lightColors.bgBottom, darkColors.bgBottom),
-	bgTint: pair(lightColors.bgTint, darkColors.bgTint),
+var themeColors = pairs(&lightColors, &darkColors)
 
-	card: pair(lightColors.card, darkColors.card), cardFocused: pair(lightColors.cardFocused, darkColors.cardFocused),
-	cardBorder:        pair(lightColors.cardBorder, darkColors.cardBorder),
-	cardBorderFocused: pair(lightColors.cardBorderFocused, darkColors.cardBorderFocused),
-	shadow:            pair(lightColors.shadow, darkColors.shadow),
-	shadowFocused:     pair(lightColors.shadowFocused, darkColors.shadowFocused),
+// pairs is l and d as pairs of LightDark.
+func pairs(l, d *colors) colors {
+	return colors{
+		bgTop: pair(l.bgTop, d.bgTop), bgMid: pair(l.bgMid, d.bgMid),
+		bgLow: pair(l.bgLow, d.bgLow), bgBottom: pair(l.bgBottom, d.bgBottom),
+		bgTint: pair(l.bgTint, d.bgTint),
 
-	text: pair(lightColors.text, darkColors.text), textMuted: pair(lightColors.textMuted, darkColors.textMuted),
-	textFaint: pair(lightColors.textFaint, darkColors.textFaint), iconMuted: pair(lightColors.iconMuted, darkColors.iconMuted),
-	hover: pair(lightColors.hover, darkColors.hover), pressed: pair(lightColors.pressed, darkColors.pressed),
+		card: pair(l.card, d.card), cardFocused: pair(l.cardFocused, d.cardFocused),
+		cardBorder:        pair(l.cardBorder, d.cardBorder),
+		cardBorderFocused: pair(l.cardBorderFocused, d.cardBorderFocused),
+		shadow:            pair(l.shadow, d.shadow),
+		shadowFocused:     pair(l.shadowFocused, d.shadowFocused),
 
-	tabActive: pair(lightColors.tabActive, darkColors.tabActive), tabSep: pair(lightColors.tabSep, darkColors.tabSep),
+		text: pair(l.text, d.text), textMuted: pair(l.textMuted, d.textMuted),
+		textFaint: pair(l.textFaint, d.textFaint), iconMuted: pair(l.iconMuted, d.iconMuted),
+		hover: pair(l.hover, d.hover), pressed: pair(l.pressed, d.pressed),
 
-	ok: pair(lightColors.ok, darkColors.ok), warn: pair(lightColors.warn, darkColors.warn),
-	danger: pair(lightColors.danger, darkColors.danger),
+		tabActive: pair(l.tabActive, d.tabActive), tabSep: pair(l.tabSep, d.tabSep),
 
-	panel: pair(lightColors.panel, darkColors.panel), panelBorder: pair(lightColors.panelBorder, darkColors.panelBorder),
-	backdrop: pair(lightColors.backdrop, darkColors.backdrop),
+		ok: pair(l.ok, d.ok), warn: pair(l.warn, d.warn),
+		danger: pair(l.danger, d.danger),
 
-	accent: pair(lightColors.accent, darkColors.accent), accentHover: pair(lightColors.accentHover, darkColors.accentHover),
-	accentPressed: pair(lightColors.accentPressed, darkColors.accentPressed),
-	surface:       pair(lightColors.surface, darkColors.surface), surfaceHover: pair(lightColors.surfaceHover, darkColors.surfaceHover),
-	surfacePressed: pair(lightColors.surfacePressed, darkColors.surfacePressed),
+		panel: pair(l.panel, d.panel), panelBorder: pair(l.panelBorder, d.panelBorder),
+		backdrop: pair(l.backdrop, d.backdrop),
+
+		accent: pair(l.accent, d.accent), accentHover: pair(l.accentHover, d.accentHover),
+		accentPressed: pair(l.accentPressed, d.accentPressed),
+		surface:       pair(l.surface, d.surface), surfaceHover: pair(l.surfaceHover, d.surfaceHover),
+		surfacePressed: pair(l.surfacePressed, d.surfacePressed),
+	}
 }
 
 // pair is s.LightDark, named short for the table above.
 func pair(light, dark s.Color) s.Color { return s.LightDark(light, dark) }
 
+// highContrast is whether the desktop asks for more contrast, as
+// windowView last saw it: a view made then has the stronger colors.
+var highContrast bool
+
+// contrastColors are themeColors for a desktop asking for more contrast.
+var contrastColors = func() colors {
+	l, d := moreContrast(lightColors), moreContrast(darkColors)
+	return pairs(&l, &d)
+}()
+
+// moreContrast is k with its faint texts, icons and borders nearer to the
+// color of the text.
+func moreContrast(k colors) colors {
+	for _, c := range []*s.Color{&k.textMuted, &k.textFaint, &k.iconMuted} {
+		*c = c.Mix(k.text, 0.5)
+	}
+	line := k.text.Alpha(0.55)
+	k.cardBorder, k.cardBorderFocused, k.panelBorder, k.tabSep = line, k.text.Alpha(0.8), line, line
+	return k
+}
+
 // colorsOf is the app's colors, which follow the appearance in force.
-func colorsOf() *colors { return &themeColors }
+func colorsOf() *colors {
+	if highContrast {
+		return &contrastColors
+	}
+	return &themeColors
+}
 
 // themeTones are tonePalette's colors as pairs of LightDark, by tone.
 var themeTones = func() (out [toneDanger + 1]toneColors) {
@@ -296,10 +327,22 @@ func paintBackground(p *ui.Painter, r ui.Rect) {
 
 // setAppThemes gives the window the app's light and dark themes, the
 // window's appearance choosing between them, and gives them again as the
-// desktop's text size changes.
+// desktop's text size or contrast changes.
 func setAppThemes(c *ui.Context) {
-	ui.Watch(func() float32 { return c.Preferences().TextScale }, func(scale, _ float32) {
-		c.SetThemes(themeFor(false, scale), themeFor(true, scale))
+	type wants struct {
+		scale    float32
+		contrast bool
+	}
+	ui.Watch(func() wants {
+		p := c.Preferences()
+		return wants{p.TextScale, p.HighContrast}
+	}, func(w, _ wants) {
+		light, dark := themeFor(false, w.scale), themeFor(true, w.scale)
+		if w.contrast {
+			more := ui.Preferences{TextScale: 1, HighContrast: true}
+			light, dark = light.WithPreferences(more), dark.WithPreferences(more)
+		}
+		c.SetThemes(light, dark)
 	})
 }
 
