@@ -700,3 +700,36 @@ func TestSettingsFitANarrowWindow(t *testing.T) {
 		}
 	}
 }
+
+// The settings keep their width in a wide window, in its middle.
+func TestSettingsWidth(t *testing.T) {
+	a := newTestApp(t)
+	a.openSettings()
+	a.refresh()
+	// span is from the first sidebar title to the first page's select.
+	span := func(w float32) (left, width float32) {
+		a.tt.Resize(w, 700)
+		a.tt.Frame()
+		title, ok1 := a.tt.Find("Clipboard")
+		sel, ok2 := a.tt.Find("Language")
+		if !ok1 || !ok2 {
+			t.Fatalf("no settings at %v: %q", w, a.tt.Texts())
+		}
+		return title.X, sel.X - title.X
+	}
+	left, width := span(settingsMaxW)
+	for _, w := range []float32{1400, 2400} {
+		l, got := span(w)
+		if got != width {
+			t.Errorf("at %v the settings span %v, want %v", w, got, width)
+		}
+		if want := left + (w-settingsMaxW)/2; l != want {
+			t.Errorf("at %v the settings start at %v, want %v", w, l, want)
+		}
+	}
+	a.tt.Resize(2400, 700)
+	a.tt.Frame()
+	if zoom, ok := a.tt.Find("+"); !ok || zoom.X+zoom.W > (2400+settingsMaxW)/2 {
+		t.Errorf("a control lies past the settings' right edge: %v", zoom)
+	}
+}
