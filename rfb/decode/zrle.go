@@ -1,4 +1,10 @@
-// Derived from TigerVNC common/rfb/ZRLEDecoder.cxx (GPL-2.0-or-later).
+// Derived from TigerVNC common/rfb/ZRLEDecoder.cxx.
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2009-2022 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
+
 package decode
 
 import (

@@ -1,6 +1,13 @@
 // Derived in part from TigerVNC vncviewer/parameters.cxx,
 // common/rfb/SecurityClient.cxx and common/rfb/CConnection.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2011 Pierre Ossman for Cendio AB
+// Copyright 2012 Samuel Mannehed for Cendio AB
+// Copyright (C) 2010 TigerVNC Team
+// Copyright 2011-2019 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 package params
 

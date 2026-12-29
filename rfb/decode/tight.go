@@ -1,5 +1,12 @@
-// Derived from TigerVNC common/rfb/TightDecoder.cxx, TightConstants.h
-// (GPL-2.0-or-later).
+// Derived from TigerVNC common/rfb/TightDecoder.cxx, TightConstants.h.
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2000-2003 Constantin Kaplinsky.  All Rights Reserved.
+// Copyright 2004-2005 Cendio AB.
+// Copyright 2009-2022 Pierre Ossman for Cendio AB
+// Copyright (C) 2011 D. R. Commander.  All Rights Reserved.
+// Ported to Go by the MyVNC authors, 2026.
+
 package decode
 
 import (

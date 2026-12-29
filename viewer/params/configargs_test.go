@@ -2,6 +2,9 @@
 // block, same argv, index and expectations. TigerVNC registers the
 // parameters in a global Configuration; here they go in argsConfig.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2025 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 package params
 

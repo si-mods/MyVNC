@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 import AVFoundation
 
 /// Turns S16LE samples into AAC-LC access units. Not thread-safe.

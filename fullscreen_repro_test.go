@@ -1,5 +1,7 @@
 // Reproduction for si-mods/MyVNC#73: the session menu's full screen
-// switch does not react. SPDX-License-Identifier: GPL-2.0-or-later
+// switch does not react.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 package main
 
 import (

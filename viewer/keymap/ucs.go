@@ -1,5 +1,6 @@
 // Derived from TigerVNC vncviewer/keysym2ucs.c (Markus G. Kuhn, public domain)
 // SPDX-License-Identifier: GPL-2.0-or-later
+// Ported to Go by the MyVNC authors, 2026.
 
 package keymap
 

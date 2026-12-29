@@ -1,11 +1,13 @@
+// Derived from rootshell-vnc, Copyright 2026 Rootshell LLC, Kit Knox, MIT
+// License (AppleCurtainProtocol.swift).
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 // Apple's private Screen Sharing curtain, the session-visibility command.
 //
 // Hiding the session moves the remote Mac off its console so the physical
 // display shows a lock screen with an optional note, while this viewer keeps
 // controlling it. One message serves both directions; the server reports the
 // resulting state in DisplayInfo2's screen flags rather than replying.
-//
-// Port of rootshell's AppleCurtainProtocol.swift.
 package apple
 
 import "unicode"

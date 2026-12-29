@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2013-2014 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
+
 package pixel
 
 // Pixel conversion benchmarks, the Go counterpart of TigerVNC

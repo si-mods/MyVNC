@@ -2,6 +2,12 @@
 // updateQualityLevel, updatePixelFormat) and common/rfb/CConnection.cxx
 // (setPF, requestNewUpdate, endOfContinuousUpdates).
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright (C) 2011 D. R. Commander.  All Rights Reserved.
+// Copyright 2009-2014 Pierre Ossman for Cendio AB
+// Copyright 2011-2019 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 package rfb
 

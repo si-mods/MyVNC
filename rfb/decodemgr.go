@@ -1,5 +1,8 @@
 // Derived from TigerVNC common/rfb/DecodeManager.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2015 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 package rfb
 

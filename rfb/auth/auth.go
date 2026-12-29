@@ -1,6 +1,12 @@
 // Derived from TigerVNC common/rfb/CSecurityVncAuth.cxx, CSecurityPlain.cxx
 // and CSecurityMSLogonII.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright (C) 2005 Martin Koegler
+// Copyright (C) 2010 TigerVNC Team
+// Copyright (C) 2022 Dinglan Peng
+// Ported to Go by the MyVNC authors, 2026.
 
 // Package auth implements the client side of the RFB security types that
 // do not depend on a TLS stack: VncAuth, Plain, MSLogonII and RSA-AES.

@@ -1,6 +1,7 @@
+// Derived from TigerVNC common/rfb.
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 // Package decode implements the RFB rectangle decoders.
-//
-// Derived from TigerVNC common/rfb (GPL-2.0-or-later).
 package decode
 
 import (

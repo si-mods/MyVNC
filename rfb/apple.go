@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 // Apple clipboard and curtain: thin wiring of rfb/apple's pure encoders
 // onto the Client.
 package rfb

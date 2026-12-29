@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 //go:build !windows
 
 // Package win32 is a stub on this system: there is no keyboard hook, grab

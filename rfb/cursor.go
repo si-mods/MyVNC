@@ -2,6 +2,10 @@
 //
 // Derived from TigerVNC common/rfb/CMsgReader.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2009-2019 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 package rfb
 

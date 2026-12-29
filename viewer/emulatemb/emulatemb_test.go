@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2020 Alex Tanskanen for Cendio AB
+// Copyright 2025 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
+
 package emulatemb
 
 import (

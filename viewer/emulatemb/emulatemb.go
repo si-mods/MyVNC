@@ -1,5 +1,15 @@
-// Derived from TigerVNC vncviewer/EmulateMB.cxx (GPL-2.0-or-later),
+// Derived from TigerVNC vncviewer/EmulateMB.cxx,
 // itself based on the X.Org xf86-input-evdev middle button emulation.
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2020 Alex Tanskanen for Cendio AB
+// Copyright 1990,91 by Thomas Roell, Dinkelscherben, Germany.
+// Copyright 1993 by David Dawes
+// Copyright 2002 by SuSE Linux AG, Author: Egbert Eich
+// Copyright 1994-2002 by The XFree86 Project, Inc.
+// Copyright 2002 by Paul Elliott
+// Copyright © 2008 University of South Australia
+// Ported to Go by the MyVNC authors, 2026.
 
 // Package emulatemb emulates a middle mouse button by pressing left and
 // right together, as TigerVNC's EmulateMiddleButton option.

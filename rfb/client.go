@@ -2,6 +2,20 @@
 // ServerParams.cxx, SecurityClient.cxx, CSecurityVeNCrypt.cxx,
 // CSecurityStack.cxx and CSecurityTLS.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2011-2019 Pierre Ossman for Cendio AB
+// Copyright 2009-2019 Pierre Ossman for Cendio AB
+// Copyright (C) 2011 D. R. Commander.  All Rights Reserved.
+// Copyright 2014-2019 Pierre Ossman for Cendio AB
+// Copyright (C) 2010 TigerVNC Team
+// Copyright (C) 2006 OCCAM Financial Technology
+// Copyright (C) 2005-2006 Martin Koegler
+// Copyright (C) 2005 Martin Koegler
+// Copyright (C) 2004 Red Hat Inc.
+// Copyright (C) 2010 m-privacy GmbH
+// Copyright 2012-2025 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 // Package rfb is the client side of the RFB (VNC) protocol, including
 // the Apple Remote Desktop dialect (RFB 003.889).

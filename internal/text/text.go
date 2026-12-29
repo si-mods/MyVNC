@@ -1,4 +1,9 @@
-// Derived from TigerVNC common/core/string.cxx (GPL-2.0-or-later).
+// Derived from TigerVNC common/core/string.cxx.
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2011-2023 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 // Package text holds TigerVNC's string helpers for clipboard and protocol
 // text: line ending conversion and Latin-1 / UTF-8 / UTF-16 / UCS-4

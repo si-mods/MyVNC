@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 // Test vectors from RFC 3711 Appendix B.2/B.3 and RFC 6188 §7.1/7.2,
 // copied from the RFC text by a script.
 

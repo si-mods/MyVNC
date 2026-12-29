@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 // Package fakerfb is an RFB 3.8 server without security that answers each
 // FramebufferUpdateRequest with a full-screen update, as fast as the client
 // asks: video at the client's pace, for measuring the viewer without a

@@ -1,6 +1,12 @@
 // Derived from TigerVNC vncviewer/KeyboardWin32.cxx, vncviewer/Viewport.cxx
 // and common/rfb/CConnection.cxx (key press bookkeeping)
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2011-2021 Pierre Ossman for Cendio AB
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2011-2025 Pierre Ossman for Cendio AB
+// Copyright 2011-2019 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 // Package keymap translates Windows keyboard messages into X11 keysyms and
 // RFB key codes, as TigerVNC's Win32 viewer does. It holds no Win32 calls:

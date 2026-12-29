@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 import AppKit
 
 /// Reads the system-wide cursor so that clients can draw it at their own

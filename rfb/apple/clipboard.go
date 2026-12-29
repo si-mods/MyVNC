@@ -1,9 +1,11 @@
+// Derived from rootshell-vnc, Copyright 2026 Rootshell LLC, Kit Knox, MIT
+// License (AppleClipboardProtocol.swift).
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 // Apple's private pasteboard extension, the packed-scrap message used by
 // its Screen Sharing client. Text only: rich flavors are consumed and
 // ignored so clipboard interoperability can never take down the display
 // session.
-//
-// Port of rootshell's AppleClipboardProtocol.swift.
 package apple
 
 import (
