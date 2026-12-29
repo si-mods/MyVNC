@@ -747,7 +747,7 @@ func (a *app) settingsPages() []settingsPage {
 	if a.mh != nil && a.mh.supported {
 		pages = append(pages, settingsPage{"machost", "screen-share", locales.MacHost(), a.macHostView})
 	}
-	return append(pages, agentPage, updatesPage, tigerPage)
+	return append(pages, agentPage, tigerPage, updatesPage)
 }
 
 // credentialsView is the settings page of the accounts kept for servers:
