@@ -80,7 +80,7 @@ func TestSettingsVideoControls(t *testing.T) {
 	}
 	a.tt.Frame()
 	texts = strings.Join(a.tt.Texts(), "|")
-	for _, want := range []string{"Preferred encoding", "JPEG quality", "Compression level", "Max fps", "H.264 kbps", "H.264 GOP", "Video decoding"} {
+	for _, want := range []string{"Preferred encoding", "JPEG quality", "Compression level", "Max fps", "Video bitrate limit", "Keyframe interval", "Video decoding"} {
 		if !strings.Contains(texts, want) {
 			t.Errorf("expanded Advanced lacks %q; texts %q", want, texts)
 		}
@@ -119,7 +119,7 @@ func TestSettingsVideoControls(t *testing.T) {
 	}
 	a.tt.Frame()
 	texts = strings.Join(a.tt.Texts(), "|")
-	if !strings.Contains(texts, "Legacy MJPEG can use") {
+	if !strings.Contains(texts, "JPEG (Tight) can use") {
 		t.Errorf("legacy mode lacks the bandwidth warning: %q", a.tt.Texts())
 	}
 	if !strings.Contains(texts, "Custom") {
@@ -534,6 +534,30 @@ func TestSettingsARDCodec(t *testing.T) {
 	a.tt.Frame()
 	if saved, err := viewer.LoadConfig(path); err != nil || a.cfg.ARDCodec != "" || saved.ARDCodec != "" {
 		t.Fatalf("Auto restore: memory %q disk %q (%v)", a.cfg.ARDCodec, saved.ARDCodec, err)
+	}
+}
+
+// The frame rate and the keyframe interval are for ARD High Performance only,
+// the bitrate limit for MDP too, which the video mode does not turn off.
+func TestVideoLimitsFollowMode(t *testing.T) {
+	for mode := range 3 {
+		a := newTestApp(t)
+		a.cfg.SetVideoMode(mode)
+		a.tt.Resize(900, 1800)
+		a.tt.Frame()
+		for _, step := range []string{"Settings", "Video", "Advanced"} {
+			a.click(step)
+		}
+		a.tt.Advance(500 * time.Millisecond)
+		a.tt.Frame()
+		for _, name := range []string{"Max fps", "Keyframe interval"} {
+			if in, ok := a.tt.AccessByRole(ui.RolePopUpButton, name); !ok || in.Disabled != (mode != 0) {
+				t.Errorf("mode %d: %s found %v, disabled %v", mode, name, ok, in.Disabled)
+			}
+		}
+		if in, ok := a.tt.AccessByRole(ui.RoleSlider, "Video bitrate limit"); !ok || in.Disabled {
+			t.Errorf("mode %d: the bitrate limit found %v, disabled %v", mode, ok, in.Disabled)
+		}
 	}
 }
 

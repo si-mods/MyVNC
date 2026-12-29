@@ -122,7 +122,7 @@ func (c *Client) readSetCursorWithAlpha(r image.Rectangle) error {
 		}
 	} else {
 		// TigerVNC master decodes any encoding here and keeps the
-		// alpha byte. ponytail: pixel.Decoder writes opaque pixels, so
+		// alpha byte. Limitation: pixel.Decoder writes opaque pixels, so
 		// non-Raw cursors lose their alpha until rfb/decode keeps the
 		// fourth byte for Depth 32 formats; servers (TigerVNC included)
 		// send Raw.

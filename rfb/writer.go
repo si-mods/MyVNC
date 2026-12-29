@@ -94,7 +94,7 @@ func (c *Client) wrapOutLocked(wrap func(io.Writer) io.Writer) {
 
 // sendQueue funnels messages, in order, to the goroutine that owns the
 // output stream after the handshake.
-// ponytail: unbounded for small messages; only file copy waits. Bound it
+// Limitation: unbounded for small messages; only file copy waits. Bound it
 // if input or clipboard ever floods a stalled link.
 type sendQueue struct {
 	mu      sync.Mutex

@@ -53,7 +53,6 @@ type Config struct {
 	ViewOnly   bool
 	Shared     bool
 	Encoding   string // one of Encodings
-	Profile    string // LAN, WAN or Mobile; a preset, not enforced
 	Quality    int    // JPEG quality level 0-9
 	Compress   int    // compression level 0-9
 	FullScreen bool
@@ -67,7 +66,7 @@ type Config struct {
 	ClipboardKiB      int    // largest server clipboard accepted
 	HighPerformance   bool   // ask a Mac for ARD High Performance, on (re)connect
 	MaxFPS            int    // High Performance pictures shown per second, 0 unlimited
-	MaxKbps           int    // High Performance bitrate cap, 0 adaptive
+	MaxKbps           int    // High Performance and MDP bitrate cap, 0 adaptive
 	GOP               int    // asked-for keyframe interval in pictures, 0 off
 	// TwoDisplays asks High Performance for two side-by-side virtual
 	// displays of the window's size each, instead of one; only an ARD
@@ -130,7 +129,6 @@ type Config struct {
 	MacHostAudio            bool   // stream system audio (default true)
 	MacHostCurtain          *bool  `json:",omitempty"` // cover physical Mac displays during remote MDP session; nil means true
 	MacHostLockOnDisconnect bool   `json:",omitempty"` // lock Mac automatically when MDP session disconnects
-	MacHostLidAwake         bool   `json:",omitempty"` // keep clamshell MacBook awake during MDP session (power helper)
 	MacHostLaunchAtLogin    bool   `json:",omitempty"` // register LaunchAgent for login start & crash keepalive
 	MacHostAdaptiveFPS      *bool  `json:",omitempty"` // nil defaults to true (idle 30fps + refined still picture)
 }
@@ -329,14 +327,11 @@ func (c *Config) EffectiveMacHostCurtain() bool {
 // Scalings are the ways the remote screen fits the window.
 var Scalings = []string{"Fit", "1:1", "Zoom"}
 
-// Profiles are the bandwidth presets. A profile is applied once, when
-// chosen; later manual changes are not tracked as a custom profile.
-var Profiles = []string{"LAN", "WAN", "Mobile"}
-
-// ApplyProfile sets the settings a profile bundles. High Performance is
-// left on so an ARD server can use it; non-ARD servers ignore it.
+// ApplyProfile sets the settings of a bandwidth preset: "WAN", "Mobile", or
+// "LAN" for anything else. Only the values are kept, not the preset's name;
+// the settings page tells the preset from them. High Performance is turned
+// on so an ARD server can use it; non-ARD servers ignore it.
 func (c *Config) ApplyProfile(profile string) {
-	c.Profile = profile
 	switch profile {
 	case "WAN":
 		c.HighPerformance, c.Encoding = true, "Auto"
@@ -347,7 +342,6 @@ func (c *Config) ApplyProfile(profile string) {
 		c.Quality, c.Compress = 4, 6
 		c.MaxFPS, c.MaxKbps, c.GOP = 30, 8000, 120
 	default:
-		c.Profile = "LAN"
 		c.HighPerformance, c.Encoding = true, "Auto"
 		c.Quality, c.Compress = 8, 2
 		c.MaxFPS, c.MaxKbps, c.GOP = 0, 0, 0
@@ -356,7 +350,7 @@ func (c *Config) ApplyProfile(profile string) {
 
 // DefaultConfig has TigerVNC's defaults.
 func DefaultConfig() Config {
-	return Config{Encoding: "Auto", Profile: "LAN", Quality: 8, Compress: 2, Scaling: "Fit", Zoom: 100,
+	return Config{Encoding: "Auto", Quality: 8, Compress: 2, Scaling: "Fit", Zoom: 100,
 		DynamicResolution: true, HighPerformance: true, VideoDecoding: "Auto",
 		CompanionMode: "auto", CompanionPort: companion.DefaultPort, CompanionFPS: 120,
 		Reconnect: true, ClipboardKiB: 256, PillPos: 0.5, AcceptClipboard: true, SendClipboard: true,
@@ -377,9 +371,6 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if _, ok := encodingNumbers[c.Encoding]; !ok || c.Encoding == "AV1" && !decode.AV1Available() {
 		c.Encoding = "Auto"
-	}
-	if !slices.Contains(Profiles, c.Profile) {
-		c.Profile = "LAN"
 	}
 	c.Quality = min(max(c.Quality, 0), 9)
 	c.Compress = min(max(c.Compress, 0), 9)
@@ -519,7 +510,7 @@ func (c *Config) RenameServer(oldServer, newServer string) {
 func (c *Config) AutoSelect() bool { return c.Encoding == "Auto" }
 
 // VideoMode is the PiKVM-style choice of pipeline: 0 ARD High Performance
-// (WebRTC H.264), 1 H.264 over the RFB stream, 2 legacy JPEG (Tight).
+// (HEVC or H.264 over SRTP), 1 H.264 over the RFB stream, 2 JPEG (Tight).
 func (c *Config) VideoMode() int {
 	if c.HighPerformance {
 		return 0
@@ -545,7 +536,8 @@ func (c *Config) SetVideoMode(mode int) {
 // EncodingList is the SetEncodings list: the preferred encoding, then
 // the other decoders' from the highest number down, as TigerVNC orders
 // them, and the pseudo-encodings MyVNC handles. rfb adds the ARD ones
-// and leaves out those it has no decoder for (H.264 off Windows).
+// and leaves out those it has no decoder for: H.264 decodes on Windows
+// (Media Foundation) and macOS (VideoToolbox) only.
 func (c *Config) EncodingList() []int32 {
 	pref := encodingNumbers[c.Encoding]
 	list := []int32{pref, rfb.EncodingCopyRect}

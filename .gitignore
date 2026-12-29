@@ -4,3 +4,5 @@ mygo_windows_*.syso
 /myvnc.exe
 /resources/darwin-*/myvnc-host
 /companion/macos/.build/
+/.claude/settings.local.json
+/.claude/worktrees/

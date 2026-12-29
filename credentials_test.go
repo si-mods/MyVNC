@@ -36,13 +36,13 @@ func (m memSecrets) Delete(key string) error {
 }
 
 func TestDecodeCredential(t *testing.T) {
-	b, _ := json.Marshal(credential{User: "yibo", Pass: "secret"})
+	b, _ := json.Marshal(credential{User: "jdoe", Pass: "secret"})
 	for _, c := range []struct {
 		in   []byte
 		want credential
 		ok   bool
 	}{
-		{b, credential{User: "yibo", Pass: "secret"}, true},
+		{b, credential{User: "jdoe", Pass: "secret"}, true},
 		{[]byte("legacy"), credential{Pass: "legacy"}, true}, // older releases
 		{nil, credential{}, false},
 		{[]byte("{not json"), credential{Pass: "{not json"}, true},
@@ -82,23 +82,23 @@ func TestCredentialsPage(t *testing.T) {
 	if !a.credOpen || !a.tt.HasText("Credentials for "+server) {
 		t.Fatalf("dialog %v, texts %q", a.credOpen, a.tt.Texts())
 	}
-	a.tt.Type("yibo") // the account name has the focus
+	a.tt.Type("jdoe") // the account name has the focus
 	if err := a.tt.Click("Save"); err != nil {
 		t.Fatal(err)
 	}
 	a.tt.Frame()
-	if a.cfg.Computers[server].Username != "yibo" {
+	if a.cfg.Computers[server].Username != "jdoe" {
 		t.Errorf("username %q", a.cfg.Computers[server].Username)
 	}
 	c, ok := a.loadCredential(addr, credAccount)
-	if !ok || c.User != "yibo" || c.Pass != "secret" {
+	if !ok || c.User != "jdoe" || c.Pass != "secret" {
 		t.Errorf("stored %+v, %v", c, ok)
 	}
 	saved, err := viewer.LoadConfig(filepath.Join(a.dir, "config.json"))
-	if err != nil || saved.Computers[server].Username != "yibo" {
+	if err != nil || saved.Computers[server].Username != "jdoe" {
 		t.Errorf("saved %+v, %v", saved.Computers[server], err)
 	}
-	if !a.tt.HasText("yibo · Password saved") {
+	if !a.tt.HasText("jdoe · Password saved") {
 		t.Errorf("texts %q", a.tt.Texts())
 	}
 
@@ -169,10 +169,10 @@ func TestForgetCredentialsUndo(t *testing.T) {
 	a := newTestApp(t)
 	const server = "192.0.2.10"
 	a.cfg.Servers = []string{server, "192.0.2.11"}
-	a.cfg.Computers[server] = viewer.Computer{Username: "yibo"}
+	a.cfg.Computers[server] = viewer.Computer{Username: "jdoe"}
 	a.cfg.Remember = true
 	addr, _ := viewer.Addr(server)
-	a.saveCredential(addr, credAccount, credential{User: "yibo", Pass: "one"})
+	a.saveCredential(addr, credAccount, credential{User: "jdoe", Pass: "one"})
 	a.saveCredential(addr, credVNC, credential{Pass: "two"})
 	a.click("Settings", "Credentials", "Forget credentials for "+server)
 	if a.hasCredentials(server) || a.cfg.Computers[server].Username != "" {
@@ -186,7 +186,7 @@ func TestForgetCredentialsUndo(t *testing.T) {
 	a.click("Undo")
 	acc, _ := a.loadCredential(addr, credAccount)
 	vnc, _ := a.loadCredential(addr, credVNC)
-	if acc != (credential{"yibo", "one"}) || vnc.Pass != "two" || a.cfg.Computers[server].Username != "yibo" {
+	if acc != (credential{"jdoe", "one"}) || vnc.Pass != "two" || a.cfg.Computers[server].Username != "jdoe" {
 		t.Errorf("restored %+v, %+v, %+v", acc, vnc, a.cfg.Computers[server])
 	}
 }
@@ -200,10 +200,10 @@ func TestCredentialEditorSaysWhatItCannotSave(t *testing.T) {
 	if in, ok := a.tt.AccessByRole(ui.RoleTextField, "Password"); !ok || !in.Disabled || in.Description != "Turn on Remember password to save one" {
 		t.Errorf("the password field takes a password that is not kept: %+v", in)
 	}
-	a.tt.Type("yibo")
+	a.tt.Type("jdoe")
 	a.tt.Key(0, ui.KeyEnter)
 	a.tt.Frame()
-	if a.credOpen || a.cfg.Computers[server].Username != "yibo" {
+	if a.credOpen || a.cfg.Computers[server].Username != "jdoe" {
 		t.Fatalf("Enter did not save: open %v, %+v", a.credOpen, a.cfg.Computers[server])
 	}
 

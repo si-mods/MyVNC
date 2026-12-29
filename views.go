@@ -105,14 +105,6 @@ func (a *app) num(fn func() float32) func() float32 {
 	}
 }
 
-// dyn is a style of the app's state: fn runs again as it changes.
-func (a *app) dyn(fn func() s.Attr) s.Attr {
-	return s.Dynamic(func() s.Attr {
-		a.rev.Get()
-		return fn()
-	})
-}
-
 // when applies attrs while cond, of the app's state, holds.
 func (a *app) when(cond func() bool, attrs ...s.Attr) s.Attr {
 	return s.When(a.is(cond), attrs...)

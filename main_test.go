@@ -600,8 +600,10 @@ func TestParseArgs(t *testing.T) {
 	if _, err := a.parseArgs([]string{"-h"}); !errors.Is(err, params.ErrHelp) {
 		t.Errorf("-h: %v", err)
 	}
-	if !strings.Contains(usage(), "EmulateMiddleButton") {
-		t.Error(usage())
+	for _, want := range []string{"EmulateMiddleButton", "-verbose", "MYVNC_LOG=debug", "--mcp", "--serve-hidden"} {
+		if !strings.Contains(usage(), want) {
+			t.Errorf("the usage text lacks %q:\n%s", want, usage())
+		}
 	}
 }
 

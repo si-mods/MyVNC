@@ -5,6 +5,7 @@ package viewer
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -79,7 +80,7 @@ func TestVideoMode(t *testing.T) {
 	}
 	c.SetVideoMode(0)
 	if !c.HighPerformance || c.Encoding != "Auto" || c.VideoMode() != 0 {
-		t.Errorf("WebRTC: hp %v encoding %q mode %d", c.HighPerformance, c.Encoding, c.VideoMode())
+		t.Errorf("High Performance: hp %v encoding %q mode %d", c.HighPerformance, c.Encoding, c.VideoMode())
 	}
 }
 
@@ -94,23 +95,40 @@ func TestApplyProfile(t *testing.T) {
 	} {
 		cfg := DefaultConfig()
 		cfg.ApplyProfile(c.profile)
-		if cfg.Profile != c.profile || cfg.Quality != c.q || cfg.Compress != c.comp ||
+		if cfg.Quality != c.q || cfg.Compress != c.comp ||
 			cfg.MaxFPS != c.fps || cfg.MaxKbps != c.kbps || cfg.GOP != c.gop ||
 			!cfg.HighPerformance || cfg.Encoding != "Auto" {
 			t.Errorf("%s: %+v", c.profile, cfg)
 		}
 	}
-	// An unknown profile on disk falls back to LAN without touching the
-	// other settings.
-	cfg := DefaultConfig()
-	cfg.Profile = "bogus"
+}
+
+// A file with settings that no longer exist loads with the others intact, and
+// the next save leaves the old ones out.
+func TestLoadConfigRemovedSettings(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := cfg.Save(path); err != nil {
+	old := `{"Profile":"Mobile","MacHostLidAwake":true,"MacHostEnabled":true,"Quality":6,"MaxKbps":15000}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got, err := LoadConfig(path)
-	if err != nil || got.Profile != "LAN" {
-		t.Errorf("loaded profile %q, %v", got.Profile, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.MacHostEnabled || got.Quality != 6 || got.MaxKbps != 15000 {
+		t.Errorf("loaded %+v", got)
+	}
+	if err := got.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"Profile"`, `"MacHostLidAwake"`} {
+		if strings.Contains(string(b), key) {
+			t.Errorf("%s is still saved", key)
+		}
 	}
 }
 
@@ -170,7 +188,7 @@ func TestConfigRenameServer(t *testing.T) {
 	c.Servers = []string{"192.0.2.1", "ard://192.0.2.2", "rdp://192.0.2.3"}
 	c.Computers = map[string]Computer{
 		"192.0.2.1":       {Name: "one"},
-		"ard://192.0.2.2": {Name: "mac", Alias: "Studio", Username: "yibo"},
+		"ard://192.0.2.2": {Name: "mac", Alias: "Studio", Username: "jdoe"},
 		"rdp://192.0.2.3": {Name: "win", Width: 1920, Height: 1080},
 	}
 
@@ -183,7 +201,7 @@ func TestConfigRenameServer(t *testing.T) {
 		t.Errorf("old computer entry was not deleted")
 	}
 	got, ok := c.Computers["rdp://192.0.2.20:3399"]
-	if !ok || got.Name != "mac" || got.Alias != "Studio" || got.Username != "yibo" {
+	if !ok || got.Name != "mac" || got.Alias != "Studio" || got.Username != "jdoe" {
 		t.Errorf("renamed computer = %+v (ok=%v)", got, ok)
 	}
 

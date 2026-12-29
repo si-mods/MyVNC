@@ -53,7 +53,7 @@ type decodeEntry struct {
 	cached bool
 }
 
-// ponytail: TigerVNC stops at 4 threads to avoid lock fights; Go's
+// TigerVNC stops at 4 threads to avoid lock fights; Go's
 // scheduler copes with more and 4K JPEG frames have 18+ rectangles, so
 // the cap is GOMAXPROCS up to 16.
 const maxDecodeWorkers = 16

@@ -384,7 +384,6 @@ func TestSettingsMacHostYoseiControls(t *testing.T) {
 			ScreenRecording: true,
 			Accessibility:   true,
 			ARDConflict:     true,
-			LidAwake:        req.LidAwake,
 			Curtain:         req.Curtain,
 			AdaptiveFPS:     req.AdaptiveFPS,
 		})
@@ -487,9 +486,9 @@ func TestSettingsMacHostYoseiControls(t *testing.T) {
 		t.Fatalf("LaunchAgent hooks: install=%d uninstall=%d, want 1/1", gotInst, gotUninst)
 	}
 
-	// Toggle LidAwake, Privacy Curtain (off), Lock on Disconnect, and Adaptive
+	// Toggle Privacy Curtain (off), Lock on Disconnect, and Adaptive
 	// FPS (off): the host goes on until one restart takes them all.
-	for _, label := range []string{"Keep awake with lid closed", "Privacy curtain", "Lock Mac on disconnect", "Adaptive FPS & crisp still frame"} {
+	for _, label := range []string{"Privacy curtain", "Lock Mac on disconnect", "Adaptive FPS & crisp still frame"} {
 		clickSwitch(label)
 	}
 	mu.Lock()
@@ -503,7 +502,7 @@ func TestSettingsMacHostYoseiControls(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		r := reqs[len(reqs)-1]
-		return a.mh.running && len(reqs) == 2 && r.LidAwake && !r.Curtain && r.LockOnDisconnect && !r.AdaptiveFPS
+		return a.mh.running && len(reqs) == 2 && !r.Curtain && r.LockOnDisconnect && !r.AdaptiveFPS
 	})
 	if a.tt.HasText("Restart Now") {
 		t.Error("a restart is still offered")
@@ -514,9 +513,9 @@ func TestSettingsMacHostYoseiControls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !saved.MacHostLidAwake || saved.EffectiveMacHostCurtain() || !saved.MacHostLockOnDisconnect || saved.EffectiveMacHostAdaptiveFPS() {
-		t.Fatalf("saved config mismatch: lid=%v curtain=%v lock=%v adaptive=%v",
-			saved.MacHostLidAwake, saved.EffectiveMacHostCurtain(), saved.MacHostLockOnDisconnect, saved.EffectiveMacHostAdaptiveFPS())
+	if saved.EffectiveMacHostCurtain() || !saved.MacHostLockOnDisconnect || saved.EffectiveMacHostAdaptiveFPS() {
+		t.Fatalf("saved config mismatch: curtain=%v lock=%v adaptive=%v",
+			saved.EffectiveMacHostCurtain(), saved.MacHostLockOnDisconnect, saved.EffectiveMacHostAdaptiveFPS())
 	}
 
 	// Verify --background-host flag is accepted cleanly by CLI parsing.

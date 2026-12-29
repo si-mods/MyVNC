@@ -107,22 +107,6 @@ func (msgs Messages) Disconnect() string {
 	return Catalog.Format(msgs.locale, "disconnect", nil)
 }
 
-// Reconnecting says "Connection to {server} lost. Reconnecting (attempt {attempt} of {total})…"
-// in the language the app shows.
-//
-// The home view's banner while a dropped session is retried.
-func Reconnecting(server string, attempt int, total int) string {
-	return Catalog.Say("reconnecting", map[string]any{"server": server, "attempt": attempt, "total": total})
-}
-
-// Reconnecting says "Connection to {server} lost. Reconnecting (attempt {attempt} of {total})…"
-// in the language of msgs.
-//
-// The home view's banner while a dropped session is retried.
-func (msgs Messages) Reconnecting(server string, attempt int, total int) string {
-	return Catalog.Format(msgs.locale, "reconnecting", map[string]any{"server": server, "attempt": attempt, "total": total})
-}
-
 // AddComputer says "Add computer"
 // in the language the app shows.
 //
@@ -1011,49 +995,13 @@ func (msgs Messages) Profile() string {
 	return Catalog.Format(msgs.locale, "profile", nil)
 }
 
-// ProfileLAN says "LAN"
-// in the language the app shows.
-func ProfileLAN() string {
-	return Catalog.Say("profileLAN", nil)
-}
-
-// ProfileLAN says "LAN"
-// in the language of msgs.
-func (msgs Messages) ProfileLAN() string {
-	return Catalog.Format(msgs.locale, "profileLAN", nil)
-}
-
-// ProfileWAN says "WAN"
-// in the language the app shows.
-func ProfileWAN() string {
-	return Catalog.Say("profileWAN", nil)
-}
-
-// ProfileWAN says "WAN"
-// in the language of msgs.
-func (msgs Messages) ProfileWAN() string {
-	return Catalog.Format(msgs.locale, "profileWAN", nil)
-}
-
-// ProfileMobile says "Mobile"
-// in the language the app shows.
-func ProfileMobile() string {
-	return Catalog.Say("profileMobile", nil)
-}
-
-// ProfileMobile says "Mobile"
-// in the language of msgs.
-func (msgs Messages) ProfileMobile() string {
-	return Catalog.Format(msgs.locale, "profileMobile", nil)
-}
-
-// LegacyBandwidthWarning says "Legacy MJPEG can use 5–20× the bandwidth of H.264 at similar quality. Prefer ARD High Performance or H.264 over RF…"
+// LegacyBandwidthWarning says "JPEG (Tight) can use 5–20× the bandwidth of H.264 at similar quality. Prefer ARD High Performance or H.264 over RF…"
 // in the language the app shows.
 func LegacyBandwidthWarning() string {
 	return Catalog.Say("legacyBandwidthWarning", nil)
 }
 
-// LegacyBandwidthWarning says "Legacy MJPEG can use 5–20× the bandwidth of H.264 at similar quality. Prefer ARD High Performance or H.264 over RF…"
+// LegacyBandwidthWarning says "JPEG (Tight) can use 5–20× the bandwidth of H.264 at similar quality. Prefer ARD High Performance or H.264 over RF…"
 // in the language of msgs.
 func (msgs Messages) LegacyBandwidthWarning() string {
 	return Catalog.Format(msgs.locale, "legacyBandwidthWarning", nil)
@@ -1071,28 +1019,56 @@ func (msgs Messages) MaxFPS() string {
 	return Catalog.Format(msgs.locale, "maxFPS", nil)
 }
 
-// H264Kbps says "H.264 kbps"
+// VideoBitrateLimit says "Video bitrate limit"
 // in the language the app shows.
-func H264Kbps() string {
-	return Catalog.Say("h264Kbps", nil)
+//
+// Settings, Video: the slider's label, followed by the limit in kbit/s or
+// Auto.
+func VideoBitrateLimit() string {
+	return Catalog.Say("videoBitrateLimit", nil)
 }
 
-// H264Kbps says "H.264 kbps"
+// VideoBitrateLimit says "Video bitrate limit"
 // in the language of msgs.
-func (msgs Messages) H264Kbps() string {
-	return Catalog.Format(msgs.locale, "h264Kbps", nil)
+//
+// Settings, Video: the slider's label, followed by the limit in kbit/s or
+// Auto.
+func (msgs Messages) VideoBitrateLimit() string {
+	return Catalog.Format(msgs.locale, "videoBitrateLimit", nil)
 }
 
-// H264GOP says "H.264 GOP"
+// VideoBitrateHint says "In kbit/s, for ARD High Performance and MDP. Changes apply at the next connection."
 // in the language the app shows.
-func H264GOP() string {
-	return Catalog.Say("h264GOP", nil)
+//
+// Hint of the Video bitrate limit slider: which connections it is for.
+func VideoBitrateHint() string {
+	return Catalog.Say("videoBitrateHint", nil)
 }
 
-// H264GOP says "H.264 GOP"
+// VideoBitrateHint says "In kbit/s, for ARD High Performance and MDP. Changes apply at the next connection."
 // in the language of msgs.
-func (msgs Messages) H264GOP() string {
-	return Catalog.Format(msgs.locale, "h264GOP", nil)
+//
+// Hint of the Video bitrate limit slider: which connections it is for.
+func (msgs Messages) VideoBitrateHint() string {
+	return Catalog.Format(msgs.locale, "videoBitrateHint", nil)
+}
+
+// KeyframeInterval says "Keyframe interval"
+// in the language the app shows.
+//
+// Settings, Video: pictures between two keyframes asked of ARD High
+// Performance.
+func KeyframeInterval() string {
+	return Catalog.Say("keyframeInterval", nil)
+}
+
+// KeyframeInterval says "Keyframe interval"
+// in the language of msgs.
+//
+// Settings, Video: pictures between two keyframes asked of ARD High
+// Performance.
+func (msgs Messages) KeyframeInterval() string {
+	return Catalog.Format(msgs.locale, "keyframeInterval", nil)
 }
 
 // Orientation says "Orientation"
@@ -1587,7 +1563,7 @@ func (msgs Messages) AllowMCP() string {
 	return Catalog.Format(msgs.locale, "allowMCP", nil)
 }
 
-// McpHelp says "Agents that run MyVNC.exe --mcp can see and control every computer MyVNC can connect to: its screen, mouse, keyboard,…"
+// McpHelp says "Agents that run MyVNC with --mcp can see and control the VNC, ARD and MDP computers they connect to: screen, mouse, k…"
 // in the language the app shows.
 //
 // Muted help under the MCP switch in Settings; warns what turning it on
@@ -1596,7 +1572,7 @@ func McpHelp() string {
 	return Catalog.Say("mcpHelp", nil)
 }
 
-// McpHelp says "Agents that run MyVNC.exe --mcp can see and control every computer MyVNC can connect to: its screen, mouse, keyboard,…"
+// McpHelp says "Agents that run MyVNC with --mcp can see and control the VNC, ARD and MDP computers they connect to: screen, mouse, k…"
 // in the language of msgs.
 //
 // Muted help under the MCP switch in Settings; warns what turning it on
@@ -7555,38 +7531,6 @@ func MacHostLaunchAtLoginOffFailed() string {
 // Toast: removing the LaunchAgent failed.
 func (msgs Messages) MacHostLaunchAtLoginOffFailed() string {
 	return Catalog.Format(msgs.locale, "macHostLaunchAtLoginOffFailed", nil)
-}
-
-// MacHostLidAwake says "Keep awake with lid closed"
-// in the language the app shows.
-//
-// Toggle to keep clamshell MacBooks awake during active MDP sessions.
-func MacHostLidAwake() string {
-	return Catalog.Say("macHostLidAwake", nil)
-}
-
-// MacHostLidAwake says "Keep awake with lid closed"
-// in the language of msgs.
-//
-// Toggle to keep clamshell MacBooks awake during active MDP sessions.
-func (msgs Messages) MacHostLidAwake() string {
-	return Catalog.Format(msgs.locale, "macHostLidAwake", nil)
-}
-
-// MacHostLidAwakeHint says "Prevent clamshell MacBooks from sleeping while a remote MDP session is active."
-// in the language the app shows.
-//
-// Hint under the Keep awake with lid closed toggle.
-func MacHostLidAwakeHint() string {
-	return Catalog.Say("macHostLidAwakeHint", nil)
-}
-
-// MacHostLidAwakeHint says "Prevent clamshell MacBooks from sleeping while a remote MDP session is active."
-// in the language of msgs.
-//
-// Hint under the Keep awake with lid closed toggle.
-func (msgs Messages) MacHostLidAwakeHint() string {
-	return Catalog.Format(msgs.locale, "macHostLidAwakeHint", nil)
 }
 
 // MacHostCurtain says "Privacy curtain"

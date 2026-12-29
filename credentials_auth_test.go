@@ -113,7 +113,7 @@ func cstr(b []byte) string {
 // the prompt asks for the name before the first attempt instead of the
 // server refusing it.
 func TestARDAsksForTheAccountName(t *testing.T) {
-	server := fakeMacAccount(t, "yibo", "secret")
+	server := fakeMacAccount(t, "jdoe", "secret")
 	a := newTestApp(t)
 	addr, _ := viewer.Addr(server)
 	a.cfg.Remember = true
@@ -126,17 +126,17 @@ func TestARDAsksForTheAccountName(t *testing.T) {
 	if a.tab().authMsg == "" {
 		t.Error("the prompt does not say the account is needed")
 	}
-	a.tt.Type("yibo") // the account name has the focus
+	a.tt.Type("jdoe") // the account name has the focus
 	if err := a.tt.Click("OK"); err != nil {
 		t.Fatal(err)
 	}
 	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
 
-	if got := a.cfg.Computers[server].Username; got != "yibo" {
+	if got := a.cfg.Computers[server].Username; got != "jdoe" {
 		t.Errorf("username %q", got)
 	}
 	c, ok := a.loadCredential(addr, credAccount)
-	if !ok || c.User != "yibo" || c.Pass != "secret" {
+	if !ok || c.User != "jdoe" || c.Pass != "secret" {
 		t.Errorf("stored %+v, %v", c, ok)
 	}
 }
@@ -144,13 +144,13 @@ func TestARDAsksForTheAccountName(t *testing.T) {
 // A remembered record the Mac refuses asks again without the user having
 // to click Connect: the rejected password is not forgotten.
 func TestARDRetriesRejectedPassword(t *testing.T) {
-	server := fakeMacAccount(t, "yibo", "secret")
+	server := fakeMacAccount(t, "jdoe", "secret")
 	a := newTestApp(t)
 	addr, _ := viewer.Addr(server)
 	a.cfg.Remember = true
 	a.cfg.Servers = []string{server}
-	a.cfg.Computers[server] = viewer.Computer{Username: "yibo"}
-	a.secrets.Set(secretKey(addr, credAccount), []byte(`{"user":"yibo","pass":"old"}`))
+	a.cfg.Computers[server] = viewer.Computer{Username: "jdoe"}
+	a.secrets.Set(secretKey(addr, credAccount), []byte(`{"user":"jdoe","pass":"old"}`))
 	a.server = server
 	a.connect()
 
@@ -162,7 +162,7 @@ func TestARDRetriesRejectedPassword(t *testing.T) {
 	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
 
 	c, ok := a.loadCredential(addr, credAccount)
-	if !ok || c.User != "yibo" || c.Pass != "secret" {
+	if !ok || c.User != "jdoe" || c.Pass != "secret" {
 		t.Errorf("stored %+v, %v", c, ok)
 	}
 }

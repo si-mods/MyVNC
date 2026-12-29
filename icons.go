@@ -31,7 +31,6 @@ var icons = map[string]iconArt{
 	"app-window":      {duo: duotone.AppWindow, color: inkCyan},
 	"bot":             {duo: duotone.Bot, color: inkPink},
 	"check":           {line: line.Check},
-	"chevron-left":    {line: line.ChevronLeft},
 	"chevron-right":   {line: line.ChevronRight},
 	"circle-alert":    {duo: duotone.CircleAlert, color: inkRed},
 	"clipboard":       {duo: duotone.Clipboard, color: inkOrange},

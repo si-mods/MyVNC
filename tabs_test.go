@@ -673,7 +673,7 @@ func TestTabsRemovedStaysRemoved(t *testing.T) {
 	a.open(s1.server)
 	t1 := a.active
 	a.until("the first frame", func() bool { return t1.sess != nil && t1.sess.Screen != nil })
-	a.removeServer(s1.server)
+	a.removeServerWithUndo(s1.server)
 	sess := t1.sess
 	s1.drop()
 	a.until("the reconnect", func() bool { return t1.sess != nil && t1.sess != sess && t1.sess.Screen != nil })

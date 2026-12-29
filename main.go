@@ -61,7 +61,6 @@ type settingsSnapshot struct {
 	Language                string
 	Scaling                 string
 	Zoom                    int
-	Profile                 string
 	Encoding                string
 	Quality                 int
 	Compress                int
@@ -103,7 +102,6 @@ type settingsSnapshot struct {
 	MacHostAudio            bool
 	MacHostCurtain          bool
 	MacHostLockOnDisconnect bool
-	MacHostLidAwake         bool
 	MacHostLaunchAtLogin    bool
 	MacHostAdaptiveFPS      bool
 	Remember                bool
@@ -117,7 +115,6 @@ func cfgSnapshot(c viewer.Config) settingsSnapshot {
 		Language:                c.Language,
 		Scaling:                 c.Scaling,
 		Zoom:                    c.Zoom,
-		Profile:                 c.Profile,
 		Encoding:                c.Encoding,
 		Quality:                 c.Quality,
 		Compress:                c.Compress,
@@ -159,7 +156,6 @@ func cfgSnapshot(c viewer.Config) settingsSnapshot {
 		MacHostAudio:            c.MacHostAudio,
 		MacHostCurtain:          c.EffectiveMacHostCurtain(),
 		MacHostLockOnDisconnect: c.MacHostLockOnDisconnect,
-		MacHostLidAwake:         c.MacHostLidAwake,
 		MacHostLaunchAtLogin:    c.MacHostLaunchAtLogin,
 		MacHostAdaptiveFPS:      c.EffectiveMacHostAdaptiveFPS(),
 		Remember:                c.Remember,
@@ -797,6 +793,7 @@ func main() {
 	a.log.Info("starting", "app", appName, "version", a.version, "go", runtime.Version())
 	start, argErr := a.parseArgs(args)
 	if errors.Is(argErr, params.ErrHelp) {
+		attachConsole()
 		fmt.Print(usage())
 		return
 	}
