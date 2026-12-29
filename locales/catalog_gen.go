@@ -3395,13 +3395,13 @@ func (msgs Messages) StatsLink(kbps string, rtt string) string {
 	return Catalog.Format(msgs.locale, "statsLink", map[string]any{"kbps": kbps, "rtt": rtt})
 }
 
-// StatsLinkState says "Link state: {state}"
+// StatsLinkState says "Link state: {state, select, good {good} ok {fair} other {poor}}"
 // in the language the app shows.
 func StatsLinkState(state string) string {
 	return Catalog.Say("statsLinkState", map[string]any{"state": state})
 }
 
-// StatsLinkState says "Link state: {state}"
+// StatsLinkState says "Link state: {state, select, good {good} ok {fair} other {poor}}"
 // in the language of msgs.
 func (msgs Messages) StatsLinkState(state string) string {
 	return Catalog.Format(msgs.locale, "statsLinkState", map[string]any{"state": state})
@@ -5271,6 +5271,88 @@ func AdvancedVideoHint() string {
 // Muted helper note on the collapsed Advanced video disclosure.
 func (msgs Messages) AdvancedVideoHint() string {
 	return Catalog.Format(msgs.locale, "advancedVideoHint", nil)
+}
+
+// SettingsNotSaved says "Your settings could not be saved: {reason}"
+// in the language the app shows.
+//
+// Toast, shown once, when writing the settings file fails.
+func SettingsNotSaved(reason string) string {
+	return Catalog.Say("settingsNotSaved", map[string]any{"reason": reason})
+}
+
+// SettingsNotSaved says "Your settings could not be saved: {reason}"
+// in the language of msgs.
+//
+// Toast, shown once, when writing the settings file fails.
+func (msgs Messages) SettingsNotSaved(reason string) string {
+	return Catalog.Format(msgs.locale, "settingsNotSaved", map[string]any{"reason": reason})
+}
+
+// FullScreenHint says "Sessions open in full screen."
+// in the language the app shows.
+//
+// Hint of the Full screen setting while no session is open.
+func FullScreenHint() string {
+	return Catalog.Say("fullScreenHint", nil)
+}
+
+// FullScreenHint says "Sessions open in full screen."
+// in the language of msgs.
+//
+// Hint of the Full screen setting while no session is open.
+func (msgs Messages) FullScreenHint() string {
+	return Catalog.Format(msgs.locale, "fullScreenHint", nil)
+}
+
+// FullScreenOnHint says "Used the next time you enter full screen."
+// in the language the app shows.
+//
+// Hint of the setting that chooses the display for full screen.
+func FullScreenOnHint() string {
+	return Catalog.Say("fullScreenOnHint", nil)
+}
+
+// FullScreenOnHint says "Used the next time you enter full screen."
+// in the language of msgs.
+//
+// Hint of the setting that chooses the display for full screen.
+func (msgs Messages) FullScreenOnHint() string {
+	return Catalog.Format(msgs.locale, "fullScreenOnHint", nil)
+}
+
+// NoSavedComputers says "No saved computers yet. The ones you add show up here."
+// in the language the app shows.
+//
+// Shown on the Credentials page while there are no saved computers.
+func NoSavedComputers() string {
+	return Catalog.Say("noSavedComputers", nil)
+}
+
+// NoSavedComputers says "No saved computers yet. The ones you add show up here."
+// in the language of msgs.
+//
+// Shown on the Credentials page while there are no saved computers.
+func (msgs Messages) NoSavedComputers() string {
+	return Catalog.Format(msgs.locale, "noSavedComputers", nil)
+}
+
+// KeyboardUngrabbedTip says "System shortcuts such as Alt+Tab stay on this computer. {keys, select, none {Click to send them to the remote one.} o…"
+// in the language the app shows.
+//
+// Tooltip of the Keyboard ungrabbed badge, a button that grabs the keyboard
+// again.
+func KeyboardUngrabbedTip(keys string) string {
+	return Catalog.Say("keyboardUngrabbedTip", map[string]any{"keys": keys})
+}
+
+// KeyboardUngrabbedTip says "System shortcuts such as Alt+Tab stay on this computer. {keys, select, none {Click to send them to the remote one.} o…"
+// in the language of msgs.
+//
+// Tooltip of the Keyboard ungrabbed badge, a button that grabs the keyboard
+// again.
+func (msgs Messages) KeyboardUngrabbedTip(keys string) string {
+	return Catalog.Format(msgs.locale, "keyboardUngrabbedTip", map[string]any{"keys": keys})
 }
 
 // AppliesImmediately says "Applies immediately"

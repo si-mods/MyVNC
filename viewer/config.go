@@ -38,7 +38,7 @@ var encodingNumbers = map[string]int32{
 }
 
 // MaxServers is the maximum number of saved servers kept in Config.Servers.
-const MaxServers = 50
+const MaxServers = 500
 
 // DefaultHiddenDesktopPort is the default TCP port for the Windows hidden-desktop VNC server.
 const DefaultHiddenDesktopPort = 5901

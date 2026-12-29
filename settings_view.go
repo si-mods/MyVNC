@@ -293,6 +293,11 @@ func settingStackState[L ui.StringValue](k *colors, label L, hint string, disabl
 // its card flips it. changed runs after the user flips it, and may set v
 // back, which the switch then shows.
 func (a *app) settingSwitch(k *colors, label, hint string, v *bool, changed func()) {
+	a.settingSwitchOf(k, label, func() string { return hint }, v, changed)
+}
+
+// settingSwitchOf is settingSwitch with a hint that follows the app's state.
+func (a *app) settingSwitchOf(k *colors, label string, hint func() string, v *bool, changed func()) {
 	on := bind(a, v)
 	flipped := func() {
 		*v = on.Peek()
@@ -306,9 +311,9 @@ func (a *app) settingSwitch(k *colors, label, hint string, v *bool, changed func
 	row.Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Text(label).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text))
-			if hint != "" {
+			ui.Show(func() bool { return hint() != "" }, func() {
 				ui.Text(hint).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.LineHeight(1.3))
-			}
+			})
 		})
 		ui.Switch(on, "").Label(label).OnChange(flipped)
 	})
@@ -513,10 +518,10 @@ func presetOptionCard(k *colors, title, desc string, chosen *ui.Signal[videoPres
 		colorsTo(140, false))
 	el.Children(func() {
 		ui.Box().Style(s.Width(16), s.Height(16), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Margin(2, 0, 0, 0),
-			s.BorderWidth(1.5), s.BorderColor(k.panelBorder), s.When(selected, s.Background(k.accent), s.BorderColor(k.accent))).
+			s.BorderWidth(1.5), s.BorderColor(s.Palette.BorderStrong), s.When(selected, s.Background(k.accent), s.BorderColor(k.accent))).
 			Children(func() {
 				ui.Show(selected, func() {
-					ui.Icon(icon("check")).Style(s.Width(10), s.Height(10), s.TextColor(s.Hex("#ffffff")))
+					ui.Icon(icon("check")).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.AccentText))
 				})
 			})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -555,10 +560,10 @@ func (a *app) settingsPages() []settingsPage {
 			}
 			return locales.AppliesImmediately()
 		})
-		settingRow(k, locales.Scaling(), scalingHint, func() {
+		settingRowState(k, locales.Scaling(), scalingHint, a.is(func() bool { return a.cfg.DynamicResolution }), func() {
 			selectOf(a, &a.cfg.Scaling, viewer.Scalings, scalingName, nil).Label(locales.Scaling())
 		})
-		settingRowState(k, locales.ZoomPercent(), locales.AppliesImmediately(), a.is(func() bool { return a.cfg.Scaling != "Zoom" }), func() {
+		settingRowState(k, locales.ZoomPercent(), locales.AppliesImmediately(), a.is(func() bool { return a.cfg.DynamicResolution || a.cfg.Scaling != "Zoom" }), func() {
 			ui.NumberInput(bind(a, &a.zoom), 50, 200, 10).Label(locales.ZoomPercent())
 		})
 	}}
@@ -649,18 +654,16 @@ func (a *app) settingsPages() []settingsPage {
 					settingRow(k, locales.CompressionLevel(), locales.AppliesNextConnection(), func() {
 						ui.NumberInput(bind(a, &a.compress), 0, 9, 1).Label(locales.CompressionLevel())
 					})
-					settingStackState(k, a.str(func() string { return locales.MaxFPS() + ": " + fpsText(a.maxFPS) }),
-						locales.AppliesNextConnection(), legacyJPEG, func() {
-							ui.StepSlider(bind(a, &a.maxFPS), 0, 60, 1).Label(locales.MaxFPS())
-						})
+					settingRowState(k, locales.MaxFPS(), locales.AppliesNextConnection(), legacyJPEG, func() {
+						selectOf(a, &a.maxFPS, withValue(a.maxFPS, 0, 15, 24, 30, 60), fpsText, nil).Label(locales.MaxFPS())
+					})
 					settingStackState(k, a.str(func() string { return locales.H264Kbps() + ": " + kbpsText(a.maxKbps) }),
 						locales.AppliesNextConnection(), legacyJPEG, func() {
 							ui.StepSlider(bind(a, &a.maxKbps), 0, 60000, 500).Label(locales.H264Kbps())
 						})
-					settingStackState(k, a.str(func() string { return locales.H264GOP() + ": " + gopText(a.gop) }),
-						locales.AppliesNextConnection(), legacyJPEG, func() {
-							ui.StepSlider(bind(a, &a.gop), 0, 300, 1).Label(locales.H264GOP())
-						})
+					settingRowState(k, locales.H264GOP(), locales.AppliesNextConnection(), legacyJPEG, func() {
+						selectOf(a, &a.gop, withValue(a.gop, 0, 30, 60, 120, 300), gopText, nil).Label(locales.H264GOP())
+					})
 					settingRowState(k, locales.VideoDecoding(), locales.AppliesNextConnection(), legacyJPEG, func() {
 						selectOf(a, &a.cfg.VideoDecoding, viewer.VideoDecodings, videoDecodingName, nil).Label(locales.VideoDecoding())
 					})
@@ -712,11 +715,16 @@ func (a *app) settingsPages() []settingsPage {
 	}}
 	credentialsPage := settingsPage{"credentials", "lock", locales.Credentials(), a.credentialsView}
 	windowPage := settingsPage{"window", "app-window", locales.Window(), func(k *colors) {
-		a.settingSwitch(k, locales.FullScreen(), locales.AppliesImmediately(), &a.cfg.FullScreen, nil)
+		a.settingSwitchOf(k, locales.FullScreen(), a.str(func() string {
+			if a.active != nil && a.active.sess != nil {
+				return locales.AppliesImmediately()
+			}
+			return locales.FullScreenHint()
+		}), &a.cfg.FullScreen, nil)
 		a.settingSwitch(k, locales.DynamicResolution(), locales.AppliesImmediately(), &a.cfg.DynamicResolution, nil)
 		if a.displays != nil {
 			if ds := a.displays(); len(ds) > 1 {
-				settingRow(k, locales.FullScreenOn(), locales.AppliesNextConnection(), func() {
+				settingRow(k, locales.FullScreenOn(), locales.FullScreenOnHint(), func() {
 					selectOf(a, &a.cfg.FullScreenDisplay, append([]string{""}, ds...), func(d string) string {
 						if d == "" {
 							return locales.DisplayCurrent()
@@ -768,6 +776,11 @@ func (a *app) credentialsView(k *colors) {
 		return a.credRows
 	}, func(r credRow) credRow { return r }, func(r credRow) {
 		a.credentialRow(k, r)
+	})
+	a.show(func() bool { return a.credRows != nil && len(a.credRows) == 0 }, func() {
+		card(ui.Row().Style(s.Padding(14)), k).Children(func() {
+			ui.Text(locales.NoSavedComputers()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.Grow(1), s.MinWidth(0), s.TextAlign(s.Center))
+		})
 	})
 }
 
@@ -864,6 +877,16 @@ func languageName(tag string) string {
 
 // fpsText, kbpsText and gopText label a video setting's value; zero
 // means the automatic choice.
+// withValue is the choices of a setting, in order, with v among them: a
+// value saved before or imported is not lost.
+func withValue(v float64, choices ...float64) []float64 {
+	if !slices.Contains(choices, v) {
+		choices = append(choices, v)
+		slices.Sort(choices)
+	}
+	return choices
+}
+
 func fpsText(v float64) string {
 	if v < 1 {
 		return locales.Unlimited()

@@ -155,15 +155,16 @@ func (a *app) forgetPrompt(q *forgetQuestion) {
 // settingsPrompts are the dialogs of the Settings window.
 func (a *app) settingsPrompts() {
 	a.forgetPrompt(&a.settingsForget)
-	ui.Dialog(a.dialogOpen(&a.credOpen, nil), func(ui.Element) {
-		save := a.on(a.saveCredEdit)
-		ui.Text(locales.CredentialTitle(a.credFor)).Style(s.FontWeight(s.Bold))
+	k := colorsOf()
+	save := a.on(a.saveCredEdit)
+	dialog(k, a.dialogOpen(&a.credOpen, nil), a.str(func() string { return locales.CredentialTitle(a.credFor) }), 420, func() {
 		ui.Field(locales.Username(), func() {
 			ui.TextInput(bind(a, &a.credUser)).OnSubmit(save).AutoFocus()
 		})
 		a.savedPassword(&a.credPass, func() bool { return a.credHas }, save).Error(a.str(func() string { return a.credErr }))
-		ui.Text(locales.CredentialsHelp()).Style(s.FontSize(scaled(12)), s.Wrap(true))
-		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+		ui.Text(locales.CredentialsHelp()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint))
+	}, func() {
+		dialogButtons(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { a.credOpen = false }))
 			ui.PrimaryButton(locales.Save()).OnClick(save)
 		})
@@ -201,18 +202,24 @@ func (a *app) authPrompt(t *tab) {
 	}
 	// A click outside would end the connection attempt.
 	open := keepOnPress(a.dialogOpen(&t.authOpen, func() { answerAuth(creds{}) }), func() bool { return true })
-	ui.Dialog(open, func(ui.Element) {
-		ok := a.on(func() { answerAuth(creds{t.authUser, t.authPass, true}) })
-		title, label := locales.AuthTitle(), locales.Password()
+	k := colorsOf()
+	ok := a.on(func() { answerAuth(creds{t.authUser, t.authPass, true}) })
+	title := a.str(func() string {
 		if t.authPairing {
-			title, label = locales.PairingTitle(), locales.MacHostToken()
+			return locales.PairingTitle()
 		}
-		ui.Text(title).Style(s.FontWeight(s.Bold))
+		return locales.AuthTitle()
+	})
+	dialog(k, open, title, 420, func() {
+		label := locales.Password()
+		if t.authPairing {
+			label = locales.MacHostToken()
+		}
 		if t.target != "" && !t.authPairing {
-			ui.Text(locales.SignInToServer(t.target)).Style(s.FontSize(scaled(12.5)), s.TextColor(colorsOf().textMuted), s.Wrap(true))
+			ui.Text(locales.SignInToServer(t.target)).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted))
 		}
 		if t.authMsg != "" {
-			ui.Text(t.authMsg).Style(s.FontSize(scaled(12)), s.Wrap(true))
+			ui.Text(t.authMsg).Style(s.FontSize(scaled(12)), s.TextColor(k.text))
 		}
 		// Only the types that authenticate an account ask for one; a VNC
 		// password prompt with a username field reads as if both were
@@ -240,7 +247,8 @@ func (a *app) authPrompt(t *tab) {
 				in.AutoFocus()
 			}
 		})
-		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+	}, func() {
+		dialogButtons(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { answerAuth(creds{}) }))
 			ui.PrimaryButton(locales.Ok()).OnClick(ok)
 		})
@@ -250,21 +258,21 @@ func (a *app) authPrompt(t *tab) {
 // tabPrompts shows t's other questions: the download form, a name
 // clash, and the alerts of its connection goroutine.
 func (a *app) tabPrompts(t *tab) {
-	ui.Dialog(a.dialogOpen(&t.dlOpen, nil), func(ui.Element) {
-		k := colorsOf()
-		named := a.is(func() bool { return a.downloadNamed(t) })
-		start := a.on(func() {
-			if a.downloadNamed(t) {
-				a.startDownload(t)
-			}
-		})
-		ui.Text(locales.DownloadTitle()).Style(s.FontWeight(s.Bold))
+	k := colorsOf()
+	named := a.is(func() bool { return a.downloadNamed(t) })
+	start := a.on(func() {
+		if a.downloadNamed(t) {
+			a.startDownload(t)
+		}
+	})
+	dialog(k, a.dialogOpen(&t.dlOpen, nil), locales.DownloadTitle, 420, func() {
 		ui.Field(locales.RemotePath(), func() {
 			ui.TextInput(bind(a, &t.dlPath)).OnSubmit(start).AutoFocus()
 		})
 		// Its room stays as it goes, so that the buttons do not move.
 		ui.Text(locales.DownloadPathHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.When(named, s.Invisible(true)))
-		ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+	}, func() {
+		dialogButtons(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { t.dlOpen = false }))
 			ui.PrimaryButton(locales.Download()).OnClick(start).Disabled(func() bool { return !named() })
 		})
@@ -292,18 +300,17 @@ func (a *app) tabPrompts(t *tab) {
 				t.answerConflict(j, act, t.conflictAll)
 			})
 		}
-		ui.Dialog(open, func(panel ui.Element) {
-			panel.OverlayShortcut(0, ui.KeyEscape, answer(viewer.Skip))
-			ui.Text(locales.ConflictTitle()).Style(s.FontWeight(s.Bold))
-			p := j.Conflict.Path
-			ui.Text(locales.ConflictMessage(filepath.Base(p), filepath.Dir(p))).Style(s.Wrap(true))
+		p := j.Conflict.Path
+		dialog(k, open, locales.ConflictTitle, 420, func() {
+			ui.Text(locales.ConflictMessage(filepath.Base(p), filepath.Dir(p))).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text))
 			ui.Checkbox(bind(a, &t.conflictAll), locales.ConflictApplyAll())
-			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+		}, func() {
+			dialogButtons(func() {
 				ui.Button(locales.ConflictSkip()).OnClick(answer(viewer.Skip))
 				ui.Button(locales.ConflictOverwrite()).OnClick(answer(viewer.Overwrite))
 				ui.PrimaryButton(locales.ConflictKeepBoth()).OnClick(answer(viewer.KeepBoth))
 			})
-		})
+		}, func(panel ui.Element) { panel.OverlayShortcut(0, ui.KeyEscape, answer(viewer.Skip)) })
 	})
 	a.answer(&t.keyOpen, &t.keyReply, locales.HostKeyTitle(), &t.keyMsg,
 		ui.AlertButton{Label: locales.Reject()}, ui.AlertButton{Label: locales.Accept(), Destructive: true})

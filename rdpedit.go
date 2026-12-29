@@ -235,10 +235,13 @@ func (a *app) editView(k *colors) {
 			ui.TextInput(bind(a, &a.editForm.name)).Placeholder(placeholder).OnSubmit(submit).AutoFocus()
 		})
 		ui.Field(locales.Protocol(), func() {
-			selectOf(a, &a.editForm.proto, addProtocols, protocolName, nil)
+			selectOf(a, &a.editForm.proto, addProtocols, protocolName, func() { a.editForm.server = withoutScheme(a.editForm.server) }).Style(s.Width(s.Fill))
 		})
 		a.serverField(k, &a.editForm.server, func() string { return a.editErrOf(editServer) },
-			func() { a.editErr = "" }, submit).Ref(&a.editEls[editServer])
+			func() {
+				a.editErr = ""
+				a.editForm.proto = schemeOf(a.editForm.server, a.editForm.proto)
+			}, submit).Ref(&a.editEls[editServer])
 		a.show(func() bool { return !isComp() && (isRDP() || authKind(a.editForm.auth) != credVNC) }, func() {
 			ui.Field(locales.Username(), func() {
 				ui.TextInput(bind(a, &a.editForm.user)).Placeholder(locales.UsernamePlaceholder()).OnSubmit(submit)
@@ -247,7 +250,7 @@ func (a *app) editView(k *colors) {
 		a.savedPassword(&a.editForm.pass, func() bool { return a.editForm.hasPass }, submit)
 		a.show(func() bool { return !isRDP() && !isComp() }, func() {
 			ui.Field(locales.Authentication(), func() {
-				selectOf(a, &a.editForm.auth, authChoices, authName, nil)
+				selectOf(a, &a.editForm.auth, authChoices, authName, nil).Style(s.Width(s.Fill))
 			})
 		})
 		a.show(isRDP, func() {
@@ -260,7 +263,7 @@ func (a *app) editView(k *colors) {
 						return locales.CustomSize()
 					}
 					return v
-				}, nil)
+				}, nil).Style(s.Width(s.Fill))
 			})
 			a.show(func() bool { return a.editForm.res == resCustom }, func() {
 				ui.Column().Style(s.Gap(6)).Children(func() {
@@ -285,7 +288,7 @@ func (a *app) editView(k *colors) {
 						return locales.FollowThisPC()
 					}
 					return fmt.Sprintf("%d%%", v)
-				}, nil)
+				}, nil).Style(s.Width(s.Fill))
 			})
 			a.settingSwitch(k, locales.LocalScale(), locales.LocalScaleHint(), &a.editForm.local, nil)
 		})
@@ -460,6 +463,9 @@ func (a *app) saveEdit() {
 	a.editIsRDP = newTarget.Scheme == viewer.SchemeRDP
 	a.editErr = ""
 	a.editOpen = false
+	if newServer != oldServer {
+		a.focusCard(newServer) // a new card took the old one's place
+	}
 }
 
 // localScale is the scale percent this PC applies to the picture of t: the

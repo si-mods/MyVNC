@@ -222,23 +222,34 @@ func (a *app) view() {
 			a.rootScale = sc
 		}
 	})
-	a.tabKeys()
-	keyed(a, a.screen, func(sc screen) {
-		switch sc.kind {
-		case screenHome:
-			a.homeView()
-		case screenRDP:
-			a.rdpView(sc.t)
-		case screenSession:
-			a.sessionView(sc.t)
-		case screenConnecting:
-			a.connectingView(sc.t)
-		default:
-			a.failedView(sc.t)
-		}
+	inContrast(c, func() {
+		a.tabKeys()
+		keyed(a, a.screen, func(sc screen) {
+			switch sc.kind {
+			case screenHome:
+				a.homeView()
+			case screenRDP:
+				a.rdpView(sc.t)
+			case screenSession:
+				a.sessionView(sc.t)
+			case screenConnecting:
+				a.connectingView(sc.t)
+			default:
+				a.failedView(sc.t)
+			}
+		})
+		a.prompts()
+		a.toastViewport(colorsOf(), false)
 	})
-	a.prompts()
-	a.toastViewport(k, false)
+}
+
+// inContrast makes fn's elements in the colors of the contrast the desktop
+// wants, and anew as it changes.
+func inContrast(c *ui.Context, fn func()) {
+	ui.DynamicOn(func() bool { return c.Preferences().HighContrast }, func(more bool) {
+		highContrast = more
+		fn()
+	})
 }
 
 // services are a window's clipboard, toasts and announcements, for what is
@@ -288,6 +299,13 @@ func (sv services) AddToast(t ui.Toast) {
 	}
 }
 
+// CloseToast closes the toast with id, if it shows.
+func (sv services) CloseToast(id string) {
+	if sv.c != nil {
+		sv.c.CloseToast(id)
+	}
+}
+
 // errorToast is the Type of a toast that says what failed, which MyGo has
 // screen readers read out at once, and errorToastTime how long it shows:
 // long enough to read a reason the system gave.
@@ -317,9 +335,12 @@ func (a *app) flushPendingToasts(c *ui.Context) {
 
 // toastViewport shows a window's toasts, in the app's look.
 func (a *app) toastViewport(k *colors, settings bool) {
+	c := ui.Current()
 	ui.ToastViewportBase(func(viewport ui.Element) {
 		// At the bottom, in the middle; the pointer goes through to the
-		// window but for the toasts.
+		// window but for the toasts. They would cover an open menu's items:
+		// they step aside for it.
+		viewport.Style(s.When(c.PopoverMenuOpen, s.Invisible(true)))
 		viewport.Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
 			s.Padding(func() s.Edges {
 				a.rev.Get()
@@ -341,7 +362,8 @@ func (a *app) toastViewport(k *colors, settings bool) {
 			root.Draw(trackRect(&root, box, nil))
 		}
 		panelLook(toast.Root, k).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(10, 14), s.Radius(12), s.MaxWidth(scaled(480)),
-			ui.Animate(&ui.Transition{Colors: true, Opacity: true, Pose: true, Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}}),
+			ui.Animate(&ui.Transition{Colors: true, Opacity: true, Pose: true, Position: true,
+				Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 120 * time.Millisecond}),
 			s.Enter(s.Y(12), s.Opacity(0)),
 			s.Exit(s.Y(8), s.Opacity(0)))
 		if toast.Type == errorToast {
@@ -356,9 +378,7 @@ func (a *app) toastViewport(k *colors, settings bool) {
 					ui.Text(toast.Action).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
 				})
 		}
-		toast.CloseButton().Label(locales.Dismiss()).Style(s.Width(24), s.Height(24), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
-			s.NoShrink(true), s.Cursor(s.CursorPointer),
-			s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)), s.Pressed(s.Background(k.pressed)), colorsAnim(130)).
+		toast.CloseButton().Label(locales.Dismiss()).Style(iconButtonLook(k, 24)).
 			Children(func() {
 				ui.Icon(icon("x")).Style(s.Width(13), s.Height(13), s.TextColor(k.iconMuted))
 			})
@@ -478,7 +498,8 @@ func (a *app) tabChip(k *colors, t *tab, w func() float32, beside bool) {
 	e.Children(func() {
 		tabMark(a, k, t)
 		ui.Text(name).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-		iconButton(k, "x", locales.CloseTab(name()), 22, 13).Label(a.str(func() string { return locales.CloseTab(t.sessionName()) })).
+		closes := a.str(func() string { return locales.CloseTab(t.sessionName()) })
+		barTip(iconButton(k, "x", closes, 22, 13), closes, beside, true).
 			OnClick(a.on(func() { a.askCloseTab(t) }))
 	})
 	e.OnClick(a.on(func() { a.activate(t) }))
@@ -565,12 +586,8 @@ func tabMark(a *app, k *colors, t *tab) {
 	})
 }
 
-// tabKeys takes the tab shortcuts that reach the window: those the
-// keyboard hook leaves to it on the home tab and on a tab without a
-// session, and Ctrl+Tab and Ctrl+Shift+Tab, which step through the tabs.
-// They hold while there are tabs and settings are closed.
-func (a *app) tabKeys() {
-	var m ui.Modifiers
+// shortcutMods are the modifiers of the shortcut keys, 0 with none.
+func (a *app) shortcutMods() (m ui.Modifiers) {
 	for _, x := range [...]struct {
 		k keymap.Modifier
 		u ui.Modifiers
@@ -579,6 +596,15 @@ func (a *app) tabKeys() {
 			m |= x.u
 		}
 	}
+	return m
+}
+
+// tabKeys takes the tab shortcuts that reach the window: those the
+// keyboard hook leaves to it on the home tab and on a tab without a
+// session, and Ctrl+Tab and Ctrl+Shift+Tab, which step through the tabs.
+// They hold while there are tabs and settings are closed.
+func (a *app) tabKeys() {
+	m := a.shortcutMods()
 	type shortcut struct {
 		mods ui.Modifiers
 		key  ui.Key
@@ -599,16 +625,33 @@ func (a *app) tabKeys() {
 	})
 }
 
+// overlayMotion has a dialog or the session panel appear and go in a
+// moment, a dialog's backdrop with it.
+var overlayMotion = s.Of(
+	ui.Animate(&ui.Transition{Opacity: true, Pose: true,
+		Animation: ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 100 * time.Millisecond}),
+	s.Enter(s.Opacity(0), s.Scale(0.98)),
+	s.Exit(s.Opacity(0), s.Scale(0.98)),
+)
+
+// dialogButtons is a dialog's last row.
+func dialogButtons(fn func()) {
+	ui.Row().Style(s.Wrap(true), s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(fn)
+}
+
 // dialog shows a dialog of the app's look while open is true, headed by
 // title; clicking outside it or pressing Escape closes it. body scrolls
 // where the window has no room for all of it, and foot, as the buttons,
-// stays below it.
-func dialog(k *colors, open *ui.Signal[bool], title func() string, width float32, body, foot func()) {
+// stays below it. with adds to its panel.
+func dialog(k *colors, open *ui.Signal[bool], title func() string, width float32, body, foot func(), with ...func(panel ui.Element)) {
 	ui.DialogBase(open, func(back, panel ui.Element) {
 		back.Style(s.Background(k.backdrop))
 		size := ui.Current().Size()
 		width := scaled(width)
-		panelLook(panel, k).Label(title).Style(
+		for _, fn := range with {
+			fn(panel)
+		}
+		panelLook(panel, k).Label(title).Style(s.Radius(12), overlayMotion,
 			s.Width(func() float32 { return min(width(), size.Get().Width-32) }),
 			s.MaxHeight(func() float32 { return size.Get().Height - 32 }),
 			s.Padding(20, 0), s.Gap(14))

@@ -5,6 +5,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"math"
 	"path"
@@ -156,16 +157,14 @@ func (a *app) connectingView(t *tab) {
 	})
 	a.page(k, func() { a.tabsBar(k, false) }, func() {
 		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(0, 16, titleH, 16)).Children(func() {
-			type shown struct{ reconnect, modal bool }
-			keyed(a, func() shown { return shown{t.rc.active, a.modal()} }, func(sh shown) {
-				if sh.reconnect {
+			// A dialog over the card takes nothing out of it, so that the card
+			// keeps its size.
+			keyed(a, func() bool { return t.rc.active }, func(reconnect bool) {
+				if reconnect {
 					a.ticker(func() {}) // counts down to the next try
-					var actions []noticeAction
-					if !sh.modal {
-						actions = []noticeAction{
-							{Label: locales.ReconnectNow(), Primary: true, OnClick: a.on(func() { a.reconnectNow(t) }), Disabled: a.is(func() bool { return t.connecting })},
-							{Label: locales.Cancel(), OnClick: a.on(cancelConnect)},
-						}
+					actions := []noticeAction{
+						{Label: locales.ReconnectNow(), Primary: true, OnClick: a.on(func() { a.reconnectNow(t) }), Disabled: a.is(func() bool { return t.connecting || a.modal() })},
+						{Label: locales.Cancel(), OnClick: a.on(cancelConnect), Disabled: a.is(a.modal)},
 					}
 					calmNoticeCard(toneWarn, "rotate-ccw",
 						a.str(func() string { return locales.ReconnectingCalmTitle(t.rc.server) }),
@@ -218,10 +217,9 @@ func (a *app) connectingView(t *tab) {
 					a.show(func() bool { return slow.Get() && t.stage == stageConnect && !t.mdp.isSwitching() }, func() {
 						ui.Text(locales.ConnectingSlow()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.TextAlign(s.Center))
 					})
-					if !sh.modal {
-						ui.Button(locales.Cancel()).Style(s.Margin(6, 0, 0, 0)).OnClick(a.on(cancelConnect))
-						ui.Text(locales.EscToCancel()).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.SingleLine(true))
-					}
+					aside := a.when(a.modal, s.Invisible(true))
+					ui.Button(locales.Cancel()).Style(s.Margin(6, 0, 0, 0), aside).OnClick(a.on(cancelConnect))
+					ui.Text(locales.EscToCancel()).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.SingleLine(true), aside)
 				})
 			})
 		})
@@ -234,6 +232,13 @@ func (a *app) failedView(t *tab) {
 	c := ui.Current()
 	k := colorsOf()
 	size := c.Size()
+	// Escape is the card's Close. One held down since it canceled the
+	// connection does not close what it left.
+	ui.Shortcut(0, ui.KeyEscape, a.on(func() {
+		if !a.modal() && !c.ShortcutRepeated() {
+			a.closeTab(t)
+		}
+	}))
 	a.page(k, func() { a.tabsBar(k, false) }, func() {
 		ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(0, 16, titleH, 16)).Children(func() {
 			type shown struct {
@@ -251,6 +256,7 @@ func (a *app) failedView(t *tab) {
 						actions = append(actions, noticeAction{
 							Label:   locales.SessionUseHere(),
 							Primary: true,
+							Focus:   true,
 							OnClick: a.on(func() { a.retry(t) }),
 						})
 					}
@@ -264,7 +270,7 @@ func (a *app) failedView(t *tab) {
 						locales.SessionTakenOverTitle(sh.takenOverBy),
 						locales.SessionTakenOverDetail(),
 						actions...,
-					).Style(s.Width(func() float32 { return min(440, size.Get().Width-32) }))
+					).Role(ui.RoleAlert).Style(s.Width(func() float32 { return min(440, size.Get().Width-32) }))
 					return
 				}
 				glyph, title, hint := errorCopy(sh.kind)
@@ -281,13 +287,14 @@ func (a *app) failedView(t *tab) {
 				closeTab := noticeAction{Label: locales.Close(), OnClick: a.on(func() { a.closeTab(t) })}
 				if sh.kind == errKindIdentity {
 					// The safe answer to what may be an attack leads.
-					closeTab.Primary = true
+					closeTab.Primary, closeTab.Focus = true, true
 					actions = append(actions, closeTab)
 				}
 				if sh.retry {
 					actions = append(actions, noticeAction{
 						Label:   locales.Retry(),
 						Primary: sh.kind != errKindIdentity,
+						Focus:   sh.kind != errKindIdentity,
 						OnClick: a.on(func() { a.retry(t) }),
 					})
 				}
@@ -301,7 +308,7 @@ func (a *app) failedView(t *tab) {
 				if sh.kind != errKindIdentity {
 					actions = append(actions, closeTab)
 				}
-				calmNoticeCard(tone, glyph, title, detail, actions...).Style(s.Width(func() float32 { return min(440, size.Get().Width-32) }))
+				calmNoticeCard(tone, glyph, title, detail, actions...).Role(ui.RoleAlert).Style(s.Width(func() float32 { return min(440, size.Get().Width-32) }))
 			})
 		})
 	})
@@ -442,7 +449,12 @@ func (a *app) sessionTitle(k *colors, t *tab) {
 		barBadge("eye", locales.BadgeViewOnly(), toneWarn, "")
 	})
 	a.show(func() bool { return t.ungrabbed && !a.cfg.ViewOnly }, func() {
-		barBadge("key-round", locales.BadgeKeyboardUngrabbed(), toneNeutral, a.shortcutHint("G"))
+		barBadge("key-round", locales.BadgeKeyboardUngrabbed(), toneNeutral, locales.KeyboardUngrabbedTip(cmp.Or(a.shortcutHint("G"), "none"))).
+			Role(ui.RoleButton).Focusable().KeepFocus().Style(s.Cursor(s.CursorPointer), s.Hover(s.BorderColor(k.textMuted)), s.FocusVisible(s.BorderColor(k.textMuted))).
+			OnClick(a.on(func() {
+				t.ungrabbed = false
+				a.syncKeyboardCapture()
+			}))
 	})
 	// Pressing a tool leaves the focus with the remote screen, for typing.
 	ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).KeepFocus().Children(func() {
@@ -563,6 +575,21 @@ func (a *app) panelPopover(k *colors, anchor ui.Element, t *tab) {
 		}
 	})
 	ui.PopoverBase(anchor, open, func(panel ui.Element) {
+		// The panel takes the focus, for Tab to go through it, and gives it
+		// back to the remote screen as it closes. The shortcut keys that
+		// opened it work in it too.
+		panel.Label(locales.SessionMenu()).Focusable().TabStop(false).AutoFocus(ui.FocusOptions{NoRing: true})
+		if mods := a.shortcutMods(); mods != 0 {
+			once := func(fn func()) func() {
+				return a.on(func() {
+					if !c.ShortcutRepeated() {
+						fn()
+					}
+				})
+			}
+			panel.OverlayShortcut(mods, ui.KeyM, once(func() { t.menuOpen = false }))
+			panel.OverlayShortcut(mods, ui.KeyEnter, once(a.toggleFullScreen))
+		}
 		maxH := func() float32 {
 			margin := float32(titleH + 32)
 			if a.cfg.FullScreen {
@@ -570,7 +597,7 @@ func (a *app) panelPopover(k *colors, anchor ui.Element, t *tab) {
 			}
 			return max(size.Get().Height-margin, 180)
 		}
-		panelLook(panel, k).Style(s.Width(func() float32 { return min(width(), size.Get().Width-16) }), s.Padding(6), s.Overflow(s.Clip))
+		panelLook(panel, k).Style(overlayMotion, s.Width(func() float32 { return min(width(), size.Get().Width-16) }), s.Padding(6), s.Overflow(s.Clip))
 		ui.Column().Style(s.MaxHeight(maxH), s.Width(s.Percent(100))).Children(func() {
 			scroll := ui.NewScrollState()
 			fadeMore(ui.ScrollView().TrackScroll(scroll).Style(s.MinHeight(0)).Children(func() {
@@ -642,20 +669,20 @@ func panelDivider(k *colors) {
 // sessionSummaryDetail formats the live status line for the session popover's
 // header summary card: security level plus compact live FPS/RTT/codec metrics.
 func (a *app) sessionSummaryDetail(t *tab, level string) string {
-	var metrics []string
+	// The line is there before the first measure, so that what is below
+	// it stays where it is.
+	fps, ms := "—", "—"
 	if t.stats.fps > 0 {
-		metrics = append(metrics, strconv.FormatFloat(t.stats.fps, 'f', 0, 64)+" fps")
+		fps = strconv.FormatFloat(t.stats.fps, 'f', 0, 64)
 	}
 	if t.stats.link.RTT > 0 {
-		metrics = append(metrics, strconv.FormatFloat(float64(t.stats.link.RTT.Microseconds())/1000, 'f', 1, 64)+" ms")
+		ms = strconv.FormatFloat(float64(t.stats.link.RTT.Microseconds())/1000, 'f', 1, 64)
 	}
+	metrics := []string{fps + " fps", ms + " ms"}
 	if t.mediaLive() {
 		metrics = append(metrics, t.sess.Media)
 	} else if !t.stats.at.IsZero() && t.stats.last.Encoding != 0 {
 		metrics = append(metrics, viewer.EncodingName(t.stats.last.Encoding))
-	}
-	if len(metrics) == 0 {
-		return level
 	}
 	return level + "\n" + strings.Join(metrics, " · ")
 }
@@ -687,7 +714,9 @@ func (a *app) panel(k *colors, t *tab) {
 			}
 			_, _, level := t.levelOf(k)
 			return a.sessionSummaryDetail(t, level)
-		}), func() s.Color { color, _ := level(); return color })
+		}), func() s.Color { color, _ := level(); return color }).
+			// The panel is a card already.
+			Style(s.BorderWidth(0), s.Shadow(s.BoxShadow{}), s.Radius(9), s.Background(k.hover))
 		a.show(live(func() bool { return t.sess.HighPerformance() || t.sess.IsCompanion() }), func() {
 			ui.Text(a.str(func() string {
 				if t.sess == nil {
@@ -720,14 +749,14 @@ func (a *app) panel(k *colors, t *tab) {
 			selectOf(a, &a.cfg.Scaling, viewer.Scalings, scalingName, a.saveConfig).Style(s.Width(scaled(140))).Label(locales.Scaling()).
 				Disabled(a.is(func() bool { return a.cfg.DynamicResolution }))
 		})
-		a.show(func() bool { return a.cfg.DynamicResolution }, func() {
-			ui.Text(locales.DynamicResolutionScalingNote()).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textMuted), s.Padding(0, 8, 4, 8))
-		})
 		ui.Column().Style(s.Padding(0, 6)).Children(func() {
 			a.switchRow(k, locales.DynamicResolution(), &a.cfg.DynamicResolution, func() {
 				t.dyn.Forget()
 				t.dynUrgent = true
 				a.saveConfig()
+			})
+			a.show(func() bool { return a.cfg.DynamicResolution && !t.dynHint }, func() {
+				ui.Text(locales.DynamicResolutionScalingNote()).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textMuted), s.Padding(0, 2, 4, 2))
 			})
 			a.show(func() bool { return t.dynHint }, func() {
 				ui.Row().Style(s.Gap(8), s.Padding(2, 2), s.Align(s.Center)).Children(func() {
@@ -852,7 +881,8 @@ func (a *app) panelTabs(k *colors) {
 			row.Children(func() {
 				tabMark(a, k, t)
 				ui.Text(name).Style(s.FontSize(scaled(13.5)), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
-				iconButton(k, "x", locales.CloseTab(name()), 24, 13).Label(a.str(func() string { return locales.CloseTab(t.sessionName()) })).
+				closes := a.str(func() string { return locales.CloseTab(t.sessionName()) })
+				iconButton(k, "x", closes, 24, 13).Tooltip(closes).
 					OnClick(a.on(func() { a.askCloseTab(t) }))
 			})
 			row.OnClick(a.on(func() { a.activate(t) }))
@@ -925,7 +955,7 @@ func (a *app) transferRow(k *colors, t *tab, j *viewer.Transfer) {
 			}
 		})
 		a.show(func() bool { return transferDetail(j) != "" }, func() {
-			ui.Text(a.str(func() string { return transferDetail(j) })).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint))
+			ui.Text(a.str(func() string { return transferDetail(j) })).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), tnum)
 		})
 		ui.Text(a.str(func() string { return transferState(j) })).Style(s.FontSize(scaled(11.5)), s.TextColor(func() s.Color {
 			a.rev.Get()
@@ -1035,6 +1065,13 @@ func transferEnd(j *viewer.Transfer) string {
 	return locales.TransferSavedName(transferName(j))
 }
 
+// The face and border of what lies over the remote screen, dark in a light
+// window too.
+var (
+	hudFace   = s.RGBA(22, 22, 26, 0.86)
+	hudBorder = s.RGBA(255, 255, 255, 0.12)
+)
+
 // transferChip shows the transfer under way while the panel is closed, and
 // then how it ended: for a while when it is done, else until the panel
 // opens. A click opens the panel.
@@ -1053,7 +1090,7 @@ func (a *app) transferChip(t *tab, j *viewer.Transfer) {
 	var chip ui.Element
 	chip = ui.ButtonBase().Label(locales.Transfers()).Style(s.Position(s.Absolute), s.Bottom(16), s.Right(16),
 		s.MinWidth(210), s.MaxWidth(300), s.Padding(8, 12), s.Radius(12), s.Cursor(s.CursorPointer),
-		s.Background(s.RGBA(22, 22, 26, 0.86)), s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.12)),
+		s.Background(hudFace), s.BorderWidth(1), s.BorderColor(hudBorder),
 		s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.34)}),
 		s.Hover(s.Background(s.RGBA(30, 30, 36, 0.92)), s.BorderColor(s.RGBA(255, 255, 255, 0.20)), s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.44)})),
 		s.FocusVisible(s.Background(s.RGBA(30, 30, 36, 0.92)), s.BorderColor(s.RGBA(255, 255, 255, 0.20)), s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.44)})),
@@ -1107,7 +1144,12 @@ func (a *app) runningTransfer(j *viewer.Transfer, white func(alpha float32) s.At
 			keyed(a, func() string { return transferGlyph(j) }, func(glyph string) {
 				drawIcon(glyph, 13, darkInk(s.Hex("#93c8ff")), nil)
 			})
-			ui.Text(a.str(func() string { return transferDirectionLabel(j) })).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), white(0.72), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(a.str(func() string {
+				if j.State != viewer.TransferRunning {
+					return transferState(j) // what it waits for
+				}
+				return transferDirectionLabel(j)
+			})).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), white(0.72), s.SingleLine(true), s.NoShrink(true))
 			ui.Text(a.str(func() string { return transferName(j) })).Style(s.FontSize(scaled(12)), s.FontWeight(500), white(0.96),
 				s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 			ui.Text(a.str(func() string {
@@ -1115,18 +1157,20 @@ func (a *app) runningTransfer(j *viewer.Transfer, white func(alpha float32) s.At
 					return strconv.Itoa(int(p*100)) + "%"
 				}
 				return ""
-			})).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.Hex("#93c8ff")), s.SingleLine(true), s.NoShrink(true))
+			})).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.Hex("#93c8ff")), s.SingleLine(true), s.NoShrink(true), tnum)
+			a.show(func() bool { return j.State == viewer.TransferRunning && j.Progress() < 0 }, func() {
+				ui.Spinner().Style(s.Width(12), s.Height(12), s.TextColor(s.Hex("#93c8ff"))) // its size is not known
+			})
 		})
-		keyed(a, func() badgeTone {
+		progressBar(a.num(func() float32 { return float32(j.Progress()) }), s.RGBA(255, 255, 255, 0.14), func() s.Color {
+			a.rev.Get()
 			switch j.State {
 			case viewer.TransferAsking:
-				return toneWarn
+				return darkColors.warn
 			case viewer.TransferQueued:
-				return toneNeutral
+				return s.RGBA(255, 255, 255, 0.6)
 			}
-			return toneAccent
-		}, func(tone badgeTone) {
-			compactProgressBar(a.num(func() float32 { return float32(j.Progress()) }), tone)
+			return darkColors.accent
 		})
 	})
 }
@@ -1415,7 +1459,7 @@ func (a *app) statsView(t *tab) {
 	k := colorsOf()
 	hud := ui.Column().Style(s.Position(s.Absolute), s.Top(a.num(func() float32 { return a.statsTopOffset(t) })), s.Left(10), s.MaxWidth(440),
 		s.Padding(8, 11), s.Radius(11), s.Gap(5),
-		s.Background(s.RGBA(18, 18, 22, 0.78)), s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.12)),
+		s.Background(hudFace), s.BorderWidth(1), s.BorderColor(hudBorder),
 		s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.30)})).
 		PassThrough(true).IgnoreInput(true)
 	hud.Children(func() {
@@ -1427,15 +1471,15 @@ func (a *app) statsView(t *tab) {
 		}, func(h hudText) {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(h.dot), s.NoShrink(true))
-				ui.Text(h.primary).Style(s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.RGBA(255, 255, 255, 0.96)), s.Grow(1), s.MinWidth(0))
+				ui.Text(h.primary).Style(tnum, s.FontSize(scaled(11.5)), s.FontWeight(600), s.TextColor(s.RGBA(255, 255, 255, 0.96)), s.Grow(1), s.MinWidth(0))
 			})
 			ui.Box().Style(s.Height(1), s.Background(s.RGBA(255, 255, 255, 0.09)))
-			ui.Text(h.secondary).Style(s.FontSize(scaled(10.5)), s.TextColor(s.RGBA(255, 255, 255, 0.74)))
+			ui.Text(h.secondary).Style(tnum, s.FontSize(scaled(10.5)), s.TextColor(s.RGBA(255, 255, 255, 0.74)))
 			if h.stream != "" {
-				ui.Text(h.stream).Style(s.FontSize(scaled(10.5)), s.TextColor(s.RGBA(255, 255, 255, 0.64)))
+				ui.Text(h.stream).Style(tnum, s.FontSize(scaled(10.5)), s.TextColor(s.RGBA(255, 255, 255, 0.64)))
 			}
 			if h.extra != "" {
-				ui.Text(h.extra).Style(s.FontSize(scaled(10)), s.TextColor(s.RGBA(255, 255, 255, 0.56)))
+				ui.Text(h.extra).Style(tnum, s.FontSize(scaled(10)), s.TextColor(s.RGBA(255, 255, 255, 0.56)))
 			}
 			// Decoder-limited throttle notice highlighted calmly in amber.
 			if h.warn != "" {

@@ -208,7 +208,7 @@ func TestAddDialogServerError(t *testing.T) {
 	a := newTestApp(t)
 	a.tt.UseScreenReader()
 	a.must(a.tt.Click("Add computer"))
-	a.tt.Frame()
+	a.tt.Advance(time.Second) // it is open
 	before, _ := a.tt.Find("Connect")
 	a.must(a.tt.Click("Connect"))
 	a.tt.Frame()
