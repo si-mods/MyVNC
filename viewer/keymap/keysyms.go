@@ -1,6 +1,11 @@
 // Derived from TigerVNC common/rfb/keysymdef.h, common/rfb/XF86keysym.h and
 // the Windows virtual-key codes used by vncviewer/KeyboardWin32.cxx
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 1987, 1994, 1998  The Open Group
+// Copyright 1987 by Digital Equipment Corporation, Maynard, Massachusetts
+// Copyright 2011-2021 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 package keymap
 

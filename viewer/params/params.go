@@ -1,6 +1,14 @@
 // Derived in part from TigerVNC common/core/Configuration.cxx and
 // vncviewer/vncviewer.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2004-2005 Cendio AB.
+// Copyright 2017 Peter Astrand for Cendio AB
+// Copyright 2011-2025 Pierre Ossman for Cendio AB
+// Copyright 2011-2024 Pierre Ossman for Cendio AB
+// Copyright (C) 2011 D. R. Commander.  All Rights Reserved.
+// Ported to Go by the MyVNC authors, 2026.
 
 // Package params holds TigerVNC-style typed viewer parameters: Bool, Int,
 // String, Enum, Binary, IntList, StringList and EnumList, parsed from the

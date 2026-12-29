@@ -1,5 +1,8 @@
 // Derived from TigerVNC common/network/TcpSocket.cxx (getHostAndPort).
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Ported to Go by the MyVNC authors, 2026.
 
 // Package viewer is the VNC session behind the MyVNC window: the RFB
 // connection, the double-buffered remote screen, host key trust and the

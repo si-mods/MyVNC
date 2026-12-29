@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 import Foundation
 
 /// Notices a video encoder that stopped giving pictures, and picks the next one.

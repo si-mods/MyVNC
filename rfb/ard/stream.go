@@ -1,5 +1,8 @@
 // Derived from TigerVNC common/rfb/ARDStream.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2026 TigerVNC contributors
+// Ported to Go by the MyVNC authors, 2026.
 
 package ard
 

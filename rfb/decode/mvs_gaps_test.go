@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 package decode
 
 // Hand-built MVS cases for what mvs_vectors_test.go does not reach. The

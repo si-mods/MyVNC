@@ -1,4 +1,10 @@
-// Derived from TigerVNC common/rfb/H264Decoder.cxx (GPL-2.0-or-later).
+// Derived from TigerVNC common/rfb/H264Decoder.cxx.
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2021 Vladimir Sukhonosov
+// Copyright (C) 2021 Martins Mozeiko
+// Ported to Go by the MyVNC authors, 2026.
+
 package decode
 
 import (

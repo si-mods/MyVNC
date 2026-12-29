@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 // Code generated from TigerVNC ARDSRTP.cxx and ARDMediaOffer.cxx by a throwaway
 // harness kept out of the repository. DO NOT EDIT.
 

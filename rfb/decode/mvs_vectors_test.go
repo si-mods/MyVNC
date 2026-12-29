@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 package decode
 
 // Known-answer vectors for MVS. The packets were hand-built bit streams fed

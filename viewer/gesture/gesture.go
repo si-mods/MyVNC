@@ -1,3 +1,11 @@
+// Derived from TigerVNC vncviewer/GestureHandler.cxx and GestureEvent.h.
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2019 Aaron Sowry for Cendio AB
+// Copyright 2020 Pierre Ossman for Cendio AB
+// Copyright 2020 Samuel Mannehed for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
+
 // Package gesture recognises touch gestures, ported from TigerVNC's
 // vncviewer/GestureHandler.cxx and GestureEvent.h.
 //

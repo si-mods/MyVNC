@@ -1,7 +1,18 @@
 // Derived from TigerVNC common/rfb/Decoder.cxx and the readRect,
 // getAffectedRegion and doRectsConflict methods of RawDecoder.cxx,
 // CopyRectDecoder.cxx, RREDecoder.cxx, HextileDecoder.cxx,
-// TightDecoder.cxx and ZRLEDecoder.cxx (GPL-2.0-or-later).
+// TightDecoder.cxx and ZRLEDecoder.cxx.
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2014 Pierre Ossman for Cendio AB
+// Copyright 2014-2022 Pierre Ossman for Cendio AB
+// Copyright (C) 2000-2003 Constantin Kaplinsky.  All Rights Reserved.
+// Copyright 2004-2005 Cendio AB.
+// Copyright 2009-2022 Pierre Ossman for Cendio AB
+// Copyright (C) 2011 D. R. Commander.  All Rights Reserved.
+// Ported to Go by the MyVNC authors, 2026.
+
 package decode
 
 import (

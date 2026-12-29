@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 // Package pixel holds the types shared by the RFB connection and the
 // rectangle decoders: the wire pixel format, the framebuffer and the
 // Decoder contract.

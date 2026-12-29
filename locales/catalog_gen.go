@@ -1251,6 +1251,104 @@ func (msgs Messages) SendClipboard() string {
 	return Catalog.Format(msgs.locale, "sendClipboard", nil)
 }
 
+// About says "About"
+// in the language the app shows.
+//
+// Settings page: the version, the source code and the licenses.
+func About() string {
+	return Catalog.Say("about", nil)
+}
+
+// About says "About"
+// in the language of msgs.
+//
+// Settings page: the version, the source code and the licenses.
+func (msgs Messages) About() string {
+	return Catalog.Format(msgs.locale, "about", nil)
+}
+
+// AppVersion says "Version {version}"
+// in the language the app shows.
+//
+// Settings, About: under the app's name.
+func AppVersion(version string) string {
+	return Catalog.Say("appVersion", map[string]any{"version": version})
+}
+
+// AppVersion says "Version {version}"
+// in the language of msgs.
+//
+// Settings, About: under the app's name.
+func (msgs Messages) AppVersion(version string) string {
+	return Catalog.Format(msgs.locale, "appVersion", map[string]any{"version": version})
+}
+
+// SourceCode says "Source code"
+// in the language the app shows.
+//
+// Settings, About: link to the source repository.
+func SourceCode() string {
+	return Catalog.Say("sourceCode", nil)
+}
+
+// SourceCode says "Source code"
+// in the language of msgs.
+//
+// Settings, About: link to the source repository.
+func (msgs Messages) SourceCode() string {
+	return Catalog.Format(msgs.locale, "sourceCode", nil)
+}
+
+// Licenses says "Licenses"
+// in the language the app shows.
+//
+// Settings, About: label of the license texts and of the menu that chooses
+// one.
+func Licenses() string {
+	return Catalog.Say("licenses", nil)
+}
+
+// Licenses says "Licenses"
+// in the language of msgs.
+//
+// Settings, About: label of the license texts and of the menu that chooses
+// one.
+func (msgs Messages) Licenses() string {
+	return Catalog.Format(msgs.locale, "licenses", nil)
+}
+
+// ThirdPartyNotices says "Third-party notices"
+// in the language the app shows.
+//
+// Settings, About: the text with the licenses of the libraries in the app.
+func ThirdPartyNotices() string {
+	return Catalog.Say("thirdPartyNotices", nil)
+}
+
+// ThirdPartyNotices says "Third-party notices"
+// in the language of msgs.
+//
+// Settings, About: the text with the licenses of the libraries in the app.
+func (msgs Messages) ThirdPartyNotices() string {
+	return Catalog.Format(msgs.locale, "thirdPartyNotices", nil)
+}
+
+// LicenseSummary says "MyVNC is free software under the GNU General Public License, version 2 or later. This app includes libraries under th…"
+// in the language the app shows.
+//
+// Settings, About: the license of the app in short.
+func LicenseSummary() string {
+	return Catalog.Say("licenseSummary", nil)
+}
+
+// LicenseSummary says "MyVNC is free software under the GNU General Public License, version 2 or later. This app includes libraries under th…"
+// in the language of msgs.
+//
+// Settings, About: the license of the app in short.
+func (msgs Messages) LicenseSummary() string {
+	return Catalog.Format(msgs.locale, "licenseSummary", nil)
+}
+
 // Updates says "Updates"
 // in the language the app shows.
 //

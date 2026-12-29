@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 package decode
 
 // Decoder benchmarks, the Go counterpart of TigerVNC tests/perf/decperf.cxx.

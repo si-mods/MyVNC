@@ -1,5 +1,9 @@
 // Derived from TigerVNC common/rfb/CSecurityDH.cxx and common/rfb/ARDStream.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2022 Dinglan Peng
+// Copyright (C) 2026 TigerVNC contributors
+// Ported to Go by the MyVNC authors, 2026.
 
 // Package ard implements the Apple Remote Desktop pieces of RFB 003.889:
 // the Diffie-Hellman security type (30), the AES-128 helpers used for the

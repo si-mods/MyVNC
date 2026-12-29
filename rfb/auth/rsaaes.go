@@ -1,5 +1,8 @@
 // Derived from TigerVNC common/rfb/CSecurityRSAAES.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2022 Dinglan Peng
+// Ported to Go by the MyVNC authors, 2026.
 
 package auth
 

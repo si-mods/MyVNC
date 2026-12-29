@@ -1,5 +1,10 @@
 // Derived from TigerVNC vncviewer/win32.c and vncviewer/KeyboardWin32.cxx
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2011 Pierre Ossman for Cendio AB
+// Copyright 2011-2021 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 // Package win32 owns a window's keyboard capture (WH_GETMESSAGE thread hook
 // plus optional WH_KEYBOARD_LL system-key grab) and reads and sets lock key

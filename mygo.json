@@ -5,6 +5,7 @@
   "publisher": "Super Intelligence Mods",
   "copyright": "Copyright © 2026 Super Intelligence Mods",
   "out": "build",
+  "resources": ["LICENSE", "LICENSES", "THIRD_PARTY_NOTICES.txt"],
   "i18n": { "dir": "locales", "source": "en" },
   "updates": {
     "publicKey": "9wWMa0q+yNdjDXqipomMP9FiEbz+jdh7Q29ym77qEW0=",

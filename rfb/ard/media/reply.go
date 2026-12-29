@@ -4,6 +4,9 @@
 // Barbosa, MIT License (src/vnc_apple_media.rs, parse_media_reply), and
 // from TigerVNC common/rfb/ARDMediaOffer.cxx (parseARDMediaAnswer).
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2026 TigerVNC contributors
+// Ported to Go by the MyVNC authors, 2026.
 
 package media
 

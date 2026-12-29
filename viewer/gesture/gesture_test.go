@@ -1,3 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2020-2025 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
+
 package gesture
 
 // Port of TigerVNC tests/unit/gesturehandler.cxx, every TEST() in order.

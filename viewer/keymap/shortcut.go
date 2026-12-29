@@ -1,6 +1,11 @@
 // Derived from TigerVNC vncviewer/ShortcutHandler.cxx and the shortcut part
 // of vncviewer/Viewport.cxx
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2021-2025 Pierre Ossman for Cendio AB
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2011-2025 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 package keymap
 

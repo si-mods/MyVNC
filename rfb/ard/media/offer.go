@@ -1,3 +1,11 @@
+// Portions derived from remotex, Copyright 2026 Andrew Chen, Alessandro
+// Barbosa, MIT License (src/vnc_apple_media.rs), and from TigerVNC
+// common/rfb/ARDMediaOffer.cxx.
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2026 TigerVNC contributors
+// Ported to Go by the MyVNC authors, 2026.
+
 // Package media is the client side of Apple Remote Desktop High
 // Performance: the media-stream offer (RFB message 0x1c) and the Mac's
 // encoding-1010 replies, SRTP/SRTCP, RTP depacketizing of HEVC and H.264,
@@ -11,11 +19,6 @@
 // Mac's, and only then sends one offer. The Mac answers with kind 2, or
 // kind 3 (an error), and sends SRTP to those ports. The picture and the
 // sound go together: an offer without either is refused.
-//
-// Portions derived from remotex, Copyright 2026 Andrew Chen, Alessandro
-// Barbosa, MIT License (src/vnc_apple_media.rs), and from TigerVNC
-// common/rfb/ARDMediaOffer.cxx.
-// SPDX-License-Identifier: GPL-2.0-or-later
 package media
 
 import (

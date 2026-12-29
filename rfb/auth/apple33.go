@@ -1,5 +1,8 @@
-// Apple "Mac Authentication" (security type 33), derived from
-// rootshell-vnc MacAuthenticator.swift.
+// Derived from rootshell-vnc, Copyright 2026 Rootshell LLC, Kit Knox, MIT
+// License (MacAuthenticator.swift).
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+// Apple "Mac Authentication" (security type 33).
 //
 // Type 33 is the macOS Screen Sharing auth that bundles the security type
 // byte into the first auth message: the 0x21 and the RSA1 capability

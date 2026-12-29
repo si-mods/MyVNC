@@ -1,6 +1,16 @@
 // Derived in part from TigerVNC vncviewer/CConn.cxx, DesktopWindow.cxx,
 // Viewport.cxx, ServerDialog.cxx, AuthDialog.cxx and OptionsDialog.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright (C) 2011 D. R. Commander.  All Rights Reserved.
+// Copyright 2009-2014 Pierre Ossman for Cendio AB
+// Copyright 2011-2025 Pierre Ossman for Cendio AB
+// Copyright 2011 Pierre Ossman for Cendio AB
+// Copyright 2012 Samuel Mannehed for Cendio AB
+// Copyright 2024 Adam Halim for Cendio AB
+// Copyright 2011-2026 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 package main
 

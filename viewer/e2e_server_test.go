@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 package viewer
 
 // TestE2EServer checks MyVNC against a real server it can also drive

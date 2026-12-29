@@ -5,6 +5,9 @@
 // Barbosa, MIT License (src/vnc_apple_media.rs), and from TigerVNC
 // common/rfb/ARDSRTP.cxx.
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright (C) 2026 TigerVNC contributors
+// Ported to Go by the MyVNC authors, 2026.
 
 package media
 

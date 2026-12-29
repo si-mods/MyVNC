@@ -1,5 +1,9 @@
 // Derived from TigerVNC vncviewer/keyucsmap.h (generated from keysymdef.h)
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 1987, 1994, 1998  The Open Group
+// Copyright 1987 by Digital Equipment Corporation, Maynard, Massachusetts
+// Ported to Go by the MyVNC authors, 2026.
 
 package keymap
 

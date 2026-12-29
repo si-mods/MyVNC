@@ -1,5 +1,9 @@
 // Derived from TigerVNC vncviewer/BaseTouchHandler.cxx
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2019 Aaron Sowry for Cendio AB
+// Copyright 2019-2020 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 package gesture
 

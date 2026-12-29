@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 import Foundation
 
 /// Pure, deterministic, `Sendable` adaptive frame-pacing and still-picture

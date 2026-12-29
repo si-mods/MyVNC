@@ -1,6 +1,12 @@
 // Derived from TigerVNC common/rfb/ledStates.h, vncviewer/KeyboardWin32.cxx
 // (getLEDState, setLEDState) and vncviewer/Viewport.cxx (pushLEDState)
 // SPDX-License-Identifier: GPL-2.0-or-later
+//
+// Copyright 2016 Pierre Ossman for Cendio AB
+// Copyright 2011-2021 Pierre Ossman for Cendio AB
+// Copyright (C) 2002-2005 RealVNC Ltd.  All Rights Reserved.
+// Copyright 2011-2025 Pierre Ossman for Cendio AB
+// Ported to Go by the MyVNC authors, 2026.
 
 package keymap
 

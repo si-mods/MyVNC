@@ -738,6 +738,7 @@ func (a *app) settingsPages() []settingsPage {
 	agentPage := settingsPage{"agent", "bot", locales.AgentMCP(), func(k *colors) {
 		a.settingSwitch(k, locales.AllowMCP(), locales.McpHelp(), &a.cfg.MCPEnabled, a.saveConfig)
 	}}
+	aboutPage := settingsPage{"about", "info", locales.About(), a.aboutView}
 	updatesPage := settingsPage{"updates", "sync", locales.Updates(), a.updatesView}
 	tigerPage := settingsPage{"tigervnc", "file-down", locales.TigerVNC(), func(k *colors) {
 		settingNote(k, locales.TigerHelp())
@@ -755,7 +756,7 @@ func (a *app) settingsPages() []settingsPage {
 	if a.mh != nil && a.mh.supported {
 		pages = append(pages, settingsPage{"machost", "screen-share", locales.MacHost(), a.macHostView})
 	}
-	return append(pages, agentPage, tigerPage, updatesPage)
+	return append(pages, agentPage, tigerPage, aboutPage, updatesPage)
 }
 
 // credentialsView is the settings page of the accounts kept for servers:
