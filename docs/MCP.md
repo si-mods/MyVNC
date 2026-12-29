@@ -42,7 +42,7 @@ already open stays open until `disconnect`.
 | --- | --- |
 | `MYVNC_MCP_PASSWORD` | The server password. The only way to give it: it is never a tool argument and never logged. |
 | `MYVNC_MCP_PAIRING_CODE` | The pairing code of a Mac Companion, for `protocol: "mdp"`: on the Mac, Settings -> Share This Mac. As the password: the environment only, never logged. The password is never sent to a Mac Companion, nor the code to a VNC server. |
-| `MYVNC_MCP_READONLY=1` | `click`, `move`, `drag`, `scroll`, `type_text`, `key`, `clipboard_set`, `set_display`, `upload` and `download` return an error. `connect`, `screenshot`, `status` and `clipboard_get` still work. |
+| `MYVNC_MCP_READONLY=1` | `click`, `move`, `drag`, `scroll`, `type_text`, `key`, `clipboard_set`, `set_display`, `upload` and `download` return an error. `connect`, `screenshot`, `status` and `clipboard_get` still work. On a Mac over Screen Sharing (ARD), `connect` then asks for no virtual display and mirrors the main display (see "Mirror mode" below). |
 | `MYVNC_MCP_FILES_DIR` | The one local directory file transfer may read and write. Unset: `upload` and `download` return `files_disabled`. |
 | `MYVNC_MCP_MAX_FILE_MB` | Size cap of one transfer, default 256. |
 | `MYVNC_MCP_INPUT_READY_MS` | How long after a virtual display is drawn input waits, default 5000 (see below). |
@@ -95,7 +95,9 @@ Virtual Display"), so the agent's picture is its own screen. The Mac can
 take several seconds to answer the request (9 s measured) and then paints
 the display in tiles. `connect` waits for the Mac's answer (up to 20 s; if
 none comes it succeeds with a warning that screenshots may be blank), then
-for 500 ms without an update (up to 5 s). A server that has no virtual
+for 500 ms without an update (up to 5 s). With `MYVNC_MCP_READONLY=1` it asks
+for no virtual display on ARD: the agent sees the Mac's main display, as the
+person at the Mac does. A server that has no virtual
 displays, or refuses, ends the wait at once. A screenshot of a picture that
 is almost all black (under 2% of sampled points lit), or updated in the
 last 300 ms, waits up to 2 s for it to fill and go quiet, then returns what
@@ -115,9 +117,10 @@ but after a timeout the Mac may still drop input until it finishes laying
 out the display: check with `screenshot`.
 
 **Mirror mode and other viewers.** The default virtual display is the
-recommended mode. `virtual_display:false` mirrors the main display, which is
-unreliable on macOS 27: on a macOS 27.2 Mac only the menu bar updated and the
-desktop below stayed black in Standard encoding. Also close other viewers of
+recommended mode. `virtual_display:false` and, over ARD,
+`MYVNC_MCP_READONLY=1` mirror the main display, which is unreliable on
+macOS 27: on a macOS 27.2 Mac only the menu bar updated and the desktop below
+stayed black in Standard encoding. Also close other viewers of
 the same Mac first: a concurrent High Performance viewer, such as the MyVNC
 window, turns this picture black and makes `set_display` time out.
 
@@ -125,8 +128,11 @@ Only the picture of the virtual display is separate. With the same macOS
 user, the pointer and keyboard are the Mac's one global pair: a `move` moves
 the cursor of anyone using that Mac, to the same coordinates, and leaves it
 there after `disconnect`. Do not run the agent on a Mac while a person is
-working on it unless you use one of the options above. Modifiers for `key` are `ctrl`, `alt` (Option), `shift`
-and `cmd` (Command); a Mac reads Super as Command.
+working on it unless you set `MYVNC_MCP_READONLY=1`, which turns off all
+input.
+
+Modifiers for `key` are `ctrl`, `alt` (Option), `shift` and `cmd`
+(Command); a Mac reads Super as Command.
 
 ## Mac Companion (MDP)
 
@@ -138,9 +144,10 @@ these things differ:
   MyVNC window would, at up to 30 pictures a second. So they carry the
   codec's artifacts at the current bitrate. `status` names the codec in
   `video`. There is no sound.
-- **Display.** The Mac always makes a virtual display, 1920x1080 at density 1
-  until `set_display` changes it. `virtual_display: false` is refused.
-  This also happens in read-only mode. `connect` waits up to 20 s for the
+- **Display.** The Mac makes a virtual display, 1920x1080 at density 1 until
+  `set_display` changes it, also in read-only mode. Only if "Virtual display"
+  is off in its Settings -> Share This Mac does it show its main display.
+  `virtual_display: false` is refused. `connect` waits up to 20 s for the
   first picture.
 - **Takeover.** The Mac serves one viewer: `connect` ends the session of
   another MDP viewer, and a viewer that connects later ends this one.

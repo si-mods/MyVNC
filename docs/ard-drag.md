@@ -33,12 +33,8 @@ What now works, confirmed by the Mac's own logs and the received file:
   arm64e disassembly of the helper tools and verified against their parse logs.
 - The `0x22` status/result record the Mac sends back (`[pad][u32 len][body]`).
 
-What is still missing is the **download path**: a viewer `0x22` cannot start a
-download (the Mac only launches `SSFileCopySender` for a Mac-initiated drag),
-and the drag layer (`0x0e` / `0x20`) that starts it is not implemented. The
-records a download would use are now known — they are the same sub-message
-commands in the other direction — so only the drag trigger and the receiving
-file writer remain.
+Still missing: starting a transfer by dragging from the Mac (`0x20`); see
+[Mac -> Windows drop](#mac---windows-drop).
 
 ## Evidence
 
@@ -173,8 +169,8 @@ sender did **not** compress this transfer (`IsFileWorthCompressing 1`,
 `compression savings 0`), but the receiver accepts the same 0x67 records as
 the upload path.
 
-Drag (`0x0e` / `0x20`) is now a UI trigger, not a data path: when it lands, the
-viewer can call the same `StartFileSend(flags 1)` for the dragged paths.
+Drag (`0x0e` / `0x20`) is a UI trigger, not a data path. A viewer that handles
+it can call the same `StartFileSend(flags 1)` for the dragged paths.
 
 ## FileCopy status / result (`0x22`, Mac → viewer)
 
@@ -192,6 +188,9 @@ ver=1   200    sessionID=1   cmd=0  nameLen=16   name
 
 so `code 0x00c8` (200) is success and `cmd 0` ends the transfer. The earlier
 Stop record had `cmd 5` and three trailing zero bytes instead of the name.
+
+Code 300 is a progress record, which the Mac sends during an upload: a float64
+fraction follows the session ID (seen live). It does not end the transfer.
 
 ## File content sub-protocol — decoded and verified live
 
@@ -343,20 +342,20 @@ live for the app's run only; nothing is written to disk about them.
   deep in a new tree) is not verified yet.
 - After `EndSession` the viewer waits (up to a minute) for the Mac's result
   record (see [FileCopy status / result](#filecopy-status--result-0x22-mac--viewer)).
-  `00 c8` (200) marks the file sent; any other code fails that file only.
-  The wait is checked against the captured success record. It is not yet
-  checked against a live failure, and no failure code has been seen live.
+  200 marks the file sent, 300 is progress, and any other code fails that file
+  only. No failure code has been seen live.
   When no result comes, the file counts as sent (every record went out) and
   the job counts it as unconfirmed.
 - Cancel sends Stop (cmd 5, the command framing above, with the destination
   folder as the path) before the next chunk. The viewer then swallows records
   until the Mac's answer or 2 s, so that a late record does not reach the
-  next transfer, which reuses the session ID. What the receiver does with a
-  partly received item after Stop is not verified live.
+  next transfer, which reuses the session ID. A canceled or interrupted file
+  stays on the Mac incomplete, as the protocol has no delete; the panel names
+  it.
 - **Name conflicts are the Mac's.** The viewer cannot list the destination
-  folder, and the Mac does not ask. What `MoveItemsToDestinationFolder` does
-  with an existing name (replace, rename or fail) has not been decoded or
-  observed. MyVNC does not guess.
+  folder, and the protocol cannot overwrite. When a name is taken, the Mac
+  stores the file under a free one (`same.bin` becomes `same 2.bin`) and
+  reports that name in the result record. The panel lists such files.
 
 ### Resume (file granularity)
 
@@ -387,7 +386,8 @@ Placing the staged items runs on the transfer's own goroutine, **not** on the
 RFB read loop (`rfb.DownloadOptions.Place`): the read side only completes the
 staging. Folders merge with existing folders of the same name. Any other item
 whose name exists asks the user: Overwrite, Skip or Keep both (`name (2)`),
-with "apply to all remaining conflicts". Closing the dialog skips the rest.
+with "apply to all remaining conflicts". Escape skips; a click outside the
+dialog leaves it open.
 Overwrite never puts a file in place of an existing folder; in that case
 both are kept.
 
@@ -411,11 +411,11 @@ ships separate `SSFileCopySender` / `SSFileCopyReceiver` helper tools.
 
 The session window calls `DragAcceptFiles` and subclasses its window
 procedure. Explorer drops arrive as `WM_DROPFILES`; the subclass reads the
-`HDROP` with `DragQueryFileW`, calls `DragFinish`, and hands the paths to the
-same upload path as copied files (`UploadFiles` to `~/Downloads`, then the URL
-on the Mac pasteboard). `internal/win32.RegisterFileDrop` installs it; a
-synthetic `WM_DROPFILES` posted to the real window reaches `dropFiles`
-(verified on Windows 11).
+`HDROP` with `DragQueryFileW`, calls `DragFinish`, and hands the paths to
+`dropFiles`. That queues an upload to `~/Downloads` in the active tab's
+`viewer.Transfers`; the Mac's pasteboard is not touched.
+`internal/win32.RegisterFileDrop` installs it; a synthetic `WM_DROPFILES`
+posted to the real window reaches `dropFiles` (verified on Windows 11).
 
 The subclass forwards every other message through `CallWindowProc`, so the
 toolkit's own window handling is untouched.
@@ -457,18 +457,16 @@ not upload files when they are copied: Windows -> Mac transfer is the
 explicit drop on the session window (see above), and clipboard sync keeps
 text only.
 
-`Client.UploadFiles` uploads to `~/Downloads` without touching the
-pasteboard; `Client.ClipboardFiles` is a separate, explicit call for putting
-a path on it. The drop handler uses the plain upload.
+`Client.ClipboardFiles` can put the URL of an uploaded file on the Mac's
+pasteboard. Only a test calls it; the app does not.
 
 ## Open questions
 
-1. **Drag UI.** The data path works both ways; what remains is turning the
-   drag subsystem (`0x0e` / `0x20`) into a Windows drag: a drop target on the
-   session window for local files (upload) and a drag source for the Mac's
-   `ServerDragEvent` (download). The transfer itself is already
-   `FileCopyUpload` / `FileCopyDownload`; the drag payload only carries the
-   paths and the drag image. See [Download direction](#download-direction--solved-flags-bit-0).
+1. **Drag from the Mac.** Decoding the Mac's `ServerDragEvent` (`0x20`) and
+   offering it as a drag source on Windows. The transfer itself is
+   `FileCopyDownload`; the drag payload only carries the paths and the drag
+   image. See [Mac -> Windows drop](#mac---windows-drop) and
+   [Download direction](#download-direction--solved-flags-bit-0).
 2. The **version 2** StartFileReceive layout: `pathLen` at 0x16, an extra u16
    length at 0x18, path at 0x1a (the receiver accepts it, and logs
    `message is old version` for v1). v1 carries the destination path directly
@@ -477,10 +475,9 @@ a path on it. The drop handler uses the plain upload.
    zlib stream, level 9, sync flush) and verified live.
 4. `0x23` has never been observed live for file copy; the Mac sends status and
    content as `0x22`.
-5. **Clipboard file promises.** The viewer puts already-uploaded files on the
-   Mac pasteboard as `public.url` URLs. Native Finder paste-as-file needs the
-   promise content request/response (helper -> agent -> daemon -> viewer),
-   which is not decoded yet; see [Clipboard files](#clipboard-files).
+5. **Clipboard file promises.** Pasting in Finder needs the promise content
+   request/response (helper -> agent -> daemon -> viewer), which is not decoded.
+   See [Clipboard files](#clipboard-files-manual-paste-is-not-possible).
 
 ## How to test and capture more
 
