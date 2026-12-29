@@ -88,13 +88,14 @@ func (a *app) askClose() bool {
 	default:
 		return false
 	}
+	a.toMain() // it may be behind Settings
 	a.syncKeyboardCapture()
 	a.refresh()
 	return true
 }
 
 // prompts shows the questions of the active tab's connection goroutine
-// and the window's dialogs. A background tab's questions wait for it to
+// and the main window's dialogs. A background tab's questions wait for it to
 // be shown.
 func (a *app) prompts() {
 	keyed(a, func() *tab { return a.active }, func(t *tab) {
@@ -126,12 +127,34 @@ func (a *app) prompts() {
 				closeWindow()
 			}
 		})})
-	ui.AlertDialog(a.dialogOpen(&a.forgetAsk, nil), locales.ForgetPasswordsTitle(), a.str(func() string { return locales.ForgetPasswordsMessage(a.forgetCount) }),
+	a.forgetPrompt(&a.addForget)
+	keyed(a, func() *tab { return a.active }, func(t *tab) {
+		if t != nil {
+			a.tabPrompts(t)
+		}
+	})
+}
+
+// forgetQuestion asks before Remember password goes off: how many computers
+// lose their passwords, and what goes on once the user says yes.
+type forgetQuestion struct {
+	open  bool
+	count int
+	yes   func()
+}
+
+func (a *app) forgetPrompt(q *forgetQuestion) {
+	ui.AlertDialog(a.dialogOpen(&q.open, nil), locales.ForgetPasswordsTitle(), a.str(func() string { return locales.ForgetPasswordsMessage(q.count) }),
 		ui.AlertButton{Label: locales.Cancel()},
 		ui.AlertButton{Label: locales.ForgetPasswords(), Destructive: true, OnClick: a.on(func() {
-			a.forgetAsk = false
-			a.forgetYes()
+			q.open = false
+			q.yes()
 		})})
+}
+
+// settingsPrompts are the dialogs of the Settings window.
+func (a *app) settingsPrompts() {
+	a.forgetPrompt(&a.settingsForget)
 	ui.Dialog(a.dialogOpen(&a.credOpen, nil), func(ui.Element) {
 		save := a.on(a.saveCredEdit)
 		ui.Text(locales.CredentialTitle(a.credFor)).Style(s.FontWeight(s.Bold))
@@ -144,11 +167,6 @@ func (a *app) prompts() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { a.credOpen = false }))
 			ui.PrimaryButton(locales.Save()).OnClick(save)
 		})
-	})
-	keyed(a, func() *tab { return a.active }, func(t *tab) {
-		if t != nil {
-			a.tabPrompts(t)
-		}
 	})
 }
 

@@ -47,22 +47,6 @@ func (msgs Messages) Settings() string {
 	return Catalog.Format(msgs.locale, "settings", nil)
 }
 
-// Back says "Back"
-// in the language the app shows.
-//
-// Settings title bar button that applies the settings and returns home.
-func Back() string {
-	return Catalog.Say("back", nil)
-}
-
-// Back says "Back"
-// in the language of msgs.
-//
-// Settings title bar button that applies the settings and returns home.
-func (msgs Messages) Back() string {
-	return Catalog.Format(msgs.locale, "back", nil)
-}
-
 // Cancel says "Cancel"
 // in the language the app shows.
 func Cancel() string {

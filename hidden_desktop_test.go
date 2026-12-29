@@ -297,7 +297,8 @@ func TestPortFieldKeepsAWrongPortAndSaysWhy(t *testing.T) {
 		t.Fatalf("after Escape: open %v, field %q", a.settingsOpen, a.hd.portIn.text)
 	}
 	retype("6000")
-	a.click("Back")
+	a.closeSettings()
+	a.tt.Frame()
 	if a.settingsOpen || a.cfg.HiddenDesktopPort != 6000 || starts() != 1 {
 		t.Errorf("after Back: open %v, port %d, %d starts", a.settingsOpen, a.cfg.HiddenDesktopPort, starts())
 	}

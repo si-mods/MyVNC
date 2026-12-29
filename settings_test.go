@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/locales"
 	"github.com/si-mods/MyVNC/viewer"
@@ -122,9 +123,7 @@ func TestSettingsVideoControls(t *testing.T) {
 	if !strings.Contains(texts, "Custom") {
 		t.Errorf("switching to JPEG mode did not reflect Custom preset: %q", a.tt.Texts())
 	}
-	if err := a.tt.Click("Back"); err != nil {
-		t.Fatal(err)
-	}
+	a.closeSettings()
 	a.tt.Frame()
 	if a.cfg.HighPerformance || a.cfg.Encoding != "Tight" {
 		t.Errorf("legacy mode: hp %v encoding %q", a.cfg.HighPerformance, a.cfg.Encoding)
@@ -140,9 +139,7 @@ func TestSettingsVideoControls(t *testing.T) {
 	if err := a.tt.Click("ARD High Performance"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.tt.Click("Back"); err != nil {
-		t.Fatal(err)
-	}
+	a.closeSettings()
 	a.tt.Frame()
 	if !a.cfg.HighPerformance || a.cfg.Encoding != "Auto" {
 		t.Errorf("ARD mode: hp %v encoding %q", a.cfg.HighPerformance, a.cfg.Encoding)
@@ -391,7 +388,7 @@ func TestOpenSettingsFromSession(t *testing.T) {
 
 	a.openSettingsFromSession()
 	a.tt.Frame()
-	if !a.settingsOpen || !a.modal() || !a.tt.HasText("Appearance & view") {
+	if !a.settingsOpen || a.modal() || !a.tt.HasText("Appearance & view") {
 		t.Fatalf("settings from session failed: open=%v modal=%v texts=%q", a.settingsOpen, a.modal(), a.tt.Texts())
 	}
 	// Toggling Full screen and Dynamic resolution in Settings mid-session must
@@ -401,13 +398,12 @@ func TestOpenSettingsFromSession(t *testing.T) {
 	}
 	a.tt.Frame()
 	fsBefore := len(fsCalls)
-	a.active.dynUrgent = false
 	if err := a.tt.Click(locales.FullScreen()); err != nil {
 		t.Fatal(err)
 	}
 	a.tt.Frame()
-	if !a.cfg.FullScreen || len(fsCalls) != fsBefore+1 || !fsCalls[len(fsCalls)-1] || !a.active.dynUrgent {
-		t.Fatalf("mid-session FullScreen toggle did not apply: cfg=%v calls=%v dynUrgent=%v", a.cfg.FullScreen, fsCalls, a.active.dynUrgent)
+	if !a.cfg.FullScreen || len(fsCalls) != fsBefore+1 || !fsCalls[len(fsCalls)-1] {
+		t.Fatalf("mid-session FullScreen toggle did not apply: cfg=%v calls=%v", a.cfg.FullScreen, fsCalls)
 	}
 	a.active.dynUrgent = false
 	if err := a.tt.Click(locales.DynamicResolution()); err != nil {
@@ -579,6 +575,7 @@ func TestSettingsCompanionControls(t *testing.T) {
 
 // Leaving the settings returns to the place on the home page they were
 // opened from.
+// Home stays as it is behind the Settings window.
 func TestSettingsReturnToHome(t *testing.T) {
 	a := newTestApp(t)
 	for i := range 40 {
@@ -598,23 +595,18 @@ func TestSettingsReturnToHome(t *testing.T) {
 	if !a.tt.Focused("Interface") {
 		t.Error("the settings open without the focus")
 	}
-	if err := a.tt.Click("Back"); err != nil {
-		t.Fatal(err)
-	}
+	a.closeSettings()
 	a.tt.Frame()
 	a.tt.Advance(time.Second)
 	if got := a.homeScroll.Y(); got != was {
 		t.Errorf("the home page is at %v, was at %v", got, was)
 	}
-	if !a.tt.Focused("Settings") {
-		t.Error("the Settings button does not get the focus back")
-	}
 }
 
 func TestSettingsPagesOpenAtTheirTop(t *testing.T) {
 	a := newTestApp(t)
-	a.tt.Resize(1000, 500)
 	a.click("Settings", "Video")
+	a.tt.Resize(settingsW, settingsMinH)
 	a.tt.Scroll(ui.Point{X: 500, Y: 400}, 0, 400)
 	a.tt.Advance(time.Second)
 	if r, _ := a.tt.Find("Video quality"); r.Y > -20 {
@@ -671,6 +663,7 @@ func TestSettingsFitANarrowWindow(t *testing.T) {
 	a := newTestApp(t)
 	a.hd.supported = true
 	a.cfg.GOP = 77 // the Custom badge shows
+	a.openSettings()
 	// From 560 to 640 the sidebar gets its labels, which leaves less room.
 	for _, w := range []float32{420, 480, 560, 640, 700} {
 		a.tt.Resize(w, 1800)
@@ -679,7 +672,6 @@ func TestSettingsFitANarrowWindow(t *testing.T) {
 			"hidden": {"VNC password", "Startup app", "Port"},
 		} {
 			a.settingsPage = page
-			a.openSettings()
 			a.tt.Frame()
 			a.tt.Advance(100 * time.Millisecond)
 			for _, l := range labels {
@@ -701,79 +693,64 @@ func TestSettingsFitANarrowWindow(t *testing.T) {
 	}
 }
 
-// The settings keep their width in a wide window, in its middle.
-func TestSettingsWidth(t *testing.T) {
-	a := newTestApp(t)
-	a.openSettings()
-	a.refresh()
-	// span is from the first sidebar title to the first page's select.
-	span := func(w float32) (left, width float32) {
-		a.tt.Resize(w, 700)
-		a.tt.Frame()
-		title, ok1 := a.tt.Find("Clipboard")
-		sel, ok2 := a.tt.Find("Language")
-		if !ok1 || !ok2 {
-			t.Fatalf("no settings at %v: %q", w, a.tt.Texts())
+// The Settings window is over the main one, inside the display, and as much
+// larger as the text is.
+func TestSettingsBounds(t *testing.T) {
+	work := mygo.Rectangle{X: 0, Y: 30, Width: 1920, Height: 1000}
+	for _, tc := range []struct {
+		main  mygo.Rectangle
+		scale float32
+		want  mygo.Rectangle
+	}{
+		{mygo.Rectangle{X: 100, Y: 100, Width: 1280, Height: 800}, 1, mygo.Rectangle{X: 300, Y: 140, Width: settingsW, Height: settingsH}},
+		{mygo.Rectangle{X: -400, Y: -300, Width: 800, Height: 600}, 1, mygo.Rectangle{X: 0, Y: 30, Width: settingsW, Height: settingsH}},
+		{mygo.Rectangle{X: 1800, Y: 900, Width: 800, Height: 600}, 1, mygo.Rectangle{X: 1920 - settingsW, Y: 1030 - settingsH, Width: settingsW, Height: settingsH}},
+		{mygo.Rectangle{X: 100, Y: 100, Width: 1280, Height: 800}, 3, work},
+	} {
+		if got := settingsBounds(tc.main, work, tc.scale); got != tc.want {
+			t.Errorf("over %+v at %v× text: %+v, want %+v", tc.main, tc.scale, got, tc.want)
 		}
-		return title.X, sel.X - title.X
-	}
-	left, width := span(settingsMaxW)
-	for _, w := range []float32{1400, 2400} {
-		l, got := span(w)
-		if got != width {
-			t.Errorf("at %v the settings span %v, want %v", w, got, width)
-		}
-		if want := left + (w-settingsMaxW)/2; l != want {
-			t.Errorf("at %v the settings start at %v, want %v", w, l, want)
-		}
-	}
-	a.tt.Resize(2400, 700)
-	a.tt.Frame()
-	if zoom, ok := a.tt.Find("+"); !ok || zoom.X+zoom.W > (2400+settingsMaxW)/2 {
-		t.Errorf("a control lies past the settings' right edge: %v", zoom)
 	}
 }
 
-// While Settings show, the window cannot be dragged wider than it was, or
-// than they can use; it is free again as they close.
-func TestSettingsLimitWindowWidth(t *testing.T) {
+// Both windows live at once: the session goes on beside Settings, each shows
+// its own toasts, and closing Settings by any way keeps what was typed.
+func TestSettingsWindowBesideTheMainOne(t *testing.T) {
+	server, _ := fakeServer(t, 1, 64, 32)
 	a := newTestApp(t)
-	width, maximized, full := 700, false, false
-	limit := 0
-	a.windowState = func() (int, bool, bool) { return width, maximized, full }
-	a.setWidthLimit = func(w int) { limit = w }
-	expect := func(what string, want int) {
-		t.Helper()
-		a.refresh()
-		a.tt.Frame()
-		if limit != want {
-			t.Errorf("%s: limit %d, want %d", what, limit, want)
-		}
+	a.add(server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+	a.openSettingsFromSession()
+	a.tt.Frame()
+	first := a.tt.settings
+	if first == nil || a.tt.main.HasText("Appearance & view") || !a.tt.main.HasText(locales.SessionMenu()) {
+		t.Fatalf("the main window shows %q", a.tt.main.Texts())
 	}
-	expect("home", 0)
+	a.notify("from settings")
+	a.tt.Frame()
+	if !a.tt.settings.HasText("from settings") || a.tt.main.HasText("from settings") {
+		t.Error("a toast of Settings is not in their window")
+	}
+	a.toMain()
+	a.notify("from main")
+	a.tt.Frame()
+	if a.tt.settings.HasText("from main") || !a.tt.main.HasText("from main") {
+		t.Error("a toast of the main window is not in it")
+	}
+	if !a.settingsOpen {
+		t.Fatal("going back to the main window closed Settings")
+	}
 	a.openSettings()
-	expect("small window", settingsMaxW)
-	width = 900
-	expect("dragged wider", settingsMaxW)
+	a.tt.Frame()
+	if a.tt.settings != first || a.tt.Tester != first {
+		t.Error("a second Settings window opened")
+	}
+	a.quality = 3
 	a.closeSettings()
-	expect("closed", 0)
-
-	width = 1400
-	a.openSettings()
-	expect("wide window", 1401)
-	width = 1000
-	expect("dragged narrower", 1401)
-	full = true
-	expect("full screen", 0)
-	full = false
-	expect("left full screen", 1001)
-	maximized = true // as macOS calls a window as large as its limit
-	expect("at its limit", 1001)
-	a.closeSettings()
-	expect("closed again", 0)
-
-	a.openSettings()
-	expect("maximized", 0)
-	maximized, width = false, 1200
-	expect("restored", 1201)
+	a.tt.Frame()
+	saved, err := viewer.LoadConfig(filepath.Join(a.dir, "config.json"))
+	if err != nil || saved.Quality != 3 {
+		t.Errorf("saved quality %d (%v), want 3", saved.Quality, err)
+	}
+	a.disconnect()
 }

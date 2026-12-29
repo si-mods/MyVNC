@@ -414,9 +414,7 @@ func (a *app) openHiddenDesktopPreview() {
 	if a.hd == nil || !a.hd.running {
 		return
 	}
-	if a.settingsOpen {
-		a.closeSettings()
-	}
+	a.toMain()
 	server := a.hiddenLoopbackAddr()
 	pass := a.ensureHiddenPassword()
 	for _, t := range a.tabs {

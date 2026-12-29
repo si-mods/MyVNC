@@ -16,26 +16,39 @@ import (
 	"github.com/si-mods/MyVNC/viewer"
 )
 
+// openSettings shows the Settings window, or brings it to the front.
 func (a *app) openSettings() {
+	if !a.settingsOpen {
+		if a.settingsPage == "" {
+			a.settingsPage = "interface"
+		}
+		a.autoUpdateLoaded = false
+		for _, f := range a.portFields() {
+			f.reset()
+		}
+		if a.mh != nil {
+			a.mh.adaptiveFPS = a.cfg.EffectiveMacHostAdaptiveFPS()
+			a.mh.curtain = a.cfg.EffectiveMacHostCurtain()
+		}
+		a.loadSettings()
+		a.settingsOpen = true
+	}
+	a.inSettings = true
+	if a.showSettings != nil {
+		a.showSettings()
+	}
+}
+
+// loadSettings gives the controls that keep values of their own a.cfg's, as
+// Settings open or the config changes under them.
+func (a *app) loadSettings() {
 	a.quality, a.compress = float64(a.cfg.Quality), float64(a.cfg.Compress)
 	a.maxFPS, a.maxKbps, a.gop = float64(a.cfg.MaxFPS), float64(a.cfg.MaxKbps), float64(a.cfg.GOP)
 	a.videoMode, a.videoMode0 = a.cfg.VideoMode(), a.cfg.VideoMode()
 	a.orient, a.orient0 = a.cfg.Orientation/90, a.cfg.Orientation/90
 	a.zoom, a.clipKiB = float64(a.cfg.Zoom), float64(a.cfg.ClipboardKiB)
 	a.wheelLines = float64(a.cfg.WheelLines)
-	a.autoUpdateLoaded = false
-	for _, f := range a.portFields() {
-		f.reset()
-	}
-	if a.mh != nil {
-		a.mh.adaptiveFPS = a.cfg.EffectiveMacHostAdaptiveFPS()
-		a.mh.curtain = a.cfg.EffectiveMacHostCurtain()
-	}
-	if a.settingsPage == "" {
-		a.settingsPage = "interface"
-	}
 	a.settingsSnap = cfgSnapshot(a.cfg)
-	a.settingsOpen = true
 }
 
 // syncSettings applies every control's value to a.cfg and saves changes:
@@ -94,25 +107,35 @@ func (a *app) syncSettings() {
 	}
 }
 
-// closeSettings leaves Settings after flushing any debounced config edits.
-// A port typed but not applied is kept too, when it is one.
+// closeSettings closes the Settings window after flushing any debounced
+// config edits. A port typed but not applied is kept too, when it is one.
 func (a *app) closeSettings() {
-	if a.settingsOpen {
-		for _, f := range a.portFields() {
-			if _, ok := parsePort(f.text); ok {
-				f.apply()
-			}
+	if !a.settingsOpen {
+		return
+	}
+	for _, f := range a.portFields() {
+		if _, ok := parsePort(f.text); ok {
+			f.apply()
 		}
 	}
 	a.syncSettings()
 	a.flushConfigSave()
-	a.settingsOpen, a.fromSettings = false, a.active == nil
+	a.settingsOpen, a.inSettings = false, false
+	a.settingsForget, a.credOpen, a.credPass = forgetQuestion{}, false, ""
+	if a.hideSettings != nil {
+		a.hideSettings()
+	}
 }
 
-// settingsMaxW is the most width the settings take, sidebar included.
-const settingsMaxW = 960
+// toMain brings the main window to the front, for what Settings start there.
+func (a *app) toMain() {
+	a.inSettings = false
+	if a.focusMain != nil {
+		a.focusMain()
+	}
+}
 
-// settingsView is the settings page, in place of the home: a sidebar of
+// settingsView is what the Settings window shows: a sidebar of
 // pages and the one chosen beside it, as GoRex's. The values of the
 // controls hold as they are changed, and leaving applies them all.
 func (a *app) settingsView() {
@@ -122,17 +145,13 @@ func (a *app) settingsView() {
 	least := scaled(640)
 	narrow := func() bool { return size.Get().Width < least() }
 	pages := a.settingsPages()
-	a.page(k, func() {
-		iconButton(k, "chevron-left", locales.Back(), 30, 18).Tooltip(locales.Back()).OnClick(a.on(a.closeSettings))
+	a.pageOf(a.settingsWin, k, func() {
 		contentIcon("settings", 18, nil)
 		ui.Text(locales.Settings()).Style(s.FontSize(scaled(14)), s.FontWeight(700), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-		// Escape leaves, after the overlays over the page take theirs.
+		// Escape closes them, after the overlays over the page take theirs.
 		ui.Shortcut(0, ui.KeyEscape, a.on(a.closeSettings))
 	}, func() {
-		// A wide window leaves room at both sides: a control far from its label
-		// is hard to match to it.
-		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Percent(100)), s.MaxWidth(scaled(settingsMaxW)), s.AlignSelf(s.Center),
-			s.Gap(8), s.Padding(0, 8, 8, 8), s.Align(s.Stretch)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Gap(8), s.Padding(0, 8, 8, 8), s.Align(s.Stretch)).Children(func() {
 			pageOf := func() int {
 				return slices.IndexFunc(pages, func(p settingsPage) bool { return p.id == a.settingsPage })
 			}

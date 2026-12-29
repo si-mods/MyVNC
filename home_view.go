@@ -90,11 +90,7 @@ func (a *app) homeView() {
 			ui.Spacer()
 		})
 		iconButton(k, "plus", locales.AddComputer(), 30, 17).Tooltip(locales.AddComputer()).OnClick(a.on(a.openAddDialog))
-		settings := iconButton(k, "settings", locales.Settings(), 30, 17).Tooltip(locales.TipSettings()).OnClick(a.on(a.openSettings))
-		if a.fromSettings {
-			a.fromSettings = false
-			settings.AutoFocus()
-		}
+		iconButton(k, "settings", locales.Settings(), 30, 17).Tooltip(locales.TipSettings()).OnClick(a.on(a.openSettings))
 	}, func() {
 		size := c.Size()
 		// Above what scrolls, so that it is seen wherever the page is.
@@ -492,7 +488,7 @@ func (a *app) addView(k *colors) {
 			return
 		}
 		a.addErr, a.errText = "", ""
-		a.setRemember(a.addRemember, func() { connect(server) })
+		a.setRemember(&a.addForget, a.addRemember, func() { connect(server) })
 	})
 	dialog(k, open, locales.AddComputer, 420, func() {
 		ui.Field(locales.Protocol(), func() {

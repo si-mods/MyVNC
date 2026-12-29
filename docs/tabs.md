@@ -405,8 +405,8 @@ Ctrl+Alt+Shift+Q closes only the active one.
   error of that tab's connection, shown by its failed view.
 - **Prompt fields.** The prompt state stays as flat fields of `tab`
   (`authOpen`, `keyReply`, …), not a `tabPrompts` value.
-- **Settings.** The settings page has no tab strip; it belongs to the
-  home tab and shows its own title bar. The tab shortcuts still work there.
+- **Settings.** They have a window of their own, of a fixed width, beside
+  the main one: sessions go on while it shows.
 - **Session panel.** Its header always shows the computer's name and its
   protection, also while the tab strip shows the protection color.
 - **Clean end.** A session that the server ends cleanly (no error to
