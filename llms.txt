@@ -10,7 +10,7 @@
   - macOS (Homebrew): `brew install --cask si-mods/tap/myvnc` (https://github.com/si-mods/homebrew-tap)
   - Windows (Scoop): run `scoop bucket add si-mods https://github.com/si-mods/scoop-bucket`, then `scoop install si-mods/myvnc` (https://github.com/si-mods/scoop-bucket)
 - License: source code under GNU GPL version 2 or any later version (GPL-2.0-or-later); released binaries include Apache-2.0 libraries and are distributed under GPLv3
-- Platforms: Windows (x64 installer & portable `.exe`, not code-signed) and macOS 14 or later (Apple Silicon signed `.dmg` with bundled `myvnc-host`), both with signed delta auto-updates.
+- Platforms: Windows (x64 installer & portable `.exe`, not code-signed) and macOS 13 or later (Apple Silicon signed `.dmg` with bundled `myvnc-host`; sharing the Mac needs macOS 14), both with signed delta auto-updates.
 - UI & Architecture: Pure Go + MyGo native GUI (no Electron, no WebView). GPU zero-copy presentation via D3D11/Media Foundation on Windows and Metal/VideoToolbox on macOS. English and Simplified Chinese UI.
 - Connection Model: Direct peer-to-peer / LAN / WireGuard / Tailscale / SSH tunnel connections. No cloud account, no telemetry, no mandatory relay server.
 

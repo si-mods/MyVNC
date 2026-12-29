@@ -70,8 +70,8 @@
 
 从 [GitHub Releases](https://github.com/si-mods/MyVNC/releases/latest) 直接下载预构建产物（全部由 CI 自动构建并附带 `SHA256SUMS.txt` 校验，内置增量自动更新，无需额外运行时），或通过包管理器安装：
 
-- **macOS 14 或更高版本（Apple Silicon）**：
-  - Homebrew：
+- **macOS 13 或更高版本（Apple Silicon）**；共享这台 Mac 需要 macOS 14 或更高版本：
+  - Homebrew（macOS 14 或更高版本）：
     ```sh
     brew install --cask si-mods/tap/myvnc
     ```

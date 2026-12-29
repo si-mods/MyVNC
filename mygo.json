@@ -12,7 +12,6 @@
     "github": "si-mods/MyVNC"
   },
   "macos": {
-    "minimumSystemVersion": "14.0",
     "infoPlist": {
       "NSLocalNetworkUsageDescription": "MyVNC connects to computers on your local network and, if you share this Mac, lets other devices find and connect to it.",
       "NSBonjourServices": ["_myvnc-host._tcp"],

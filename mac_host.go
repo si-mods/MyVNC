@@ -182,6 +182,14 @@ const (
 	macHostStable   = time.Minute // a host that ran this long starts over with a short wait
 )
 
+// macOSCanShare reports whether myvnc-host runs on macOS version, as "14.2".
+// Its Package.swift asks for macOS 14.
+func macOSCanShare(version string) bool {
+	major, _, _ := strings.Cut(version, ".")
+	n, err := strconv.Atoi(major)
+	return err != nil || n >= 14
+}
+
 func newMacHostCtrl(supported bool, port *int) *macHostCtrl {
 	return &macHostCtrl{
 		supported:      supported,

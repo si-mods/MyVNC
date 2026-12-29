@@ -42,7 +42,7 @@ Use `mdp://` (default port `5910`, TCP + UDP) with the latest MyVNC on both ends
 No. MyVNC makes direct connections over LAN, WireGuard, Tailscale, ZeroTier, or SSH tunnels, with no cloud account, no telemetry, and no relay servers. Update checks only contact GitHub Releases, and updates are signed.
 
 ### 12. Which macOS permissions are required to share a Mac?
-The app needs macOS 14 or later. In **System Settings → Privacy & Security**, grant `MyVNC` **Screen Recording** (for `ScreenCaptureKit` display and audio capture) and **Accessibility** (for `CGEvent` keyboard/mouse injection and window gather/restore), plus Local Network access for Bonjour discovery.
+Sharing a Mac needs macOS 14 or later; on macOS 13 the app only connects to other computers. In **System Settings → Privacy & Security**, grant `MyVNC` **Screen Recording** (for `ScreenCaptureKit` display and audio capture) and **Accessibility** (for `CGEvent` keyboard/mouse injection and window gather/restore), plus Local Network access for Bonjour discovery.
 
 ### 13. Why is MyVNC built in pure Go instead of Electron?
 Remote desktop viewers are sensitive to frame latency, memory footprint, zero-copy GPU texture presentation, native keyboard hooks, and multi-session responsiveness. Building in pure Go + MyGo directly on D3D11/Media Foundation (Windows) and Metal/VideoToolbox (macOS) delivers fast startup, single-binary distribution, and low-latency native rendering without bundling a browser engine.
