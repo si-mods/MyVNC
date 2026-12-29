@@ -654,15 +654,15 @@ func (a *app) settingsPages() []settingsPage {
 					settingRow(k, locales.CompressionLevel(), locales.AppliesNextConnection(), func() {
 						ui.NumberInput(bind(a, &a.compress), 0, 9, 1).Label(locales.CompressionLevel())
 					})
-					settingRowState(k, locales.MaxFPS(), locales.AppliesNextConnection(), legacyJPEG, func() {
+					settingRowState(k, locales.MaxFPS(), locales.AppliesNextConnection(), notHP, func() {
 						selectOf(a, &a.maxFPS, withValue(a.maxFPS, 0, 15, 24, 30, 60), fpsText, nil).Label(locales.MaxFPS())
 					})
-					settingStackState(k, a.str(func() string { return locales.H264Kbps() + ": " + kbpsText(a.maxKbps) }),
-						locales.AppliesNextConnection(), legacyJPEG, func() {
-							ui.StepSlider(bind(a, &a.maxKbps), 0, 60000, 500).Label(locales.H264Kbps())
+					settingStackState(k, a.str(func() string { return locales.VideoBitrateLimit() + ": " + kbpsText(a.maxKbps) }),
+						locales.VideoBitrateHint(), nil, func() {
+							ui.StepSlider(bind(a, &a.maxKbps), 0, 60000, 500).Label(locales.VideoBitrateLimit())
 						})
-					settingRowState(k, locales.H264GOP(), locales.AppliesNextConnection(), legacyJPEG, func() {
-						selectOf(a, &a.gop, withValue(a.gop, 0, 30, 60, 120, 300), gopText, nil).Label(locales.H264GOP())
+					settingRowState(k, locales.KeyframeInterval(), locales.AppliesNextConnection(), notHP, func() {
+						selectOf(a, &a.gop, withValue(a.gop, 0, 30, 60, 120, 300), gopText, nil).Label(locales.KeyframeInterval())
 					})
 					settingRowState(k, locales.VideoDecoding(), locales.AppliesNextConnection(), legacyJPEG, func() {
 						selectOf(a, &a.cfg.VideoDecoding, viewer.VideoDecodings, videoDecodingName, nil).Label(locales.VideoDecoding())

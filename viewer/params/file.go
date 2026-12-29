@@ -92,7 +92,7 @@ func Load(r io.Reader, params []Param) (server string, warnings []error, err err
 			return server, warnings, nil
 		}
 		// fgets into a 256-byte buffer: 255 bytes means the line did
-		// not fit. ponytail: checked on the raw line, before a stray NUL
+		// not fit. Checked on the raw line, before a stray NUL
 		// would have shortened it.
 		if len(line) >= bufferSize-1 {
 			return "", warnings, fmt.Errorf("failed to read line %d: line too long", lineNr)

@@ -4,7 +4,7 @@
 
 package mf
 
-// Media Foundation is Windows only: no decoder, no GPU.
+// Video decodes on Windows and macOS only: no decoder, no GPU.
 
 func initThread() error                        { return nil }
 func listGPUs() []*GPU                         { return nil }

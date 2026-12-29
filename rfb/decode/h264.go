@@ -19,8 +19,9 @@ const (
 	maxH264Contexts      = 64
 )
 
-// H264Available reports whether Media Foundation decodes H.264 here
-// (Windows only); New lists H264 only then.
+// H264Available reports whether H.264 decodes here: on Windows (Media
+// Foundation) and macOS (VideoToolbox), where a decoder is present. New lists
+// H264 only then.
 var H264Available = sync.OnceValue(func() bool { return mfCodecAvailable(mf.H264) })
 
 // H264 is the H.264 encoding (50): each rectangle is a u32 length, u32

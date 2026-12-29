@@ -292,8 +292,7 @@ func (c *conn) onFrame(fb *image.RGBA, dirty []image.Rectangle) {
 	c.fm.Lock()
 	defer c.fm.Unlock()
 	if c.snap == nil || c.snap.Rect != fb.Rect {
-		// ponytail: the first update or a resize copies it all; ~8 MB at
-		// 1080p.
+		// The first update or a resize copies it all; ~8 MB at 1080p.
 		c.snap = image.NewRGBA(fb.Rect)
 		copy(c.snap.Pix, fb.Pix)
 	} else {
@@ -417,10 +416,10 @@ func dial(addr, user, pass string, types []uint32, log *slog.Logger) (*conn, err
 			}
 			return user, pass, nil
 		},
-		// ponytail: host keys and certificates are accepted unverified
-		// (VerifyHostKey nil; VerifyCertificate nil refuses bad chains), as
-		// no one is there to confirm a fingerprint. Pin them if the link is
-		// not trusted.
+		// No one is there to confirm a fingerprint, so with VerifyHostKey nil
+		// any RSA-AES host key is accepted unverified, and with
+		// VerifyCertificate nil a certificate that fails the system's
+		// verification is refused. Neither is pinned.
 	}
 	s, err := viewer.Connect(ctx, addr, opt, mf.Software, c.post)
 	if err != nil {

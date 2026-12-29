@@ -68,7 +68,7 @@ func TestRemoveAndRestoreServerEntryUndo(t *testing.T) {
 		"ard://three": {
 			Name:     "Studio Mac",
 			Alias:    "Studio",
-			Username: "yibo",
+			Username: "jdoe",
 			Never:    true,
 			Auth:     AuthARD,
 		},
@@ -132,7 +132,7 @@ func TestRemoveAndRestoreServerEntryUndo(t *testing.T) {
 		t.Errorf("Servers after negative-index restore = %v", c.Servers)
 	}
 	gotARD := c.Computers["ard://three"]
-	if gotARD.Name != "Studio Mac" || gotARD.Alias != "Studio" || gotARD.Username != "yibo" || !gotARD.Never || gotARD.Auth != AuthARD {
+	if gotARD.Name != "Studio Mac" || gotARD.Alias != "Studio" || gotARD.Username != "jdoe" || !gotARD.Never || gotARD.Auth != AuthARD {
 		t.Errorf("restored ARD Computer = %+v", gotARD)
 	}
 
@@ -156,13 +156,13 @@ func TestRestoreServerEntryNilComputersMapAndCap(t *testing.T) {
 	c := DefaultConfig() // c.Computers is nil
 	entry := ServerEntry{
 		Address:  "mac.local:5900",
-		Computer: Computer{Alias: "Mini", Username: "yibo", Auth: AuthVNC},
+		Computer: Computer{Alias: "Mini", Username: "jdoe", Auth: AuthVNC},
 		HasMeta:  true,
 	}
 	if !c.RestoreServerEntry(entry, 0) {
 		t.Fatal("RestoreServerEntry into nil Computers map returned false")
 	}
-	if got := c.Computers["mac.local:5900"]; got.Alias != "Mini" || got.Username != "yibo" || got.Auth != AuthVNC {
+	if got := c.Computers["mac.local:5900"]; got.Alias != "Mini" || got.Username != "jdoe" || got.Auth != AuthVNC {
 		t.Errorf("restored metadata = %+v", got)
 	}
 
@@ -271,7 +271,7 @@ func TestConfigCompanionDefaultsAndNormalization(t *testing.T) {
 
 func TestConfigMacHostOptionsAndAdaptiveFPS(t *testing.T) {
 	def := DefaultConfig()
-	if def.MacHostCurtain != nil || !def.EffectiveMacHostCurtain() || def.MacHostLockOnDisconnect || def.MacHostLidAwake || def.MacHostLaunchAtLogin {
+	if def.MacHostCurtain != nil || !def.EffectiveMacHostCurtain() || def.MacHostLockOnDisconnect || def.MacHostLaunchAtLogin {
 		t.Fatalf("expected the curtain on and the other new MacHost options off, got %+v", def)
 	}
 	if def.MacHostAdaptiveFPS != nil {
@@ -293,7 +293,6 @@ func TestConfigMacHostOptionsAndAdaptiveFPS(t *testing.T) {
 	for _, key := range []string{
 		"MacHostCurtain",
 		"MacHostLockOnDisconnect",
-		"MacHostLidAwake",
 		"MacHostLaunchAtLogin",
 		"MacHostAdaptiveFPS",
 	} {
@@ -311,7 +310,7 @@ func TestConfigMacHostOptionsAndAdaptiveFPS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig(legacy): %v", err)
 	}
-	if !legacy.EffectiveMacHostCurtain() || legacy.MacHostLockOnDisconnect || legacy.MacHostLidAwake || legacy.MacHostLaunchAtLogin {
+	if !legacy.EffectiveMacHostCurtain() || legacy.MacHostLockOnDisconnect || legacy.MacHostLaunchAtLogin {
 		t.Fatalf("legacy config should turn on the curtain only: %+v", legacy)
 	}
 	if legacy.MacHostAdaptiveFPS != nil || !legacy.EffectiveMacHostAdaptiveFPS() {
@@ -323,7 +322,6 @@ func TestConfigMacHostOptionsAndAdaptiveFPS(t *testing.T) {
 	c := DefaultConfig()
 	c.MacHostCurtain = &off
 	c.MacHostLockOnDisconnect = true
-	c.MacHostLidAwake = true
 	c.MacHostLaunchAtLogin = true
 	c.MacHostAdaptiveFPS = &off
 	path := filepath.Join(t.TempDir(), "custom.json")
@@ -334,7 +332,7 @@ func TestConfigMacHostOptionsAndAdaptiveFPS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig(custom): %v", err)
 	}
-	if got.EffectiveMacHostCurtain() || !got.MacHostLockOnDisconnect || !got.MacHostLidAwake || !got.MacHostLaunchAtLogin {
+	if got.EffectiveMacHostCurtain() || !got.MacHostLockOnDisconnect || !got.MacHostLaunchAtLogin {
 		t.Fatalf("custom MacHost booleans did not persist: %+v", got)
 	}
 	if got.MacHostAdaptiveFPS == nil || *got.MacHostAdaptiveFPS || got.EffectiveMacHostAdaptiveFPS() {

@@ -1102,7 +1102,7 @@ func (c *cover) waits(fb image.Rectangle) bool {
 	if !c.on {
 		return false
 	}
-	// ponytail: rectangles drawn twice count twice, so a partly drawn
+	// Limitation: rectangles drawn twice count twice, so a partly drawn
 	// framebuffer may show early; servers repaint all of it after a resize.
 	if c.box == fb && c.area >= fb.Dx()*fb.Dy() || time.Since(c.at) > coverWait {
 		c.on = false

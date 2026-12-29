@@ -29,7 +29,7 @@ func encodeUTF16(s string, order binary.ByteOrder, bom bool) []byte {
 }
 
 func TestDecodeRDPText(t *testing.T) {
-	sample := "full address:s:192.0.2.20\r\nusername:s:yibo\r\n"
+	sample := "full address:s:192.0.2.20\r\nusername:s:jdoe\r\n"
 	cases := []struct {
 		name string
 		in   []byte
@@ -125,7 +125,7 @@ func TestParseRDPFileServerPortAndIPv6(t *testing.T) {
 func TestParseRDPFileErrors(t *testing.T) {
 	for _, raw := range []string{
 		"",
-		"username:s:yibo\r\n",
+		"username:s:jdoe\r\n",
 		"full address:s:192.0.2.20:0\r\n",
 		"full address:s:[2001:db8::1]:0\r\n",
 		"full address:s:192.0.2.20:99999\r\n",

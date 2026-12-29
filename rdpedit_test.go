@@ -58,7 +58,7 @@ func TestSaveEdit(t *testing.T) {
 	a := newTestApp(t)
 	server := "rdp://192.0.2.30"
 	a.cfg.Servers = []string{server}
-	a.cfg.Computers[server] = viewer.Computer{Name: "pc", Username: "yibo"}
+	a.cfg.Computers[server] = viewer.Computer{Name: "pc", Username: "jdoe"}
 	a.editComputer(server)
 	a.editForm.name, a.editForm.res, a.editForm.w, a.editForm.h = "work pc", resCustom, "1001", "700"
 	a.saveEdit()
@@ -68,7 +68,7 @@ func TestSaveEdit(t *testing.T) {
 	a.editForm.name, a.editForm.res, a.editForm.zoom, a.editForm.local = "  work pc  ", sizeText(1600, 900), 175, true
 	a.saveEdit()
 	got := a.cfg.Computers[server]
-	if a.editOpen || got.Width != 1600 || got.Height != 900 || got.Scale != 175 || !got.LocalScale || got.Name != "pc" || got.Alias != "work pc" || got.Username != "yibo" {
+	if a.editOpen || got.Width != 1600 || got.Height != 900 || got.Scale != 175 || !got.LocalScale || got.Name != "pc" || got.Alias != "work pc" || got.Username != "jdoe" {
 		t.Errorf("saved %+v, open %v", got, a.editOpen)
 	}
 }
@@ -593,8 +593,8 @@ func TestEditDialogProtocolSwitchShowsRDPFields(t *testing.T) {
 	a.cfg.Remember = true
 	ardServer := "ard://192.0.2.61"
 	a.cfg.Servers = []string{ardServer}
-	a.cfg.Computers[ardServer] = viewer.Computer{Name: "macbook", Username: "yibo"}
-	a.saveCredential("192.0.2.61:5900", credAccount, credential{User: "yibo", Pass: "secret"})
+	a.cfg.Computers[ardServer] = viewer.Computer{Name: "macbook", Username: "jdoe"}
+	a.saveCredential("192.0.2.61:5900", credAccount, credential{User: "jdoe", Pass: "secret"})
 
 	a.editComputer(ardServer)
 	a.tt.Frame()

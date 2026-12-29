@@ -438,7 +438,7 @@ func (d *mft) setOutput() error {
 	}
 	d.fullRange = !failed(comCall(chosen, attrGetUINT32, uintptr(unsafe.Pointer(&mfMTNominalRange)), uintptr(unsafe.Pointer(&rng)))) && rng == 1
 	// Without a matrix from the MFT (the HEVC one sets none), BT.709: the
-	// Mac's streams are. ponytail: the SPS VUI matrix is not read.
+	// Mac's streams are. Limitation: the SPS VUI matrix is not read.
 	d.bt709 = true
 	if !failed(comCall(chosen, attrGetUINT32, uintptr(unsafe.Pointer(&mfMTYUVMatrix)), uintptr(unsafe.Pointer(&matrix)))) {
 		d.bt709 = matrix == 1

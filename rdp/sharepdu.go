@@ -95,23 +95,6 @@ func shareFontListPDU(shareID uint32, source uint16) []byte {
 	return shareDataPDU(shareDataFontList, shareID, source, w.data)
 }
 
-func shareSuppressOutputPDU(shareID uint32, source uint16, allow bool, width, height int) []byte {
-	w := newWireWriter(12)
-	if allow {
-		w.u8(1)
-	} else {
-		w.u8(0)
-	}
-	w.zeros(3)
-	if allow && width > 0 && height > 0 {
-		w.u16le(0)
-		w.u16le(0)
-		w.u16le(uint16(width - 1))
-		w.u16le(uint16(height - 1))
-	}
-	return shareDataPDU(shareDataSuppressOutput, shareID, source, w.data)
-}
-
 // refreshRectBody is the body of a TS_REFRESH_RECT_PDU (MS-RDPBCGR 2.2.11.2)
 // for one area; the rectangle is TS_RECTANGLE16, whose right and bottom are
 // inclusive.

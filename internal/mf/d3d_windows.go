@@ -64,7 +64,7 @@ func (g guid) String() string {
 
 // device is a D3D11 device on one GPU and the DXGI device manager that
 // hands it to MFTs; made once per GPU and kept for the process.
-// ponytail: never released and not reset after a device removal (TDR);
+// Limitation: never released and not reset after a device removal (TDR);
 // a removed device fails the decoder, which then falls back to software.
 type device struct {
 	GPU
@@ -190,7 +190,7 @@ func (d *device) open(adapter uintptr) error {
 		if failed(comCall(video, 12, uintptr(i), uintptr(unsafe.Pointer(&p)))) { // GetVideoDecoderProfile
 			continue
 		}
-		// ponytail: profiles this package does not name (MPEG-2, VC-1,
+		// Profiles this package does not name (MPEG-2, VC-1,
 		// vendor ones) are left out.
 		if name, ok := dxvaProfiles[p]; ok && !slices.Contains(d.Profiles, name) {
 			d.Profiles = append(d.Profiles, name)
@@ -422,7 +422,7 @@ func (d *mft) commitShared() {
 // mapTexture copies the picture in the DXGI buffer db to the staging
 // texture and maps it: base, the bytes between rows and the length. The
 // caller unmaps it.
-// ponytail: the copy is waited for at once; a second staging texture
+// Limitation: the copy is waited for at once; a second staging texture
 // would overlap it with the next picture's decoding if the 1-2 ms count.
 func (d *mft) mapTexture(db uintptr) (base uintptr, pitch, length int, err error) {
 	var tex uintptr

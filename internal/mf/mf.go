@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Package mf decodes H.264 and HEVC with a Windows Media Foundation
-// decoder MFT, called through COM vtables without cgo, into *image.RGBA.
+// Package mf decodes H.264, HEVC and AV1 video into *image.RGBA, with Media
+// Foundation on Windows and VideoToolbox on macOS (H.264 and HEVC only), both
+// called without cgo. Other systems have no decoder.
 //
-// The MFT is a synchronous one (Microsoft's H.264 decoder ships with
-// Windows; HEVC needs the HEVC Video Extensions). In software it decodes
-// on the CPU into system memory, mostly NV12. In hardware it is given a
-// D3D11 device and decodes with DXVA on the GPU into textures, which are
-// copied back: the pictures are drawn by the CPU either way.
+// On Windows the decoder is a synchronous MFT, called through COM vtables
+// (Microsoft's H.264 decoder ships with Windows; HEVC needs the HEVC Video
+// Extensions). In software it decodes on the CPU into system memory, mostly
+// NV12. In hardware it is given a D3D11 device and decodes with DXVA on the
+// GPU into textures, which are copied back: the pictures are drawn by the CPU
+// either way.
 package mf
 
 import (
