@@ -32,7 +32,7 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 )
 
-replace github.com/egoist/mygo => github.com/si-mods/mygo v0.10.2-0.20261228125346-c863088418cf
+replace github.com/egoist/mygo => github.com/si-mods/mygo v0.10.2-0.20261229084329-98b19ef25a68
 
 // The module for MyGo 1.0, until https://github.com/kubai087/kubai-icons/pull/255 is released.
 replace github.com/kubai087/kubai-icons/packages/mygo => github.com/sunny0826/kubai-icons/packages/mygo v0.28.1-0.20261217102912-3b0616686650

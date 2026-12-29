@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/si-mods/MyVNC/viewer"
+	"github.com/si-mods/MyVNC/viewer/emulatemb"
 )
 
 // connectingTabs opens n tabs that connect, named by letters.
@@ -625,6 +626,42 @@ func TestMenuClosingChord(t *testing.T) {
 		}
 		if w.has(func() bool { return slices.ContainsFunc(w.masks, func(m uint16) bool { return m != 0 }) }) {
 			t.Error("the chord reached the remote computer")
+		}
+	}
+}
+
+// A Control-click on a Mac, which MyGo gives as a secondary click, reaches
+// the remote computer as the primary button; a right click stays one.
+func TestControlClickIsPrimary(t *testing.T) {
+	w := watchServer(t)
+	a := tabsApp(t)
+	a.open(w.server)
+	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
+	at, to := ui.Point{X: 60, Y: 400}, ui.Point{X: 100, Y: 400}
+	for _, c := range []struct {
+		name  string
+		press func()
+		mask  uint16
+	}{
+		{"Control-click", func() { a.tt.PressControlClick(at) }, 1},
+		{"right click", func() { a.tt.PressButton(at, 1, 1) }, 4},
+	} {
+		for _, end := range []string{"released", "canceled"} {
+			var masks []uint16
+			a.active.emb = emulatemb.New(false, func(_, _ int, m uint16) { masks = append(masks, m) })
+			c.press()
+			a.tt.MoveTo(to)
+			a.tt.Frame()
+			if end == "released" {
+				a.tt.ReleaseButton(to, 1)
+			} else {
+				a.tt.CancelPress()
+			}
+			a.flush()
+			masks = slices.Compact(masks)
+			if !slices.Equal(masks, []uint16{c.mask, 0}) {
+				t.Errorf("%s, %s: sent buttons %v, want %v", c.name, end, masks, []uint16{c.mask, 0})
+			}
 		}
 	}
 }

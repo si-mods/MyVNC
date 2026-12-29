@@ -1635,6 +1635,12 @@ func (a *app) screenView(t *tab) {
 		})
 		box.OnPointer(func(pe ui.PointerEvent) {
 			ev := ptrEvent{X: pe.X, Y: pe.Y, Button: pe.Button}
+			if pe.ControlClick {
+				// A right click for Mac apps. The remote computer hears of
+				// Control by itself, and decides what the click means: on
+				// Windows it adds to a selection, a Mac opens the menu.
+				ev.Button = 0
+			}
 			switch pe.Kind {
 			case ui.PointerPress:
 				ev.Kind = ptrDown
