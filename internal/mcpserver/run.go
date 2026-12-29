@@ -28,7 +28,9 @@ Usage: MyVNC --mcp [--help]
 It serves only when the switch in MyVNC Settings -> Agent (MCP) is on (off by
 default); otherwise it prints a message to stderr and exits with code 3.
 
-Add it to Claude Code with: claude mcp add myvnc -- "<install dir>\MyVNC.exe" --mcp
+Add it to Claude Code with:
+  Windows: claude mcp add myvnc -- "<install dir>\MyVNC.exe" --mcp
+  macOS:   claude mcp add myvnc -- /Applications/MyVNC.app/Contents/MacOS/MyVNC --mcp
 
 Environment:
   MYVNC_MCP_PASSWORD   password for the server; the only way to give it

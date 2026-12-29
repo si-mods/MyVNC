@@ -24,7 +24,6 @@ type serverCapabilities struct {
 
 func (c serverCapabilities) takesFastPathInput() bool   { return c.inputFlags&(0x0008|0x0020) != 0 }
 func (c serverCapabilities) takesUnicode() bool         { return c.inputFlags&0x0010 != 0 }
-func (c serverCapabilities) takesHorizontalWheel() bool { return c.inputFlags&0x0100 != 0 }
 func (c serverCapabilities) takesExtendedButtons() bool { return c.inputFlags&0x0004 != 0 }
 
 func parseServerCapabilities(r *wireReader, count int) (serverCapabilities, error) {

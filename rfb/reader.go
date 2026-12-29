@@ -163,7 +163,7 @@ func (c *Client) updateEnd() error {
 }
 
 func (c *Client) updateEndLocked() error {
-	// ponytail: the switch happens here, as in the C++, so the request
+	// The switch happens here, as in the C++, so the request
 	// for the next update already went out in plain text (#6); the log
 	// shows the order until it is checked against a Mac.
 	if k := c.ardPending; k != nil && !c.ardEnabled {
@@ -550,7 +550,7 @@ func (c *Client) readARDServerMessage(t byte) error {
 		// ResultInfo). The viewer advertises accepting it in ViewerInfo,
 		// so the Mac may send it during a transfer; without it the
 		// session would hit the generic "unknown message type" and die.
-		// ponytail: u16-length skip is the 0x51/metadata framing, not yet
+		// Limitation: the u16-length skip is the 0x51/metadata framing, not yet
 		// confirmed for 0x23; the debug dump above captures the real
 		// bytes. Replace with a real parser once the layout is verified.
 		c.rd.skip(int64(c.rd.u16()))

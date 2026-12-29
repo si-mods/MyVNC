@@ -6,7 +6,6 @@ package main
 import (
 	"image"
 	"net/netip"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -404,22 +403,6 @@ func (a *app) removeServerWithUndo(server string) {
 			})
 		},
 	})
-}
-
-// removeServer forgets a saved connection: its card, metadata and thumbnail.
-func (a *app) removeServer(server string) {
-	a.cfg.RemoveServer(server)
-	a.credRows = nil
-	delete(a.thumbs, server)
-	if err := os.Remove(viewer.ThumbnailPath(a.dir, server)); err != nil && !os.IsNotExist(err) {
-		a.log.Warn("removing the thumbnail", "err", err)
-	}
-	a.saveConfig()
-	for _, t := range a.tabs {
-		if t.server == server {
-			t.server = ""
-		}
-	}
 }
 
 // avatar is the picture of a computer: the initials of the desktop name,

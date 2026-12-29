@@ -12,7 +12,7 @@ import (
 func TestCredentialKindsDoNotMix(t *testing.T) {
 	a := newTestApp(t)
 	addr := "192.0.2.10:5900"
-	a.saveCredential(addr, credVNC, credential{User: "yibo", Pass: "vncpw"})
+	a.saveCredential(addr, credVNC, credential{User: "jdoe", Pass: "vncpw"})
 	c, ok := a.loadCredential(addr, credVNC)
 	if !ok || c.Pass != "vncpw" || c.User != "" {
 		t.Errorf("VNC record = %+v, %v; want the password and no account", c, ok)
@@ -21,7 +21,7 @@ func TestCredentialKindsDoNotMix(t *testing.T) {
 		t.Error("the VNC password was offered as an ARD account password")
 	}
 
-	a.saveCredential(addr, credAccount, credential{User: "yibo", Pass: "accountpw"})
+	a.saveCredential(addr, credAccount, credential{User: "jdoe", Pass: "accountpw"})
 	if c, ok := a.loadCredential(addr, credVNC); !ok || c.Pass != "vncpw" {
 		t.Errorf("the account save replaced the VNC record: %+v, %v", c, ok)
 	}

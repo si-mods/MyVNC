@@ -11,8 +11,9 @@
     "github": "si-mods/MyVNC"
   },
   "macos": {
+    "minimumSystemVersion": "14.0",
     "infoPlist": {
-      "NSLocalNetworkUsageDescription": "MyVNC advertises and serves the Mac Companion host over your local network.",
+      "NSLocalNetworkUsageDescription": "MyVNC connects to computers on your local network and, if you share this Mac, lets other devices find and connect to it.",
       "NSBonjourServices": ["_myvnc-host._tcp"],
       "NSScreenCaptureUsageDescription": "MyVNC captures your Mac display so you can view and control it from another device."
     }

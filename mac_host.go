@@ -48,7 +48,6 @@ type macHostStartReq struct {
 	Audio            bool
 	Curtain          bool
 	LockOnDisconnect bool
-	LidAwake         bool
 	AdaptiveFPS      bool
 	Log              *slog.Logger
 	OnEvent          func(macHostEvent)
@@ -64,7 +63,6 @@ type macHostReady struct {
 	ScreenRecording bool   `json:"screenRecording"`
 	Accessibility   bool   `json:"accessibility"`
 	ARDConflict     bool   `json:"ardConflict"`
-	LidAwake        bool   `json:"lidAwake"`
 	Curtain         bool   `json:"curtain"`
 	AdaptiveFPS     bool   `json:"adaptiveFPS"`
 }
@@ -82,7 +80,6 @@ type macHostEvent struct {
 	CooldownRemainingSeconds int    `json:"cooldownRemainingSeconds"`
 	IsLockedOut              bool   `json:"isLockedOut"`
 	ARDConflict              *bool  `json:"ardConflict,omitempty"`
-	LidAwake                 *bool  `json:"lidAwake,omitempty"`
 }
 
 type macHostPerms struct {
@@ -134,7 +131,6 @@ type macHostCtrl struct {
 	permKnown          bool
 	checking           bool // Recheck asks macOS for the permissions
 	ardConflict        bool
-	lidAwakeActive     bool
 	adaptiveFPS        bool
 	curtain            bool
 	oneTimeCode        string
@@ -159,7 +155,7 @@ type macHostSettings struct {
 	port, fps                                        int
 	codec                                            string
 	virtualDisplay, audio, curtain, lockOnDisconnect bool
-	lidAwake, adaptiveFPS                            bool
+	adaptiveFPS                                      bool
 }
 
 func (a *app) macHostSettings() macHostSettings {
@@ -171,7 +167,6 @@ func (a *app) macHostSettings() macHostSettings {
 		audio:            a.cfg.MacHostAudio,
 		curtain:          a.cfg.EffectiveMacHostCurtain(),
 		lockOnDisconnect: a.cfg.MacHostLockOnDisconnect,
-		lidAwake:         a.cfg.MacHostLidAwake,
 		adaptiveFPS:      a.cfg.EffectiveMacHostAdaptiveFPS(),
 	}
 }
@@ -352,9 +347,6 @@ func spawnMacHostProcess(ctx context.Context, req macHostStartReq) (macHostHandl
 	}
 	if req.LockOnDisconnect {
 		args = append(args, "--lock-on-disconnect")
-	}
-	if req.LidAwake {
-		args = append(args, "--lid-awake")
 	}
 	if !req.AdaptiveFPS {
 		args = append(args, "--no-adaptive-fps")
@@ -727,7 +719,6 @@ func (a *app) launchMacHost() {
 		Audio:            set.audio,
 		Curtain:          set.curtain,
 		LockOnDisconnect: set.lockOnDisconnect,
-		LidAwake:         set.lidAwake,
 		AdaptiveFPS:      set.adaptiveFPS,
 		Log:              a.log,
 		OnEvent: func(ev macHostEvent) {
@@ -805,7 +796,6 @@ func (a *app) launchMacHost() {
 				a.mh.screenRecording = r.ScreenRecording
 				a.mh.accessibility = r.Accessibility
 				a.mh.ardConflict = r.ARDConflict
-				a.mh.lidAwakeActive = r.LidAwake
 				a.mh.permKnown = true
 				a.mh.starting = false
 				a.mh.running = true
@@ -879,9 +869,6 @@ func (a *app) handleMacHostEvent(gen uint64, ev macHostEvent) {
 	if ev.ARDConflict != nil {
 		a.mh.ardConflict = *ev.ARDConflict
 	}
-	if ev.LidAwake != nil {
-		a.mh.lidAwakeActive = *ev.LidAwake
-	}
 }
 
 // endMacHost tells the host to end and does not wait for it, which would
@@ -895,7 +882,6 @@ func (a *app) endMacHost() {
 	a.mh.starting = false
 	a.mh.retrying = false
 	a.mh.ardConflict = false
-	a.mh.lidAwakeActive = false
 	a.mh.oneTimeCode = ""
 	a.mh.oneTimeExpiresAt = time.Time{}
 	a.mh.pairingLockedOut = false
@@ -1279,7 +1265,6 @@ func (a *app) macHostView(k *colors) {
 		ui.AlertButton{Label: locales.HiddenDesktopRegenerate(), Destructive: true, OnClick: a.on(a.regenerateMacHostToken)})
 
 	a.settingSwitch(k, locales.MacHostLaunchAtLogin(), locales.MacHostLaunchAtLoginHint(), &a.cfg.MacHostLaunchAtLogin, a.toggleMacHostLaunchAtLogin)
-	a.settingSwitch(k, locales.MacHostLidAwake(), nextStart(locales.MacHostLidAwakeHint()), &a.cfg.MacHostLidAwake, a.saveConfig)
 	a.settingSwitch(k, locales.MacHostCurtain(), nextStart(locales.MacHostCurtainHint()), &a.mh.curtain, func() {
 		v := a.mh.curtain
 		a.cfg.MacHostCurtain = &v
