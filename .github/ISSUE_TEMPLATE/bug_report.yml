@@ -1,0 +1,77 @@
+name: Bug report / 问题反馈
+description: Something does not work as it should. / 功能不正常
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in English or Chinese. / 中英文均可。
+        Please update to the [latest version](https://github.com/si-mods/MyVNC/releases/latest) first: the problem may be fixed already. / 请先更新到最新版再试。
+        This page is public. Do not post passwords, pairing codes or addresses you want to keep private. / 本页公开，请勿贴密码、配对码或不想公开的地址。
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens / 问题描述
+      description: What you see, and what you expected instead. A picture or a video helps. / 实际现象和期望结果，最好附截图或录屏。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      placeholder: |
+        1. Connect to ...
+        2. Open ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MyVNC version / MyVNC 版本
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: MyVNC runs on / MyVNC 运行在
+      options:
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Connection / 连接方式
+      options:
+        - Mac Companion (mdp://)
+        - Apple Remote Desktop (ard://)
+        - Remote Desktop (rdp://)
+        - VNC (vnc://)
+        - Hidden Desktop or MCP / 隐藏桌面或 MCP
+        - Not about a connection / 与连接无关
+    validations:
+      required: true
+  - type: input
+    id: systems
+    attributes:
+      label: System versions / 系统版本
+      description: Of this computer and of the remote one, with the VNC server if there is one. / 本机和远程电脑的系统版本，以及 VNC 服务端（如有）。
+      placeholder: Windows 11 24H2 → macOS 26.1
+  - type: input
+    id: network
+    attributes:
+      label: Network / 网络
+      description: Only for picture, speed or disconnect problems. / 仅画面、速度或断线问题需要填。
+      placeholder: LAN, Wi-Fi, Tailscale, ...
+  - type: textarea
+    id: log
+    attributes:
+      label: Log / 日志
+      description: |
+        The lines around the problem from `myvnc.log`. Each start begins a new log; the one before is `myvnc.log.1`. / 贴出问题前后的几行。每次启动会新建日志，上一次的是 `myvnc.log.1`。
+        Windows: `%APPDATA%\MyVNC\` · macOS: `~/Library/Application Support/MyVNC/`
+        The log has computer addresses and may have account names. Remove what you do not want to publish. / 日志含电脑地址，可能含账号名，请先删去不想公开的内容。
+      render: text
