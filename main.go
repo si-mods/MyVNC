@@ -321,6 +321,7 @@ type app struct {
 	exportRDP               func(server string)
 	showFile                func(path string) // shows a file in the system's file manager
 	setLocale               func(tag string)  // "" follows the system
+	setAppIcon              func()            // shows the icon in the colors of the config
 
 	perf *perfTest // -perftest, else nil
 	hd   *hiddenDesktopCtrl
@@ -894,6 +895,8 @@ func main() {
 			a.sweepRemoved(true)
 		})
 		a.setLocale = mygo.App.SetLocale
+		a.setAppIcon = a.showAppIcon
+		a.showAppIcon()
 		a.showFile = mygo.Shell.ShowItemInFolder
 		mygo.App.OnLocaleChanged(func(string) {
 			for _, t := range a.tabs {

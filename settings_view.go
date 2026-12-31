@@ -627,6 +627,7 @@ func (a *app) settingsPages() []settingsPage {
 					}
 				}).Label(locales.Language())
 			})
+			a.appIconSetting(k)
 		})
 		settingGroup(k, "", func() {
 			settingRowState(k, locales.Scaling(), a.str(func() string {
