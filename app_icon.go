@@ -76,10 +76,6 @@ func iconPaletteName(id string) string {
 		return locales.IconOcean()
 	case "forest":
 		return locales.IconForest()
-	case "night":
-		return locales.IconNight()
-	case "ink":
-		return locales.IconInk()
 	}
 	return locales.IconCandy()
 }

@@ -72,20 +72,26 @@ var icons = map[string]iconArt{
 // details, body its large shape.
 type iconColor struct{ ink, body s.Color }
 
-// The icons' own colors, by what they stand for.
+// The icons' own colors, by what they stand for: a body as bright as the app
+// icon's, and details deeper than it in a light window, lighter in a dark one.
 var (
-	inkPurple = iconColorOf(s.Hex("#7c4ddb"), s.Hex("#b197fc")) // the interface
-	inkBlue   = iconColorOf(s.Hex("#2e6fd0"), s.Hex("#6cb2ff")) // computers, video and files
-	inkOrange = iconColorOf(s.Hex("#b45a06"), s.Hex("#ffa94d")) // the clipboard and TigerVNC's files
-	inkSlate  = iconColorOf(s.Hex("#52647a"), s.Hex("#a5b4c8")) // input
-	inkGreen  = iconColorOf(s.Hex("#1a8038"), s.Hex("#69db7c")) // the connection
-	inkYellow = iconColorOf(s.Hex("#94690a"), s.Hex("#ffd43b")) // credentials
-	inkCyan   = iconColorOf(s.Hex("#0f78a6"), s.Hex("#4dc4f0")) // windows
-	inkGrape  = iconColorOf(s.Hex("#ae3ec9"), s.Hex("#e599f7")) // what this computer shares
-	inkPink   = iconColorOf(s.Hex("#d6336c"), s.Hex("#faa2c1")) // the agent
-	inkTeal   = iconColorOf(s.Hex("#0a7d82"), s.Hex("#3bc9db")) // updates and other retries
-	inkRed    = iconColorOf(lightColors.danger, darkColors.danger)
+	inkPurple = vivid("#5a2fd6", "#b594ff", "#d9caff", "#7a4df0") // the interface
+	inkBlue   = vivid("#1549c4", "#6cabff", "#c4dfff", "#2f74e8") // computers, video and files
+	inkOrange = vivid("#a03a00", "#ff9f45", "#ffdfb5", "#cf5f0c") // the clipboard and TigerVNC's files
+	inkSlate  = vivid("#34467e", "#93a8e0", "#d5dffa", "#566fb5") // input
+	inkGreen  = vivid("#0a642a", "#4fd273", "#c4fad0", "#178a40") // the connection
+	inkYellow = vivid("#7a4a00", "#ffc933", "#ffeeae", "#a87200") // credentials
+	inkCyan   = vivid("#07588f", "#36c2f5", "#bdeeff", "#0a7fb5") // windows
+	inkGrape  = vivid("#8614ab", "#e88bff", "#f8d6ff", "#a934cc") // what this computer shares
+	inkPink   = vivid("#ab0f4a", "#ff85b0", "#ffd6e4", "#d43670") // the agent
+	inkTeal   = vivid("#005c63", "#2fd0cf", "#b8f7f3", "#0b8287") // updates and other retries
+	inkRed    = vivid("#b01022", "#ff8a8f", "#ffd2d4", "#cf3841") // what went wrong
 )
+
+// vivid is a duotone icon's ink and body in a light window, and in a dark one.
+func vivid(ink, body, darkInk, darkBody string) iconColor {
+	return iconColor{ink: pair(s.Hex(ink), s.Hex(darkInk)), body: pair(s.Hex(body), s.Hex(darkBody))}
+}
 
 // iconColorOf is the color of a duotone icon by its ink in a light window
 // and in a dark one.

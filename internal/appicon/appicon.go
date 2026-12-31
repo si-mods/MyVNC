@@ -32,8 +32,6 @@ var Palettes = []Palette{
 	{"sunset", rgb(0xe8384f), rgb(0xff8f4a), rgb(0xffe9b8)},
 	{"ocean", rgb(0x0b3a75), rgb(0x18a8c4), rgb(0xc8f7e4)},
 	{"forest", rgb(0x0f5c4a), rgb(0x5cc26b), rgb(0xf7f0a6)},
-	{"night", rgb(0x17152e), rgb(0x7a5cff), rgb(0xffb3d9)},
-	{"ink", rgb(0x17171a), rgb(0x8d8d96), rgb(0xffffff)},
 }
 
 func rgb(v uint32) color.NRGBA {
