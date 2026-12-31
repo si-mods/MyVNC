@@ -66,8 +66,8 @@ func (a *app) iconSize() int {
 
 func iconPaletteName(id string) string {
 	switch id {
-	case "berry":
-		return locales.IconBerry()
+	case "candy":
+		return locales.IconCandy()
 	case "brand":
 		return locales.IconBrand()
 	case "sunset":
@@ -77,7 +77,7 @@ func iconPaletteName(id string) string {
 	case "forest":
 		return locales.IconForest()
 	}
-	return locales.IconCandy()
+	return locales.IconBerry()
 }
 
 // appIconSetting is the setting of the icon's colors: the icon in each.

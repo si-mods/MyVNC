@@ -22,12 +22,12 @@ type Palette struct {
 }
 
 // Default is the palette of the packaged app.
-const Default = "candy"
+const Default = "berry"
 
 // Palettes are the palettes to choose from, the default first.
 var Palettes = []Palette{
-	{Default, rgb(0xffd2e4), rgb(0xff6fa3), rgb(0x6a3df0)},
-	{"berry", rgb(0x5b3df0), rgb(0xf0559f), rgb(0xffd36b)},
+	{Default, rgb(0x5b3df0), rgb(0xf0559f), rgb(0xffd36b)},
+	{"candy", rgb(0xffd2e4), rgb(0xff6fa3), rgb(0x6a3df0)},
 	{"brand", rgb(0x4a6cf7), rgb(0xa78bfa), rgb(0xffffff)},
 	{"sunset", rgb(0xe8384f), rgb(0xff8f4a), rgb(0xffe9b8)},
 	{"ocean", rgb(0x0b3a75), rgb(0x18a8c4), rgb(0xc8f7e4)},
