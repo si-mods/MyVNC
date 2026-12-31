@@ -3,6 +3,17 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 1.1.0
+
+This release is called Gummy, after its new icon.
+
+- New icon: three soft shapes, one inside the other, in place of the plain ring. It is also in the menu bar of a Mac that shares its screen.
+- New: Settings → Interface → App icon has six colors. The icon in the window, on the taskbar and in the Dock changes at once, and the background of the windows goes with it, in light and dark. Shortcuts and Finder keep the pink icon.
+- New font: MyVNC now shows its text in Noob Sans, in English and Chinese, on Windows and on a Mac. The download is about 5 MB larger for it.
+- Settings are easier to scan: what belongs together is in one group, and rarely used options are under Advanced.
+- The two-tone icons have brighter colors, and corners, menus and dialogs look and move the same way everywhere.
+- The buttons of the sign-in and pairing questions say "Sign in" and "Pair" instead of "OK".
+
 ## 1.0.1
 
 - Fixed: on a Mac, a Control-click reached the remote computer as a right click. It is now Ctrl and a left click, so selecting several items in Windows works, also while dragging. A real right click stays a right click.
