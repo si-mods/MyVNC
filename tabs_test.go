@@ -284,7 +284,7 @@ func TestTabsBackgroundPrompt(t *testing.T) {
 	}
 	a.until("the password prompt", func() bool { return t2.authOpen })
 	a.tt.Type("secret")
-	if err := a.tt.Click("OK"); err != nil {
+	if err := a.tt.Click("Sign in"); err != nil {
 		t.Fatal(err)
 	}
 	a.until("tab 2's session", func() bool { return t2.sess != nil })

@@ -153,12 +153,6 @@ func changed[T comparable](a *app, sig *ui.Signal[T], p *T, fn func()) func() {
 	}
 }
 
-// colorsAnim animates an element's colors over ms milliseconds, as the
-// transitions of the buttons and cards.
-func colorsAnim(ms time.Duration) s.Attr {
-	return ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: ms * time.Millisecond, Ease: ui.EaseOut}})
-}
-
 // screen is what the window shows: a kind of view, and its tab.
 type screen struct {
 	kind int
@@ -353,9 +347,9 @@ func (a *app) toastViewport(k *colors, settings bool) {
 			ui.OnCleanup(func() { a.toastRects = slices.DeleteFunc(a.toastRects, func(r *ui.Rect) bool { return r == box }) })
 			root.Draw(trackRect(&root, box, nil))
 		}
-		panelLook(toast.Root, k).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(10, 14), s.Radius(12), s.MaxWidth(scaled(480)),
+		panelLook(toast.Root, k).Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10), s.Padding(10, 14), s.Radius(radiusFloat), s.MaxWidth(scaled(480)),
 			ui.Animate(&ui.Transition{Colors: true, Opacity: true, Pose: true, Position: true,
-				Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 120 * time.Millisecond}),
+				Animation: ui.Animation{Duration: smallIn, Ease: easeEnter}, ExitDuration: smallOut, ExitEase: easeLeave}),
 			s.Enter(s.Y(12), s.Opacity(0)),
 			s.Exit(s.Y(8), s.Opacity(0)))
 		if toast.Type == errorToast {
@@ -364,8 +358,8 @@ func (a *app) toastViewport(k *colors, settings bool) {
 		}
 		ui.Text(toast.Title).Style(s.FontSize(scaled(13)), s.FontWeight(500), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 		if toast.Action != "" {
-			toast.ActionButton().Label(toast.Action).Style(s.Padding(4, 10), s.Radius(8), s.NoShrink(true), s.Cursor(s.CursorPointer),
-				s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)), s.Pressed(s.Background(k.pressed)), colorsAnim(130)).
+			toast.ActionButton().Label(toast.Action).Style(s.Padding(4, 10), s.Radius(radiusControl), s.NoShrink(true), s.Cursor(s.CursorPointer),
+				s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)), s.Pressed(s.Background(k.pressed)), colorsAnim()).
 				Children(func() {
 					ui.Text(toast.Action).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
 				})
@@ -482,8 +476,8 @@ const homeTabW, tabGap = 30, 4
 func (a *app) tabChip(k *colors, t *tab, w func() float32, beside bool) {
 	active := func() bool { return t == a.active }
 	name := a.str(t.sessionName)
-	e := ui.Row().Style(s.Width(w), s.MinHeight(30), s.NoShrink(true), s.Padding(0, 4, 0, 10), s.Gap(7), s.Align(s.Center), s.Radius(9),
-		s.Cursor(s.CursorPointer), s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)), colorsAnim(160),
+	e := ui.Row().Style(s.Width(w), s.MinHeight(30), s.NoShrink(true), s.Padding(0, 4, 0, 10), s.Gap(7), s.Align(s.Center), s.Radius(radiusControl),
+		s.Cursor(s.CursorPointer), s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)), colorsAnim(),
 		a.when(active, s.Background(k.tabActive), s.Hover(s.Background(k.tabActive)), s.FocusVisible(s.Background(k.tabActive)), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}))).
 		Role(ui.RoleTab).AccessSelected(a.is(active)).Checked(a.is(active)).Focusable().Label(name)
 	barTip(e, a.str(t.tip), beside, true) // describes it too
@@ -498,7 +492,7 @@ func (a *app) tabChip(k *colors, t *tab, w func() float32, beside bool) {
 	ui.Watch(a.is(active), func(on, _ bool) {
 		if on {
 			e.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true,
-				Animation: &ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}})
+				Animation: &ui.Animation{Duration: moveTime, Ease: easeMove}})
 		}
 	})
 }
@@ -617,15 +611,6 @@ func (a *app) tabKeys() {
 	})
 }
 
-// overlayMotion has a dialog or the session panel appear and go in a
-// moment, a dialog's backdrop with it.
-var overlayMotion = s.Of(
-	ui.Animate(&ui.Transition{Opacity: true, Pose: true,
-		Animation: ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 100 * time.Millisecond}),
-	s.Enter(s.Opacity(0), s.Scale(0.98)),
-	s.Exit(s.Opacity(0), s.Scale(0.98)),
-)
-
 // dialogButtons is a dialog's last row.
 func dialogButtons(fn func()) {
 	ui.Row().Style(s.Wrap(true), s.Gap(8), s.Justify(s.End), s.Padding(4, 0, 0, 0)).Children(fn)
@@ -643,7 +628,7 @@ func dialog(k *colors, open *ui.Signal[bool], title func() string, width float32
 		for _, fn := range with {
 			fn(panel)
 		}
-		panelLook(panel, k).Label(title).Style(s.Radius(12), overlayMotion,
+		panelLook(panel, k).Label(title).Style(s.Radius(radiusCard), dialogMotion,
 			s.Width(func() float32 { return min(width(), size.Get().Width-32) }),
 			s.MaxHeight(func() float32 { return size.Get().Height - 32 }),
 			s.Padding(20, 0), s.Gap(14))

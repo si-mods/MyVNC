@@ -45,7 +45,7 @@ func TestSettingsMCPSwitch(t *testing.T) {
 	}
 }
 
-// TestSettingsVideoControls checks the outcome-first video page, summary card,
+// TestSettingsVideoControls checks the outcome-first video page,
 // collapsible Advanced section, Custom preset detection, and HP/encoding sync.
 func TestSettingsVideoControls(t *testing.T) {
 	a := newTestApp(t)
@@ -66,7 +66,7 @@ func TestSettingsVideoControls(t *testing.T) {
 	}
 	a.tt.Frame()
 	texts = strings.Join(a.tt.Texts(), "|")
-	for _, want := range []string{"Video quality", "Automatic · ARD High Performance", "Preset",
+	for _, want := range []string{"Preset",
 		"Automatic", "Crisper text", "Smoother", "Low data",
 		"Video mode", "ARD High Performance", "H.264 over RFB", "JPEG (Tight)",
 		"Orientation", "Default", "90°", "180°", "270°", "Advanced"} {
@@ -85,7 +85,7 @@ func TestSettingsVideoControls(t *testing.T) {
 			t.Errorf("expanded Advanced lacks %q; texts %q", want, texts)
 		}
 	}
-	// Clicking outcome-first presets updates config and summary card cleanly.
+	// Clicking outcome-first presets updates config.
 	if err := a.tt.Click("Crisper text"); err != nil {
 		t.Fatal(err)
 	}
@@ -161,8 +161,8 @@ func TestSettingsApplyLive(t *testing.T) {
 	if strings.Contains(strings.Join(a.tt.Texts(), "|"), "|OK|") {
 		t.Errorf("the settings have an OK button; texts %q", a.tt.Texts())
 	}
-	if !a.tt.HasText("Appearance & view") || !a.tt.HasText("Dynamic resolution manages scaling automatically.") {
-		t.Errorf("interface summary or dynamic resolution note missing; texts %q", a.tt.Texts())
+	if !a.tt.HasText("Appearance") || !a.tt.HasText("Dynamic resolution manages scaling automatically.") {
+		t.Errorf("appearance or dynamic resolution note missing; texts %q", a.tt.Texts())
 	}
 	// In Fit mode, Zoom% is disabled.
 	zoom := a.cfg.Zoom
@@ -293,14 +293,10 @@ func TestSettingsPersistenceAndSliderDebounce(t *testing.T) {
 	}
 	a.tt.Frame()
 
-	// Connection summary card reflects live config toggles.
 	if err := a.tt.Click(locales.Connection()); err != nil {
 		t.Fatal(err)
 	}
 	a.tt.Frame()
-	if !a.tt.HasText(locales.SummaryConnectionTitle()) || !a.tt.HasText("Auto-reconnect on · Standard security") {
-		t.Fatalf("connection summary card missing: %q", a.tt.Texts())
-	}
 
 	switchCases := []struct {
 		page  string
@@ -401,7 +397,7 @@ func TestOpenSettingsFromSession(t *testing.T) {
 
 	a.openSettingsFromSession()
 	a.tt.Frame()
-	if !a.settingsOpen || a.modal() || !a.tt.HasText("Appearance & view") {
+	if !a.settingsOpen || a.modal() || !a.tt.HasText("Appearance") {
 		t.Fatalf("settings from session failed: open=%v modal=%v texts=%q", a.settingsOpen, a.modal(), a.tt.Texts())
 	}
 	// Toggling Full screen and Dynamic resolution in Settings mid-session must
@@ -642,11 +638,11 @@ func TestSettingsReturnToHome(t *testing.T) {
 
 func TestSettingsPagesOpenAtTheirTop(t *testing.T) {
 	a := newTestApp(t)
-	a.click("Settings", "Video")
+	a.click("Settings", "Video", "Advanced")
 	a.tt.Resize(settingsW, settingsMinH)
 	a.tt.Scroll(ui.Point{X: 500, Y: 400}, 0, 400)
 	a.tt.Advance(time.Second)
-	if r, _ := a.tt.Find("Video quality"); r.Y > -20 {
+	if r, _ := a.tt.Find("Preset"); r.Y > -20 {
 		t.Fatalf("the page did not scroll: %+v", r)
 	}
 	a.click("Credentials")
@@ -760,7 +756,7 @@ func TestSettingsWindowBesideTheMainOne(t *testing.T) {
 	a.openSettingsFromSession()
 	a.tt.Frame()
 	first := a.tt.settings
-	if first == nil || a.tt.main.HasText("Appearance & view") || !a.tt.main.HasText(locales.SessionMenu()) {
+	if first == nil || a.tt.main.HasText("Appearance") || !a.tt.main.HasText(locales.SessionMenu()) {
 		t.Fatalf("the main window shows %q", a.tt.main.Texts())
 	}
 	a.notify("from settings")

@@ -498,51 +498,53 @@ func (a *app) hiddenDesktopView(k *colors) {
 		}
 	})
 
-	a.settingSwitch(k, locales.HiddenDesktopEnable(), locales.HiddenDesktopEnableHint(), &a.cfg.HiddenDesktopEnabled, a.toggleHiddenDesktop)
-
-	settingRow(k, locales.HiddenDesktopAppLabel(), nextStart(locales.HiddenDesktopAppHint()), func() {
-		selectOf(a, &a.cfg.HiddenDesktopApp, hiddenDesktopApps, hiddenDesktopAppName, a.saveConfig).Label(locales.HiddenDesktopAppLabel())
-	})
-
-	a.show(func() bool { return a.cfg.HiddenDesktopApp == "custom" }, func() {
-		settingStackState(k, locales.HiddenDesktopCustomCmd(), nextStart(locales.HiddenDesktopCustomCmdHint()), nil, func() {
-			ui.TextInput(bind(a, &a.cfg.HiddenDesktopCustomCmd)).
-				Placeholder("notepad.exe").
-				Label(locales.HiddenDesktopCustomCmd()).
-				Style(s.Width(s.Percent(100)))
+	settingGroup(k, "", func() {
+		a.settingSwitch(k, locales.HiddenDesktopEnable(), locales.HiddenDesktopEnableHint(), &a.cfg.HiddenDesktopEnabled, a.toggleHiddenDesktop)
+		settingRow(k, locales.HiddenDesktopPassword(), locales.HiddenDesktopPasswordHint(), func() {
+			ui.Text(a.str(func() string {
+				p := a.hiddenPassword()
+				if p == "" {
+					return "—"
+				}
+				if a.hd.showPass {
+					return p
+				}
+				return "••••••••"
+			})).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
+			ui.Button(a.str(func() string {
+				if a.hd.showPass {
+					return locales.Hide()
+				}
+				return locales.Show()
+			})).OnClick(a.on(func() {
+				a.ensureHiddenPassword()
+				a.hd.showPass = !a.hd.showPass
+			}))
+			ui.Button(locales.Copy()).OnClick(a.on(a.copyHiddenPassword))
+			ui.Button(locales.HiddenDesktopRegenerate()).OnClick(a.on(func() { a.hd.regenAsk = true }))
 		})
 	})
+	settingGroup(k, locales.AppliesNextStart(), func() {
+		settingRow(k, locales.HiddenDesktopAppLabel(), locales.HiddenDesktopAppHint(), func() {
+			selectOf(a, &a.cfg.HiddenDesktopApp, hiddenDesktopApps, hiddenDesktopAppName, a.saveConfig).Label(locales.HiddenDesktopAppLabel())
+		})
 
-	settingRow(k, locales.HiddenDesktopResolution(), locales.AppliesNextStart(), func() {
-		selectOf(a, &a.cfg.HiddenDesktopResolution, hiddenDesktopResolutions, func(v string) string { return v }, a.saveConfig).Label(locales.HiddenDesktopResolution())
-	})
+		a.show(func() bool { return a.cfg.HiddenDesktopApp == "custom" }, func() {
+			settingStackState(k, locales.HiddenDesktopCustomCmd(), locales.HiddenDesktopCustomCmdHint(), nil, func() {
+				ui.TextInput(bind(a, &a.cfg.HiddenDesktopCustomCmd)).
+					Placeholder("notepad.exe").
+					Label(locales.HiddenDesktopCustomCmd()).
+					Style(s.Width(s.Percent(100)))
+			})
+		})
 
-	a.settingSwitch(k, locales.HiddenDesktopAllowLAN(), nextStart(locales.HiddenDesktopAllowLANHint()), &a.cfg.HiddenDesktopLAN, a.saveConfig)
+		settingRow(k, locales.HiddenDesktopResolution(), "", func() {
+			selectOf(a, &a.cfg.HiddenDesktopResolution, hiddenDesktopResolutions, func(v string) string { return v }, a.saveConfig).Label(locales.HiddenDesktopResolution())
+		})
 
-	a.portRow(k, locales.HiddenDesktopPort(), nextStart(locales.HiddenDesktopPortHint()), &a.hd.portIn)
+		a.settingSwitch(k, locales.HiddenDesktopAllowLAN(), locales.HiddenDesktopAllowLANHint(), &a.cfg.HiddenDesktopLAN, a.saveConfig)
 
-	settingRow(k, locales.HiddenDesktopPassword(), locales.HiddenDesktopPasswordHint(), func() {
-		ui.Text(a.str(func() string {
-			p := a.hiddenPassword()
-			if p == "" {
-				return "—"
-			}
-			if a.hd.showPass {
-				return p
-			}
-			return "••••••••"
-		})).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
-		ui.Button(a.str(func() string {
-			if a.hd.showPass {
-				return locales.Hide()
-			}
-			return locales.Show()
-		})).OnClick(a.on(func() {
-			a.ensureHiddenPassword()
-			a.hd.showPass = !a.hd.showPass
-		}))
-		ui.Button(locales.Copy()).OnClick(a.on(a.copyHiddenPassword))
-		ui.Button(locales.HiddenDesktopRegenerate()).OnClick(a.on(func() { a.hd.regenAsk = true }))
+		a.portRow(k, locales.HiddenDesktopPort(), locales.HiddenDesktopPortHint(), &a.hd.portIn)
 	})
 	ui.AlertDialog(a.dialogOpen(&a.hd.regenAsk, nil), locales.HiddenDesktopRegenerateTitle(),
 		a.str(func() string { return locales.HiddenDesktopRegenerateMessage(yesNo(a.hd.running || a.hd.starting)) }),
@@ -557,7 +559,3 @@ func yesNo(b bool) string {
 	}
 	return "no"
 }
-
-// nextStart is a hint of a setting that a running service takes only as it
-// starts again.
-func nextStart(hint string) string { return hint + "\n" + locales.AppliesNextStart() }

@@ -4,7 +4,7 @@ MyVNC's own source code is under GPL-2.0-or-later ([LICENSE](LICENSE)). The bina
 
 MyVNC 自身的源代码采用 GPL-2.0-or-later（[LICENSE](LICENSE)）。二进制包包含 Apache-2.0 的库，因此按 GPLv3 分发（[LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)）。应用所含全部代码的许可证文本和版权声明见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)，它随应用一起提供，也可以在“设置 → 关于 → 许可证”中查看。
 
-## Code ported or derived / 移植或派生的代码
+## Code and fonts ported or derived / 移植或派生的代码与字体
 
 | Project / 项目 | License / 许可证 | Used for / 用途 |
 |---|---|---|
@@ -12,6 +12,7 @@ MyVNC 自身的源代码采用 GPL-2.0-or-later（[LICENSE](LICENSE)）。二进
 | [remotex](https://github.com/aleonnet/remotex) | MIT ([LICENSES/remotex-MIT.txt](LICENSES/remotex-MIT.txt)) | ARD High Performance: media offer, reply parsing, SRTP/SRTCP, RTP depacketizer, RTCP feedback, display configuration (`rfb/ard/media`, `rfb/hp.go`) / ARD 高性能通路:媒体 offer、应答解析、SRTP/SRTCP、RTP 解包、RTCP 反馈、显示配置 |
 | [rootshell-vnc](https://github.com/kitknox/rootshell-vnc) | MIT ([LICENSES/rootshell-vnc-MIT.txt](LICENSES/rootshell-vnc-MIT.txt)) | Mac login (security type 33), Apple's clipboard and curtain messages (`rfb/auth/apple33.go`, `rfb/apple`) / Mac 登录(安全类型 33)、Apple 的剪贴板与隐私幕布消息 |
 | [Kubai Icons](https://icons.kubai.design) | MIT ([LICENSES/kubai-icons-MIT.txt](LICENSES/kubai-icons-MIT.txt)) | The title bar, settings, computer and session icons and their motion, in the line and duotone styles / 标题栏、设置、计算机与会话图标及其动效,采用线性与双色风格 |
+| [Noob Sans](https://github.com/LVtomatoJ/noob/tree/main/app/fonts), from [Allo](https://github.com/joshpuckett/allo) and [LXGW 975 Yuan](https://github.com/lxgw/975Yuan) | OFL-1.1 ([LICENSES/NoobSans-OFL.txt](LICENSES/NoobSans-OFL.txt)) | The app's font (`fonts`), converted from WOFF2 to TrueType / 应用界面字体（`fonts`），由 WOFF2 转为 TrueType 格式 |
 | X.Org | MIT-style / MIT 风格 ([x11-keysyms.txt](LICENSES/x11-keysyms.txt), [xf86-input-evdev.txt](LICENSES/xf86-input-evdev.txt)) | By way of TigerVNC: the keysym tables (`viewer/keymap`) and the middle-button emulation (`viewer/emulatemb`) / 经由 TigerVNC:键盘符号表与中键模拟 |
 
 ## Libraries linked into the app / 链接进应用的库

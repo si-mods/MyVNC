@@ -488,6 +488,7 @@ func TestSessionMenuFitsTheWindow(t *testing.T) {
 	for _, h := range []float32{480, 600, 1000} {
 		a.tt.Resize(800, h)
 		a.tt.Frame()
+		a.tt.Advance(time.Second) // the menu has opened
 		var last ui.Rect
 		for _, in := range a.tt.AccessAll() {
 			if in.Name == "Disconnect" && in.Bounds.Y > titleH {

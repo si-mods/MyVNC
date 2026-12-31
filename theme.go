@@ -1,14 +1,12 @@
 // The app's look, after Yosei: a soft warm-neutral gradient behind
 // translucent cards, in light and dark palettes of its own; the stock widgets
-// take the same colors. The font is Segoe UI Variable on Windows and the
-// platform's native system UI font elsewhere.
+// take the same colors. The font is
+// Noob Sans (font.go).
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 package main
 
 import (
-	"runtime"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -303,15 +301,6 @@ func tonePalette(dark bool, tone badgeTone) toneColors {
 // in force.
 func toneOf(tone badgeTone) toneColors { return themeTones[tone] }
 
-// themeFont returns the UI font family for goos: Segoe UI Variable on Windows,
-// and "" elsewhere so MyGo uses the platform's clean native system UI font.
-func themeFont(goos string) string {
-	if goos == "windows" {
-		return "Segoe UI Variable Text"
-	}
-	return ""
-}
-
 // paintBackground paints the window's background, in the colors of the
 // appearance the painter's theme is.
 func paintBackground(p *ui.Painter, r ui.Rect) {
@@ -373,7 +362,7 @@ func themeFor(dark bool, textScale float32) *ui.Theme {
 		Dark:            dark,
 		Spacing:         4,
 		FontSize:        14 * textScale,
-		Font:            themeFont(runtime.GOOS),
+		Font:            appFont(),
 		FocusRingWidth:  2,
 		FocusRingOffset: 1,
 	}
@@ -406,6 +395,6 @@ func widgetTheme(base *ui.Theme, k *colors) *ui.Theme {
 	if t.Dark {
 		t.Focus = k.accent.Alpha(0.8)
 	}
-	t.Radius = 9
+	t.Radius = radiusControl
 	return &t
 }

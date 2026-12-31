@@ -6,7 +6,6 @@ package main
 
 import (
 	"sync"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -196,10 +195,5 @@ const mutedOpacity = 0.55
 // until the group around it is hovered, pressed or focused.
 func mutedIcon() s.Attr {
 	full := s.Opacity(1)
-	return s.Of(s.Opacity(mutedOpacity), s.GroupHover(full), s.GroupPressed(full), s.GroupFocusWithin(full), opacityAnim(130))
-}
-
-// opacityAnim fades an element's opacity over ms milliseconds.
-func opacityAnim(ms time.Duration) s.Attr {
-	return ui.Animate(&ui.Transition{Opacity: true, Animation: ui.Animation{Duration: ms * time.Millisecond, Ease: ui.EaseOut}})
+	return s.Of(s.Opacity(mutedOpacity), s.GroupHover(full), s.GroupPressed(full), s.GroupFocusWithin(full), opacityAnim())
 }

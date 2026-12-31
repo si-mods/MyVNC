@@ -2,7 +2,8 @@
   "@@locale": "en",
   "settings": "Settings",
   "cancel": "Cancel",
-  "ok": "OK",
+  "signIn": "Sign in",
+  "pair": "Pair",
   "dismiss": "Dismiss",
   "connect": "Connect",
   "disconnect": "Disconnect",
@@ -680,44 +681,6 @@
     "description": "The same line while the try is under way.",
     "placeholders": { "attempt": { "type": "int", "example": "2" }, "total": { "type": "int", "example": "8" } }
   },
-  "summaryVideoTitle": "Video quality",
-  "@summaryVideoTitle": { "description": "Settings summary card title on the Video page." },
-  "summaryVideoDetail": "{preset} · {mode}",
-  "@summaryVideoDetail": {
-    "description": "Settings summary card detail on the Video page.",
-    "placeholders": {
-      "preset": { "type": "String", "example": "Automatic" },
-      "mode": { "type": "String", "example": "ARD High Performance" }
-    }
-  },
-  "summaryConnectionTitle": "Connection & reliability",
-  "@summaryConnectionTitle": { "description": "Settings summary card title on the Connection page." },
-  "summaryConnectionDetail": "{reconnect} · {security}",
-  "@summaryConnectionDetail": {
-    "description": "Settings summary card detail on the Connection page.",
-    "placeholders": {
-      "reconnect": { "type": "String", "example": "Auto-reconnect on" },
-      "security": { "type": "String", "example": "Standard security" }
-    }
-  },
-  "summaryReconnectOn": "Auto-reconnect on",
-  "@summaryReconnectOn": { "description": "Status fragment in the Connection summary card when auto-reconnect is enabled." },
-  "summaryReconnectOff": "Auto-reconnect off",
-  "@summaryReconnectOff": { "description": "Status fragment in the Connection summary card when auto-reconnect is disabled." },
-  "summarySecurityStrict": "Strict security",
-  "@summarySecurityStrict": { "description": "Status fragment in the Connection summary card when SecureOnly is enabled." },
-  "summarySecurityStandard": "Standard security",
-  "@summarySecurityStandard": { "description": "Status fragment in the Connection summary card when SecureOnly is disabled." },
-  "summaryInterfaceTitle": "Appearance & view",
-  "@summaryInterfaceTitle": { "description": "Settings summary card title on the Interface page." },
-  "summaryInterfaceDetail": "{theme} · {scaling}",
-  "@summaryInterfaceDetail": {
-    "description": "Settings summary card detail on the Interface page.",
-    "placeholders": {
-      "theme": { "type": "String", "example": "System" },
-      "scaling": { "type": "String", "example": "Fit to window" }
-    }
-  },
   "presetAutomatic": "Automatic",
   "@presetAutomatic": { "description": "Outcome-first video preset label for balanced automatic tuning." },
   "presetAutomaticDesc": "Adapts to your connection and sharpens text cleanly once the screen settles.",
@@ -758,8 +721,6 @@
     "description": "Tooltip of the Keyboard ungrabbed badge, a button that grabs the keyboard again.",
     "placeholders": { "keys": { "type": "String", "example": "Ctrl+Alt+G" } }
   },
-  "appliesImmediately": "Applies immediately",
-  "@appliesImmediately": { "description": "Hint badge or caption for settings that take effect in the current session." },
   "tipFullscreen": "Fullscreen",
   "@tipFullscreen": { "description": "Session title bar tooltip to enter fullscreen." },
   "tipExitFullscreen": "Exit fullscreen",

@@ -7,7 +7,6 @@ package main
 
 import (
 	"runtime"
-	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -17,7 +16,6 @@ import (
 
 const (
 	titleH = 44 // the title bar
-	cardR  = 12 // the cards' corners
 
 	// trafficInset puts macOS's window buttons, 14 high, on the title bar's
 	// center line, as far from the window's top as from its left edge. The
@@ -74,7 +72,7 @@ func barTip[V ui.StringValue](e ui.Element, text V, beside, after bool) ui.Eleme
 		if !after {
 			place = s.Of(s.Attach(s.AnchorStart, s.AnchorEnd), s.MarginEnd(6))
 		}
-		tip.Style(place, s.Padding(5, 8), s.Radius(5), s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText), s.FontSize(scaled(12)),
+		tip.Style(place, s.Padding(5, 8), s.Radius(radiusSmall), s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText), s.FontSize(scaled(12)),
 			s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(0, 0, 0, 0.2)}))
 		ui.Text(text)
 	})
@@ -111,10 +109,10 @@ func (a *app) windowControls(win *mygo.Window, k *colors) {
 				}))
 			})
 			white := s.TextColor(s.Hex("#ffffff"))
-			b := ui.ButtonBase().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(30/2.6),
+			b := ui.ButtonBase().Style(s.Width(30), s.Height(30), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(radiusControl),
 				s.Cursor(s.CursorPointer), s.TextColor(k.iconMuted),
 				s.Hover(s.Background(closeRed), white), s.FocusVisible(s.Background(closeRed), white),
-				s.Pressed(s.Background(closeRed.Alpha(0.8)), white), colorsAnim(130)).
+				s.Pressed(s.Background(closeRed.Alpha(0.8)), white), colorsAnim()).
 				Role(ui.RoleButton).Label(locales.WindowClose())
 			barTip(b, locales.WindowClose(), beside, false)
 			b.Children(func() {
@@ -160,12 +158,12 @@ func iconButtonBase[V ui.StringValue](k *colors, label V, size float32) ui.Eleme
 
 // iconButtonLook is the look of an icon button without its icon.
 func iconButtonLook(k *colors, size float32) s.Attr {
-	radius := float32(9)
+	radius := float32(radiusControl)
 	if size < 28 {
-		radius = 7
+		radius = radiusSmall
 	}
 	return s.Of(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(radius),
-		s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130))
+		s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim())
 }
 
 // sessionToolButton is a compact, tactile icon button for the session title
@@ -190,7 +188,7 @@ func sessionToolButton[V ui.StringValue](iconName string, label, tip V, active f
 		// Both colors of the icon stay, one fading into the other.
 		ui.Box().Style(s.Width(16), s.Height(16)).Children(func() {
 			face := func(shown func() bool, fn func()) {
-				ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), opacityAnim(130), s.Opacity(func() float32 {
+				ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Top(0), opacityAnim(), s.Opacity(func() float32 {
 					if shown() {
 						return 1
 					}
@@ -245,7 +243,7 @@ func barBadge(iconName, label string, tone badgeTone, hint string) ui.Element {
 func pillBadgeWhen(iconName, label string, tone badgeTone, words func() bool) ui.Element {
 	t := toneOf(tone)
 	el := ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(5), s.Padding(2.5, 8), s.Radius(999), s.Background(t.bg),
-		s.BorderWidth(1), s.BorderColor(t.border), colorsAnim(150))
+		s.BorderWidth(1), s.BorderColor(t.border), colorsAnim())
 	el.Children(func() {
 		if iconName != "" {
 			toneIcon(iconName, 12, tone)
@@ -298,7 +296,7 @@ func fadeMore(el ui.Element, scroll *ui.ScrollState, down bool) {
 
 // cardLook is the look of a card: translucent white on the gradient.
 func cardLook(k *colors) s.Attr {
-	return s.Of(s.Radius(cardR), s.Background(k.card), s.BorderWidth(1), s.BorderColor(k.cardBorder),
+	return s.Of(s.Radius(radiusCard), s.Background(k.card), s.BorderWidth(1), s.BorderColor(k.cardBorder),
 		s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}, s.BoxShadow{Y: 6, Blur: 22, Spread: -2, Color: k.shadow}))
 }
 
@@ -312,19 +310,19 @@ func hoverCard(e ui.Element, k *colors) ui.Element {
 		s.Shadow(s.BoxShadow{Y: 8, Blur: 26, Spread: -2, Color: k.shadowFocused}))
 	return card(e, k).Style(s.Hover(up), s.FocusVisible(up),
 		s.Pressed(s.Background(k.cardFocused), s.BorderColor(k.cardBorderFocused), s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow})),
-		ui.Animate(&ui.Transition{Colors: true, Shadow: true, Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}}))
+		shadowsAnim())
 }
 
 // panelLook gives e the look of a popover's or dialog's panel.
 func panelLook(e ui.Element, k *colors) ui.Element {
-	return e.Style(s.Radius(14), s.Background(k.panel), s.BorderWidth(1), s.BorderColor(k.panelBorder),
+	return e.Style(s.Radius(radiusFloat), s.Background(k.panel), s.BorderWidth(1), s.BorderColor(k.panelBorder),
 		s.Shadow(s.BoxShadow{Y: 12, Blur: 32, Color: k.shadowFocused}))
 }
 
 // textButton is a borderless button of text in the accent color, as a
 // banner's or a transfer's.
 func textButton(k *colors, label string) ui.Element {
-	b := ui.ButtonBase().Label(label).Style(s.Padding(4, 10), s.Radius(8), s.NoShrink(true), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130))
+	b := ui.ButtonBase().Label(label).Style(s.Padding(4, 10), s.Radius(radiusControl), s.NoShrink(true), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim())
 	b.Children(func() {
 		ui.Text(label).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.accent), s.SingleLine(true))
 	})
@@ -334,8 +332,8 @@ func textButton(k *colors, label string) ui.Element {
 // menuItem is a row of the session panel that does something: an icon
 // and its label, which is in color when it is not the text's.
 func menuItem(k *colors, glyph, label string, color s.Color) ui.Element {
-	b := ui.ButtonBase().Label(label).Style(s.Direction(s.Horizontal), s.Padding(7, 10), s.Radius(9), s.Gap(10), s.Align(s.Center),
-		s.Justify(s.Start), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim(130))
+	b := ui.ButtonBase().Label(label).Style(s.Direction(s.Horizontal), s.Padding(7, 10), s.Radius(radiusControl), s.Gap(10), s.Align(s.Center),
+		s.Justify(s.Start), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim())
 	if !color.IsSet() {
 		color = k.text
 	}
@@ -371,7 +369,7 @@ func (a *app) switchRow(k *colors, label string, v *bool, changed func()) {
 
 // banner is a message on a card, its color's dot before it, and a button.
 func banner[V ui.StringValue](k *colors, color s.Color, text V, button string, act func()) {
-	panelLook(ui.Row().Style(s.Gap(10), s.Padding(8, 8, 8, 14), s.Align(s.Center)), k).Style(s.Radius(cardR)).Children(func() {
+	panelLook(ui.Row().Style(s.Gap(10), s.Padding(8, 8, 8, 14), s.Align(s.Center)), k).Style(s.Radius(radiusFloat)).Children(func() {
 		ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(color), s.NoShrink(true))
 		ui.Text(text).Style(s.FontSize(scaled(13)), s.TextColor(k.text), s.Grow(1), s.MinWidth(0))
 		textButton(k, button).OnClick(act)

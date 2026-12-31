@@ -59,16 +59,28 @@ func (msgs Messages) Cancel() string {
 	return Catalog.Format(msgs.locale, "cancel", nil)
 }
 
-// Ok says "OK"
+// SignIn says "Sign in"
 // in the language the app shows.
-func Ok() string {
-	return Catalog.Say("ok", nil)
+func SignIn() string {
+	return Catalog.Say("signIn", nil)
 }
 
-// Ok says "OK"
+// SignIn says "Sign in"
 // in the language of msgs.
-func (msgs Messages) Ok() string {
-	return Catalog.Format(msgs.locale, "ok", nil)
+func (msgs Messages) SignIn() string {
+	return Catalog.Format(msgs.locale, "signIn", nil)
+}
+
+// Pair says "Pair"
+// in the language the app shows.
+func Pair() string {
+	return Catalog.Say("pair", nil)
+}
+
+// Pair says "Pair"
+// in the language of msgs.
+func (msgs Messages) Pair() string {
+	return Catalog.Format(msgs.locale, "pair", nil)
 }
 
 // Dismiss says "Dismiss"
@@ -4987,174 +4999,6 @@ func (msgs Messages) ReconnectingNow(attempt int, total int) string {
 	return Catalog.Format(msgs.locale, "reconnectingNow", map[string]any{"attempt": attempt, "total": total})
 }
 
-// SummaryVideoTitle says "Video quality"
-// in the language the app shows.
-//
-// Settings summary card title on the Video page.
-func SummaryVideoTitle() string {
-	return Catalog.Say("summaryVideoTitle", nil)
-}
-
-// SummaryVideoTitle says "Video quality"
-// in the language of msgs.
-//
-// Settings summary card title on the Video page.
-func (msgs Messages) SummaryVideoTitle() string {
-	return Catalog.Format(msgs.locale, "summaryVideoTitle", nil)
-}
-
-// SummaryVideoDetail says "{preset} · {mode}"
-// in the language the app shows.
-//
-// Settings summary card detail on the Video page.
-func SummaryVideoDetail(preset string, mode string) string {
-	return Catalog.Say("summaryVideoDetail", map[string]any{"preset": preset, "mode": mode})
-}
-
-// SummaryVideoDetail says "{preset} · {mode}"
-// in the language of msgs.
-//
-// Settings summary card detail on the Video page.
-func (msgs Messages) SummaryVideoDetail(preset string, mode string) string {
-	return Catalog.Format(msgs.locale, "summaryVideoDetail", map[string]any{"preset": preset, "mode": mode})
-}
-
-// SummaryConnectionTitle says "Connection & reliability"
-// in the language the app shows.
-//
-// Settings summary card title on the Connection page.
-func SummaryConnectionTitle() string {
-	return Catalog.Say("summaryConnectionTitle", nil)
-}
-
-// SummaryConnectionTitle says "Connection & reliability"
-// in the language of msgs.
-//
-// Settings summary card title on the Connection page.
-func (msgs Messages) SummaryConnectionTitle() string {
-	return Catalog.Format(msgs.locale, "summaryConnectionTitle", nil)
-}
-
-// SummaryConnectionDetail says "{reconnect} · {security}"
-// in the language the app shows.
-//
-// Settings summary card detail on the Connection page.
-func SummaryConnectionDetail(reconnect string, security string) string {
-	return Catalog.Say("summaryConnectionDetail", map[string]any{"reconnect": reconnect, "security": security})
-}
-
-// SummaryConnectionDetail says "{reconnect} · {security}"
-// in the language of msgs.
-//
-// Settings summary card detail on the Connection page.
-func (msgs Messages) SummaryConnectionDetail(reconnect string, security string) string {
-	return Catalog.Format(msgs.locale, "summaryConnectionDetail", map[string]any{"reconnect": reconnect, "security": security})
-}
-
-// SummaryReconnectOn says "Auto-reconnect on"
-// in the language the app shows.
-//
-// Status fragment in the Connection summary card when auto-reconnect is
-// enabled.
-func SummaryReconnectOn() string {
-	return Catalog.Say("summaryReconnectOn", nil)
-}
-
-// SummaryReconnectOn says "Auto-reconnect on"
-// in the language of msgs.
-//
-// Status fragment in the Connection summary card when auto-reconnect is
-// enabled.
-func (msgs Messages) SummaryReconnectOn() string {
-	return Catalog.Format(msgs.locale, "summaryReconnectOn", nil)
-}
-
-// SummaryReconnectOff says "Auto-reconnect off"
-// in the language the app shows.
-//
-// Status fragment in the Connection summary card when auto-reconnect is
-// disabled.
-func SummaryReconnectOff() string {
-	return Catalog.Say("summaryReconnectOff", nil)
-}
-
-// SummaryReconnectOff says "Auto-reconnect off"
-// in the language of msgs.
-//
-// Status fragment in the Connection summary card when auto-reconnect is
-// disabled.
-func (msgs Messages) SummaryReconnectOff() string {
-	return Catalog.Format(msgs.locale, "summaryReconnectOff", nil)
-}
-
-// SummarySecurityStrict says "Strict security"
-// in the language the app shows.
-//
-// Status fragment in the Connection summary card when SecureOnly is
-// enabled.
-func SummarySecurityStrict() string {
-	return Catalog.Say("summarySecurityStrict", nil)
-}
-
-// SummarySecurityStrict says "Strict security"
-// in the language of msgs.
-//
-// Status fragment in the Connection summary card when SecureOnly is
-// enabled.
-func (msgs Messages) SummarySecurityStrict() string {
-	return Catalog.Format(msgs.locale, "summarySecurityStrict", nil)
-}
-
-// SummarySecurityStandard says "Standard security"
-// in the language the app shows.
-//
-// Status fragment in the Connection summary card when SecureOnly is
-// disabled.
-func SummarySecurityStandard() string {
-	return Catalog.Say("summarySecurityStandard", nil)
-}
-
-// SummarySecurityStandard says "Standard security"
-// in the language of msgs.
-//
-// Status fragment in the Connection summary card when SecureOnly is
-// disabled.
-func (msgs Messages) SummarySecurityStandard() string {
-	return Catalog.Format(msgs.locale, "summarySecurityStandard", nil)
-}
-
-// SummaryInterfaceTitle says "Appearance & view"
-// in the language the app shows.
-//
-// Settings summary card title on the Interface page.
-func SummaryInterfaceTitle() string {
-	return Catalog.Say("summaryInterfaceTitle", nil)
-}
-
-// SummaryInterfaceTitle says "Appearance & view"
-// in the language of msgs.
-//
-// Settings summary card title on the Interface page.
-func (msgs Messages) SummaryInterfaceTitle() string {
-	return Catalog.Format(msgs.locale, "summaryInterfaceTitle", nil)
-}
-
-// SummaryInterfaceDetail says "{theme} · {scaling}"
-// in the language the app shows.
-//
-// Settings summary card detail on the Interface page.
-func SummaryInterfaceDetail(theme string, scaling string) string {
-	return Catalog.Say("summaryInterfaceDetail", map[string]any{"theme": theme, "scaling": scaling})
-}
-
-// SummaryInterfaceDetail says "{theme} · {scaling}"
-// in the language of msgs.
-//
-// Settings summary card detail on the Interface page.
-func (msgs Messages) SummaryInterfaceDetail(theme string, scaling string) string {
-	return Catalog.Format(msgs.locale, "summaryInterfaceDetail", map[string]any{"theme": theme, "scaling": scaling})
-}
-
 // PresetAutomatic says "Automatic"
 // in the language the app shows.
 //
@@ -5427,24 +5271,6 @@ func KeyboardUngrabbedTip(keys string) string {
 // again.
 func (msgs Messages) KeyboardUngrabbedTip(keys string) string {
 	return Catalog.Format(msgs.locale, "keyboardUngrabbedTip", map[string]any{"keys": keys})
-}
-
-// AppliesImmediately says "Applies immediately"
-// in the language the app shows.
-//
-// Hint badge or caption for settings that take effect in the current
-// session.
-func AppliesImmediately() string {
-	return Catalog.Say("appliesImmediately", nil)
-}
-
-// AppliesImmediately says "Applies immediately"
-// in the language of msgs.
-//
-// Hint badge or caption for settings that take effect in the current
-// session.
-func (msgs Messages) AppliesImmediately() string {
-	return Catalog.Format(msgs.locale, "appliesImmediately", nil)
 }
 
 // TipFullscreen says "Fullscreen"

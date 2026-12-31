@@ -250,7 +250,13 @@ func (a *app) authPrompt(t *tab) {
 	}, func() {
 		dialogButtons(func() {
 			ui.Button(locales.Cancel()).OnClick(a.on(func() { answerAuth(creds{}) }))
-			ui.PrimaryButton(locales.Ok()).OnClick(ok)
+			// The button says what it does.
+			ui.PrimaryButton(a.str(func() string {
+				if t.authPairing {
+					return locales.Pair()
+				}
+				return locales.SignIn()
+			})).OnClick(ok)
 		})
 	})
 }
