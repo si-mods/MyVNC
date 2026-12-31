@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/si-mods/MyVNC/internal/appicon"
 )
 
 func TestAppTheme(t *testing.T) {
@@ -83,11 +84,16 @@ func TestBadgeToneContrast(t *testing.T) {
 func TestTextContrast(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		k := palette(dark)
-		on := map[string]style.Color{"title bar": k.bgTop}
-		for i, bg := range []style.Color{k.bgTop, k.bgMid, k.bgLow, k.bgBottom} {
-			on[fmt.Sprint("card ", i)] = k.card.Over(bg)
-			on[fmt.Sprint("panel ", i)] = k.panel.Over(bg)
-			on[fmt.Sprint("hovered panel ", i)] = k.hover.Over(k.panel.Over(bg))
+		on := map[string]style.Color{}
+		for _, p := range appicon.Palettes {
+			b := backdropOf(p.ID, dark)
+			on[p.ID+" title bar"] = style.Hex(b[0])
+			for i, hex := range b {
+				bg, at := style.Hex(hex), fmt.Sprint(p.ID, " ", i)
+				on["card on "+at] = k.card.Over(bg)
+				on["panel on "+at] = k.panel.Over(bg)
+				on["hovered panel on "+at] = k.hover.Over(k.panel.Over(bg))
+			}
 		}
 		for where, bg := range on {
 			for name, fg := range map[string]style.Color{"text": k.text, "textMuted": k.textMuted, "textFaint": k.textFaint} {
@@ -125,9 +131,11 @@ func TestIconContrast(t *testing.T) {
 				t.Errorf("dark=%v: the details of %q have the contrast %.2f to its body, want 2.5", dark, name, r)
 			}
 			k := palette(dark)
-			for _, bg := range []style.Color{k.bgTop, k.bgMid, k.bgLow, k.bgBottom} {
-				if r := contrastRatio(ink, k.card.Over(bg)); r < 3 {
-					t.Errorf("dark=%v: %q has the contrast %.2f to its card, want 3", dark, name, r)
+			for _, p := range appicon.Palettes {
+				for _, hex := range backdropOf(p.ID, dark) {
+					if r := contrastRatio(ink, k.card.Over(style.Hex(hex))); r < 3 {
+						t.Errorf("dark=%v: %q has the contrast %.2f to its card on %s, want 3", dark, name, r, p.ID)
+					}
 				}
 			}
 		}

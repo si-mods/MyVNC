@@ -2463,25 +2463,25 @@ func (msgs Messages) AppIcon() string {
 	return Catalog.Format(msgs.locale, "appIcon", nil)
 }
 
-// AppIconHintWindows says "For the windows and the taskbar while MyVNC runs. Shortcuts keep the pink one."
+// AppIconHintWindows says "Also colors the windows' background and, while MyVNC runs, its taskbar icon. Shortcuts keep the pink one."
 // in the language the app shows.
 func AppIconHintWindows() string {
 	return Catalog.Say("appIconHintWindows", nil)
 }
 
-// AppIconHintWindows says "For the windows and the taskbar while MyVNC runs. Shortcuts keep the pink one."
+// AppIconHintWindows says "Also colors the windows' background and, while MyVNC runs, its taskbar icon. Shortcuts keep the pink one."
 // in the language of msgs.
 func (msgs Messages) AppIconHintWindows() string {
 	return Catalog.Format(msgs.locale, "appIconHintWindows", nil)
 }
 
-// AppIconHintMac says "For the window and the Dock while MyVNC runs. Finder keeps the pink one."
+// AppIconHintMac says "Also colors the windows' background and, while MyVNC runs, its Dock icon. Finder keeps the pink one."
 // in the language the app shows.
 func AppIconHintMac() string {
 	return Catalog.Say("appIconHintMac", nil)
 }
 
-// AppIconHintMac says "For the window and the Dock while MyVNC runs. Finder keeps the pink one."
+// AppIconHintMac says "Also colors the windows' background and, while MyVNC runs, its Dock icon. Finder keeps the pink one."
 // in the language of msgs.
 func (msgs Messages) AppIconHintMac() string {
 	return Catalog.Format(msgs.locale, "appIconHintMac", nil)

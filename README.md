@@ -23,6 +23,12 @@
   <img src="docs/assets/screenshot-home.webp" alt="MyVNC home screen with MDP, ARD, RDP and VNC computer cards" width="100%">
 </p>
 
+Pick one of six colors in **Settings → Interface → App icon**: the icon and the windows' background follow, in light and dark.
+
+<p align="center">
+  <img src="docs/assets/screenshot-colors.webp" alt="The MyVNC home screen in its six colors, each half light and half dark" width="100%">
+</p>
+
 ## Protocol & Platform Matrix
 
 | Protocol / Mode | URL Scheme | Windows Client | macOS Client | Key Capabilities & GPU Acceleration |

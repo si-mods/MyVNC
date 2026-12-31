@@ -34,10 +34,6 @@ type toneColors struct {
 
 // colors are the app's own, in light and dark windows.
 type colors struct {
-	// The window's background: a gradient from top through mid to bottom,
-	// and a tint toward the right.
-	bgTop, bgMid, bgLow, bgBottom, bgTint s.Color
-
 	card, cardFocused, cardBorder, cardBorderFocused s.Color
 	shadow, shadowFocused                            s.Color
 
@@ -59,12 +55,6 @@ type colors struct {
 }
 
 var lightColors = colors{
-	bgTop:    s.Hex("#f6e7f6"),
-	bgMid:    s.Hex("#efe1e6"),
-	bgLow:    s.Hex("#eee0d3"),
-	bgBottom: s.Hex("#ece1bd"),
-	bgTint:   s.RGBA(242, 214, 222, 0.35),
-
 	card:              s.RGBA(255, 255, 255, 0.68),
 	cardFocused:       s.RGBA(255, 255, 255, 0.96),
 	cardBorder:        s.RGBA(255, 255, 255, 0.76),
@@ -95,12 +85,6 @@ var lightColors = colors{
 }
 
 var darkColors = colors{
-	bgTop:    s.Hex("#2c2131"),
-	bgMid:    s.Hex("#231e27"),
-	bgLow:    s.Hex("#221f22"),
-	bgBottom: s.Hex("#2a2619"),
-	bgTint:   s.RGBA(80, 40, 60, 0.25),
-
 	card:              s.RGBA(22, 22, 26, 0.54),
 	cardFocused:       s.RGBA(38, 38, 43, 0.94),
 	cardBorder:        s.RGBA(255, 255, 255, 0.065),
@@ -146,10 +130,6 @@ var themeColors = pairs(&lightColors, &darkColors)
 // pairs is l and d as pairs of LightDark.
 func pairs(l, d *colors) colors {
 	return colors{
-		bgTop: pair(l.bgTop, d.bgTop), bgMid: pair(l.bgMid, d.bgMid),
-		bgLow: pair(l.bgLow, d.bgLow), bgBottom: pair(l.bgBottom, d.bgBottom),
-		bgTint: pair(l.bgTint, d.bgTint),
-
 		card: pair(l.card, d.card), cardFocused: pair(l.cardFocused, d.cardFocused),
 		cardBorder:        pair(l.cardBorder, d.cardBorder),
 		cardBorderFocused: pair(l.cardBorderFocused, d.cardBorderFocused),
@@ -300,19 +280,6 @@ func tonePalette(dark bool, tone badgeTone) toneColors {
 // toneOf returns the semantic colors for tone, which follow the appearance
 // in force.
 func toneOf(tone badgeTone) toneColors { return themeTones[tone] }
-
-// paintBackground paints the window's background, in the colors of the
-// appearance the painter's theme is.
-func paintBackground(p *ui.Painter, r ui.Rect) {
-	k := palette(p.Theme().Dark)
-	h1, h2 := r.H*0.38, r.H*0.32
-	p.FillGradient(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: h1 + 1}, ui.LinearGradient{From: k.bgTop, To: k.bgMid, Angle: 180, Oklab: true}, 0)
-	p.FillGradient(ui.Rect{X: r.X, Y: r.Y + h1, W: r.W, H: h2 + 1}, ui.LinearGradient{From: k.bgMid, To: k.bgLow, Angle: 180, Oklab: true}, 0)
-	p.FillGradient(ui.Rect{X: r.X, Y: r.Y + h1 + h2, W: r.W, H: r.H - h1 - h2}, ui.LinearGradient{From: k.bgLow, To: k.bgBottom, Angle: 180, Oklab: true}, 0)
-	clear := k.bgTint
-	clear.A = 0
-	p.FillGradient(r, ui.LinearGradient{From: clear, To: k.bgTint, Angle: 90, Start: 0.35, End: 1, Oklab: true}, 0)
-}
 
 // setAppThemes gives the window the app's light and dark themes, the
 // window's appearance choosing between them, and gives them again as the

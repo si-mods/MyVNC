@@ -837,7 +837,7 @@ func main() {
 			HideWindowButtons: ownControls,
 			// macOS centers the buttons in its own, lower title bar.
 			TrafficLightPosition: &mygo.Point{X: trafficInset, Y: trafficInset},
-			BackgroundColor:      windowBackground,
+			BackgroundColor:      a.firstBackground(),
 			Content:              ui.View(a.view),
 			Hidden:               runtime.GOOS == "darwin" && backgroundHost,
 		})

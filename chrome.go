@@ -27,9 +27,6 @@ const (
 // Windows, whose own would look like none of the rest of it.
 var ownControls = runtime.GOOS == "windows"
 
-// windowBackground shows until a window draws its first frame.
-const windowBackground = "light-dark(#efe1e6, #231e27)"
-
 // closeRed is the face of the close button under the pointer: Windows 11's.
 var closeRed = s.Hex("#c42b1c")
 

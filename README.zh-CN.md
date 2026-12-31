@@ -23,6 +23,12 @@
   <img src="docs/assets/screenshot-home.webp" alt="MyVNC 主页，显示 MDP、ARD、RDP 和 VNC 计算机卡片" width="100%">
 </p>
 
+在 **设置 → 界面 → 应用图标** 里可以选六套配色，图标和窗口背景会一起换，浅色和深色主题都有。
+
+<p align="center">
+  <img src="docs/assets/screenshot-colors.webp" alt="MyVNC 主页的六套配色，每张图一半浅色一半深色" width="100%">
+</p>
+
 ## 协议与平台支持一览
 
 | 协议 / 模式 | URL 前缀 | Windows 客户端 | macOS 客户端 | 核心特性与硬件加速 |
