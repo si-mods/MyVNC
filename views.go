@@ -181,7 +181,7 @@ func (a *app) screen() screen {
 
 // windowView starts the view of a window: its themes, its menus, and the
 // toasts queued while the user is in it.
-func (a *app) windowView(settings bool) (*ui.Context, *colors) {
+func (a *app) windowView(settings bool) *ui.Context {
 	c := ui.Current()
 	setAppThemes(c)
 	c.SetMenuPresentation(ui.PopoverMenus)
@@ -190,17 +190,17 @@ func (a *app) windowView(settings bool) (*ui.Context, *colors) {
 			a.flushPendingToasts(c)
 		}
 	})
-	return c, colorsOf()
+	return c
 }
 
 // view is the main window's.
 func (a *app) view() {
-	c, k := a.windowView(false)
+	c := a.windowView(false)
 	a.svc = services{c}
 	size := c.Size()
 	a.winSize = size.Peek()
 	ui.Watch(size.Get, func(sz, _ ui.Size) { a.winSize = sz })
-	c.Root().Style(s.Background(k.bgBottom)).Draw(func(p *ui.Painter, _ ui.Rect) {
+	c.Root().Style(s.Background(a.rootBackground())).Draw(func(p *ui.Painter, _ ui.Rect) {
 		if sc := p.Scale(); sc > 0 {
 			a.rootScale = sc
 		}
@@ -373,7 +373,7 @@ func (a *app) page(k *colors, bar, body func()) { a.pageOf(a.win, k, bar, body) 
 
 // pageOf is page in the window win.
 func (a *app) pageOf(win *mygo.Window, k *colors, bar, body func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(paintBackground).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(a.paintBackground).Children(func() {
 		a.titleBar(win, k, bar)
 		body()
 	})

@@ -49,7 +49,7 @@ func (a *app) wireSettings(main *mygo.Window) {
 			TitleBarStyle:        mygo.TitleBarHidden,
 			HideWindowButtons:    ownControls,
 			TrafficLightPosition: &mygo.Point{X: trafficInset, Y: trafficInset},
-			BackgroundColor:      windowBackground,
+			BackgroundColor:      a.firstBackground(),
 			Content:              ui.View(a.settingsWindow),
 		})
 		a.settingsWin = win
@@ -77,9 +77,9 @@ func settingsBounds(main, work mygo.Rectangle, textScale float32) mygo.Rectangle
 
 // settingsWindow is the window's view.
 func (a *app) settingsWindow() {
-	c, k := a.windowView(true)
+	c := a.windowView(true)
 	a.settingsSvc = services{c}
-	c.Root().Style(s.Background(k.bgBottom))
+	c.Root().Style(s.Background(a.rootBackground()))
 	inContrast(c, func() {
 		a.settingsView()
 		a.settingsPrompts()

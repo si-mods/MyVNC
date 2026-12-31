@@ -50,7 +50,7 @@ func (a *app) rdpView(t *tab) {
 	k := colorsOf()
 	size := c.Size()
 	keyed(a, func() bool { return a.win != nil && a.win.IsFullScreen() }, func(full bool) {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(paintBackground).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Draw(a.paintBackground).Children(func() {
 			if !full {
 				a.titleBar(a.win, k, func() {
 					a.tabsBar(k, true)

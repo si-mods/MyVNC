@@ -3,6 +3,7 @@
 package main
 
 import (
+	"image"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,7 +30,17 @@ func TestAppIconSetting(t *testing.T) {
 		}
 		names[name] = true
 	}
+	before := a.tt.main.Image()
+	settingsBefore := a.tt.settings.Image()
 	a.click(locales.IconOcean())
+	a.settle()
+	// Both windows take the background that goes with it.
+	for name, w := range map[string][2]*image.RGBA{"main": {before, a.tt.main.Image()}, "settings": {settingsBefore, a.tt.settings.Image()}} {
+		at := image.Pt(4, w[0].Rect.Dy()-4)
+		if w[0].RGBAAt(at.X, at.Y) == w[1].RGBAAt(at.X, at.Y) {
+			t.Errorf("the %s window kept its background", name)
+		}
+	}
 	saved, err := viewer.LoadConfig(path)
 	if err != nil || a.cfg.AppIcon != "ocean" || saved.AppIcon != "ocean" || len(shown) != 1 || shown[0] != "ocean" {
 		t.Errorf("after the choice: %q, saved %q (%v), shown %q", a.cfg.AppIcon, saved.AppIcon, err, shown)
