@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
@@ -164,20 +163,47 @@ func (a *app) settingsView() {
 				}
 			})
 			side := ui.TabsBase(chosen)
-			card(side.List.Label(locales.Settings()), k).Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Padding(8), s.Gap(2), s.Width(scaled(200)),
-				s.When(narrow, s.Width(52), s.Padding(6))).Children(func() {
-				for _, p := range pages {
-					a.sidebarItem(k, side.Tab(), p, narrow)
+			card(side.List.Label(locales.Settings()), k).Style(s.Direction(s.Vertical), s.Align(s.Stretch), s.Padding(sidebarPad), s.Gap(sidebarGap), s.Width(scaled(200)),
+				s.When(narrow, s.Width(52))).Children(func() {
+				var sizes []ui.Reader[ui.Size]
+				made := ui.NewSignal(false) // the items below
+				top := func(i int) float32 {
+					y := float32(sidebarPad)
+					for j := range i {
+						y += sizes[j].Get().Height + sidebarGap
+						if pages[j].group != pages[j+1].group {
+							y += sidebarGroupGap + sidebarGap
+						}
+					}
+					return y
 				}
+				// The mark of the page chosen, under the items, slides from one to
+				// the next. It waits for the items' places, not to come from the top.
+				ui.Show(func() bool { return made.Get() && sizes[0].Get().Height > 0 && chosen.Get() >= 0 }, func() {
+					ui.Box().Style(s.Position(s.Absolute), s.Left(sidebarPad), s.Right(sidebarPad), s.Radius(radiusControl), s.Background(k.tabActive),
+						s.Top(func() float32 { return top(chosen.Get()) }), s.Height(func() float32 { return sizes[chosen.Get()].Get().Height }),
+						s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}, s.BoxShadow{Y: 2, Blur: 8, Color: k.shadow}),
+						ui.Animate(&ui.Transition{Position: true, Animation: ui.Animation{Duration: moveTime, Ease: easeMove}})).
+						PassThrough(true)
+				})
+				for i, p := range pages {
+					if i > 0 && p.group != pages[i-1].group {
+						ui.Box().Style(s.Height(sidebarGroupGap), s.NoShrink(true))
+					}
+					item := side.Tab()
+					sizes = append(sizes, item.Size())
+					a.sidebarItem(k, item, p, narrow)
+				}
+				made.Set(true)
 			})
 			// Each page scrolls by itself, and so opens at its top.
 			keyed(a, pageOf, func(i int) {
 				if i < 0 {
 					return
 				}
-				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.Padding(14, 18, 18, 18)).Children(func() {
-					ui.Column().Style(s.Gap(10)).Children(func() {
-						ui.Text(pages[i].title).Style(s.FontSize(scaled(17)), s.FontWeight(700), s.TextColor(k.text), s.Padding(0, 0, 2, 4))
+				ui.ScrollView().Style(s.Grow(1), s.MinWidth(0), s.Padding(14, 16, 16, 16)).Children(func() {
+					ui.Column().Style(s.Gap(16)).Children(func() {
+						ui.Text(pages[i].title).Style(s.FontSize(scaled(17)), s.FontWeight(700), s.TextColor(k.text), s.Padding(0, 4))
 						pages[i].build(k)
 					})
 				})
@@ -190,17 +216,21 @@ func (a *app) settingsView() {
 type settingsPage struct {
 	id, glyph, title string
 	build            func(k *colors)
+	group            int // the sidebar has a gap where it changes
 }
+
+// The sidebar's padding, and the gaps between its items and its groups.
+const sidebarPad, sidebarGap, sidebarGroupGap = 8, 2, 10
 
 // sidebarItem makes e, a tab of the settings sidebar, the one of page p.
 func (a *app) sidebarItem(k *colors, e ui.Element, p settingsPage, narrow func() bool) {
 	active := func() bool { return a.settingsPage == p.id }
 	e.Key(p.id).Style(s.Direction(s.Horizontal), s.MinHeight(34), s.Padding(0, 12, 0, 10), s.Gap(9), s.Align(s.Center), s.Justify(s.Start),
-		s.Radius(17), s.Cursor(s.CursorPointer), buttonStates(k),
+		s.Radius(radiusControl), s.Cursor(s.CursorPointer), buttonStates(k),
 		s.When(narrow, s.Padding(0), s.Justify(s.Center)),
-		a.when(active, s.Background(k.tabActive), s.Hover(s.Background(k.tabActive)), s.FocusVisible(s.Background(k.tabActive)), s.Pressed(s.Background(k.tabActive)),
-			s.Shadow(s.BoxShadow{Y: 1, Blur: 2, Color: k.shadow}, s.BoxShadow{Y: 2, Blur: 8, Color: k.shadow})),
-		ui.Animate(&ui.Transition{Colors: true, Shadow: true, Animation: ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}})).
+		// The mark under it is its look.
+		a.when(active, s.Hover(s.Background(s.Transparent)), s.FocusVisible(s.Background(s.Transparent)), s.Pressed(s.Background(s.Transparent))),
+		colorsAnim()).
 		AccessSelected(a.is(active)).Label(p.title).
 		Tooltip(func() string {
 			if narrow() {
@@ -220,20 +250,49 @@ func (a *app) sidebarItem(k *colors, e ui.Element, p settingsPage, narrow func()
 	})
 }
 
-// settingRow lays out a setting on a card: its label and hint, and its
+// The padding of a setting in its group.
+const rowPadX, rowPadY = 16, 12
+
+// settingGroup is a card of settings that belong together, a hairline
+// between them. note, below it, says once what holds for all of them, as
+// when they apply; "" for nothing.
+func settingGroup(k *colors, note string, fn func()) {
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		card(ui.Column(), k).Children(func() {
+			ui.Column().Style(s.Overflow(s.Clip), s.Radius(radiusCard-1)).Children(func() {
+				// Every row has its line at its top. The first one's is out of
+				// the card, whichever row is the first.
+				ui.Column().Style(s.Margin(-1, 0, 0, 0)).Children(fn)
+			})
+		})
+		if note != "" {
+			ui.Text(note).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.Padding(0, rowPadX))
+		}
+	})
+}
+
+// groupRow makes e a row of a settingGroup: its padding, and the line that
+// parts it from the row above.
+func groupRow(e ui.Element, k *colors) ui.Element {
+	return e.Style(s.Padding(rowPadY, rowPadX), s.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Fill(ui.Rect{X: r.X + rowPadX, Y: r.Y, W: r.W - rowPadX, H: 1}, k.panelBorder, 0)
+	})
+}
+
+// settingRow lays out a setting of a group: its label and hint, and its
 // control beside them.
 func settingRow[H ui.StringValue](k *colors, label string, hint H, control func()) {
 	settingRowState(k, label, hint, nil, control)
 }
 
 // labelMinW is the least width of a setting's label beside its control: a
-// card with less room puts the control on a line of its own.
+// row with less room puts the control on a line of its own.
 const labelMinW = 180
 
 // settingRowState is settingRow, turned off while disabled, nil for never,
 // says so; hintStyle adds to the hint's look.
 func settingRowState[H ui.StringValue](k *colors, label string, hint H, disabled func() bool, control func(), hintStyle ...s.Attr) {
-	row := card(ui.Row().Style(s.Wrap(true), s.GapX(16), s.GapY(8), s.Align(s.Center), s.Padding(11, 14)), k)
+	row := groupRow(ui.Row().Style(s.Wrap(true), s.GapX(16), s.GapY(8), s.Align(s.Center)), k)
 	if disabled != nil {
 		row.Disabled(disabled)
 	}
@@ -248,18 +307,15 @@ func settingRowState[H ui.StringValue](k *colors, label string, hint H, disabled
 	})
 }
 
-// settingNote is a page's explanation on a card, above its rows.
+// settingNote is a page's explanation, under its title.
 func settingNote(k *colors, text string) {
-	card(ui.Row().Style(s.Gap(10), s.Padding(11, 14), s.Align(s.Start)), k).Children(func() {
-		contentIcon("info", 16, nil)
-		ui.Text(text).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.LineHeight(1.35), s.Grow(1), s.MinWidth(0))
-	})
+	ui.Text(text).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.LineHeight(1.35), s.Padding(0, 4), s.Margin(-8, 0, 0, 0))
 }
 
-// settingAction is a setting that acts rather than holds a value: a card
+// settingAction is a setting that acts rather than holds a value: a row
 // that runs act when clicked, its icon and label, then a chevron.
 func settingAction(k *colors, glyph, label string, act func()) {
-	row := hoverCard(ui.ButtonBase().Label(label).Style(s.Direction(s.Horizontal), s.Cursor(s.CursorPointer), s.Padding(11, 14), s.Gap(12), s.Align(s.Center)), k)
+	row := groupRow(ui.ButtonBase().Label(label).Style(s.Direction(s.Horizontal), s.Cursor(s.CursorPointer), s.Gap(12), s.Align(s.Center), buttonStates(k), colorsAnim()), k)
 	hover := hoverOf(row)
 	row.Children(func() {
 		contentIcon(glyph, 16, hover)
@@ -269,11 +325,31 @@ func settingAction(k *colors, glyph, label string, act func()) {
 	row.OnClick(act)
 }
 
+// settingDisclosure is a row that shows the settings fn makes below it, as
+// rows of the same group, while *open.
+func (a *app) settingDisclosure(k *colors, label, hint string, open *bool, fn func()) {
+	shown := bind(a, open)
+	co := ui.CollapsibleBase(shown)
+	groupRow(co.Trigger.Label(label).Style(s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Center), s.Cursor(s.CursorPointer), buttonStates(k), colorsAnim()), k).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(label).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text))
+			ui.Text(hint).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.LineHeight(1.3))
+		})
+		ui.Icon(icon("chevron-right")).Style(s.Width(15), s.Height(15), s.TextColor(k.iconMuted), s.NoShrink(true),
+			s.When(shown.Get, s.Rotate(90)), ui.Animate(&ui.Transition{Pose: true, Animation: ui.Animation{Duration: moveTime, Ease: easeEnter}}))
+	})
+	co.Panel(func(panel ui.Element) {
+		panel.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: moveTime, Ease: easeEnter}, ExitDuration: smallIn}),
+			s.Enter(s.Collapse(true)), s.Exit(s.Collapse(true)))
+		fn()
+	})
+}
+
 // settingStackState lays out a setting whose control is too wide to sit
 // beside its label, as a slider or a segmented control, below it; it is
 // turned off while disabled, nil for never, says so.
 func settingStackState[L ui.StringValue](k *colors, label L, hint string, disabled func() bool, control func()) {
-	col := card(ui.Column().Style(s.Gap(8), s.Padding(11, 14)), k)
+	col := groupRow(ui.Column().Style(s.Gap(8)), k)
 	if disabled != nil {
 		col.Disabled(disabled)
 	}
@@ -290,7 +366,7 @@ func settingStackState[L ui.StringValue](k *colors, label L, hint string, disabl
 }
 
 // settingSwitch is a setting of a switch bound to v; a click anywhere on
-// its card flips it. changed runs after the user flips it, and may set v
+// its row flips it. changed runs after the user flips it, and may set v
 // back, which the switch then shows.
 func (a *app) settingSwitch(k *colors, label, hint string, v *bool, changed func()) {
 	a.settingSwitchOf(k, label, func() string { return hint }, v, changed)
@@ -307,7 +383,7 @@ func (a *app) settingSwitchOf(k *colors, label string, hint func() string, v *bo
 		}
 		a.bump()
 	}
-	row := card(ui.Row().Style(s.Gap(16), s.Align(s.Center), s.Padding(11, 14), s.Cursor(s.CursorPointer)), k)
+	row := groupRow(ui.Row().Style(s.Gap(16), s.Align(s.Center), s.Cursor(s.CursorPointer)), k)
 	row.Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Text(label).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text))
@@ -511,11 +587,11 @@ func videoModeName(mode int) string {
 func presetOptionCard(k *colors, title, desc string, chosen *ui.Signal[videoPreset], value videoPreset) {
 	accent := toneOf(toneAccent)
 	selected := func() bool { return chosen.Get() == value }
-	el := ui.RadioBase(chosen, value).Label(title).Style(s.Direction(s.Horizontal), s.Grow(1), s.MinWidth(0), s.Padding(9, 11), s.Radius(10), s.Gap(9),
+	el := ui.RadioBase(chosen, value).Label(title).Style(s.Direction(s.Horizontal), s.Grow(1), s.MinWidth(0), s.Padding(8, 12), s.Radius(radiusControl), s.Gap(9),
 		s.Align(s.Start), s.Justify(s.Start), s.Cursor(s.CursorPointer),
 		s.Background(k.hover.Alpha(0.35)), s.BorderWidth(1), s.BorderColor(k.panelBorder), buttonStates(k),
 		s.When(selected, s.Background(accent.bg), s.BorderColor(accent.border), s.Hover(s.Background(accent.bg)), s.FocusVisible(s.Background(accent.bg)), s.Pressed(s.Background(accent.bg))),
-		colorsTo(140, false))
+		colorsAnim())
 	el.Children(func() {
 		ui.Box().Style(s.Width(16), s.Height(16), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Margin(2, 0, 0, 0),
 			s.BorderWidth(1.5), s.BorderColor(s.Palette.BorderStrong), s.When(selected, s.Background(k.accent), s.BorderColor(k.accent))).
@@ -531,230 +607,233 @@ func presetOptionCard(k *colors, title, desc string, chosen *ui.Signal[videoPres
 	})
 }
 
-// settingsPages are the settings: one page per category, one card per
-// setting.
+// settingsPages are the settings: one page per category, what belongs
+// together in a group. A change applies at once unless its group's note says
+// otherwise.
 func (a *app) settingsPages() []settingsPage {
-	liveSession := func() bool { return a.active != nil && a.active.sess != nil }
-	interfacePage := settingsPage{"interface", "sliders", locales.Interface(), func(k *colors) {
-		settingsSummaryCard("sliders", locales.SummaryInterfaceTitle(),
-			a.str(func() string {
-				return locales.SummaryInterfaceDetail(themeName(a.cfg.Theme), scalingName(a.cfg.Scaling))
-			}), false)
-		settingRow(k, locales.Appearance(), locales.AppliesImmediately(), func() {
-			selectOf(a, &a.cfg.Theme, []string{"", "light", "dark"}, themeName, func() {
-				setThemeSource(a.cfg.Theme)
-				a.saveConfig()
-			}).Label(locales.Appearance())
+	interfacePage := settingsPage{id: "interface", glyph: "sliders", title: locales.Interface(), build: func(k *colors) {
+		settingGroup(k, "", func() {
+			settingRow(k, locales.Appearance(), "", func() {
+				selectOf(a, &a.cfg.Theme, []string{"", "light", "dark"}, themeName, func() {
+					setThemeSource(a.cfg.Theme)
+					a.saveConfig()
+				}).Label(locales.Appearance())
+			})
+			settingRow(k, locales.Language(), "", func() {
+				selectOf(a, &a.cfg.Language, languages, languageName, func() {
+					a.saveConfig()
+					if a.setLocale != nil {
+						a.setLocale(a.cfg.Language)
+					}
+				}).Label(locales.Language())
+			})
 		})
-		settingRow(k, locales.Language(), locales.AppliesImmediately(), func() {
-			selectOf(a, &a.cfg.Language, languages, languageName, func() {
-				a.saveConfig()
-				if a.setLocale != nil {
-					a.setLocale(a.cfg.Language)
+		settingGroup(k, "", func() {
+			settingRowState(k, locales.Scaling(), a.str(func() string {
+				if a.cfg.DynamicResolution {
+					return locales.DynamicResolutionScalingNote()
 				}
-			}).Label(locales.Language())
-		})
-		scalingHint := a.str(func() string {
-			if a.cfg.DynamicResolution {
-				return locales.DynamicResolutionScalingNote()
-			}
-			return locales.AppliesImmediately()
-		})
-		settingRowState(k, locales.Scaling(), scalingHint, a.is(func() bool { return a.cfg.DynamicResolution }), func() {
-			selectOf(a, &a.cfg.Scaling, viewer.Scalings, scalingName, nil).Label(locales.Scaling())
-		})
-		settingRowState(k, locales.ZoomPercent(), locales.AppliesImmediately(), a.is(func() bool { return a.cfg.DynamicResolution || a.cfg.Scaling != "Zoom" }), func() {
-			ui.NumberInput(bind(a, &a.zoom), 50, 200, 10).Label(locales.ZoomPercent())
+				return ""
+			}), a.is(func() bool { return a.cfg.DynamicResolution }), func() {
+				selectOf(a, &a.cfg.Scaling, viewer.Scalings, scalingName, nil).Label(locales.Scaling())
+			})
+			settingRowState(k, locales.ZoomPercent(), "", a.is(func() bool { return a.cfg.DynamicResolution || a.cfg.Scaling != "Zoom" }), func() {
+				ui.NumberInput(bind(a, &a.zoom), 50, 200, 10).Label(locales.ZoomPercent())
+			})
 		})
 	}}
-	videoPage := settingsPage{"video", "monitor-play", locales.Video(), func(k *colors) {
+	videoPage := settingsPage{id: "video", glyph: "monitor-play", title: locales.Video(), build: func(k *colors) {
 		activePreset := func() videoPreset { return detectVideoPreset(a.cfg) }
 		custom := a.is(func() bool { return activePreset() == presetCustom })
-		settingsSummaryCard("monitor-play", locales.SummaryVideoTitle(),
-			a.str(func() string {
-				return locales.SummaryVideoDetail(videoPresetLabel(activePreset()), videoModeName(a.videoMode))
-			}), liveSession())
-		card(ui.Column().Style(s.Gap(8), s.Padding(11, 14)), k).Children(func() {
-			ui.Row().Style(s.Wrap(true), s.GapX(8), s.GapY(2), s.Align(s.Center)).Children(func() {
-				ui.Text(locales.Profile()).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(labelMinW))
-				ui.Show(custom, func() {
-					pillBadge("", locales.ProfileCustom(), toneAccent)
+		settingGroup(k, locales.AppliesNextConnection(), func() {
+			groupRow(ui.Column().Style(s.Gap(8)), k).Children(func() {
+				ui.Row().Style(s.Wrap(true), s.GapX(8), s.GapY(2), s.Align(s.Center)).Children(func() {
+					ui.Text(locales.Profile()).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.Grow(1), s.MinWidth(labelMinW))
+					ui.Show(custom, func() {
+						pillBadge("", locales.ProfileCustom(), toneAccent)
+					})
 				})
-				ui.Text(locales.AppliesNextConnection()).Style(s.FontSize(scaled(11.5)), s.TextColor(k.textFaint), s.MinWidth(0))
-			})
-			presets := []struct {
-				id          videoPreset
-				title, desc string
-			}{
-				{presetAuto, locales.PresetAutomatic(), locales.PresetAutomaticDesc()},
-				{presetCrisp, locales.PresetCrisperText(), locales.PresetCrisperTextDesc()},
-				{presetSmooth, locales.PresetSmoother(), locales.PresetSmootherDesc()},
-				{presetLowData, locales.PresetLowData(), locales.PresetLowDataDesc()},
-			}
-			chosen := ui.NewSignal(activePreset())
-			ui.Watch(func() videoPreset { a.rev.Get(); return activePreset() }, func(p, _ videoPreset) { chosen.Set(p) })
-			ui.Watch(chosen.Get, func(p, _ videoPreset) {
-				if p != activePreset() {
-					a.applyVideoPreset(p)
-					a.bump()
+				presets := []struct {
+					id          videoPreset
+					title, desc string
+				}{
+					{presetAuto, locales.PresetAutomatic(), locales.PresetAutomaticDesc()},
+					{presetCrisp, locales.PresetCrisperText(), locales.PresetCrisperTextDesc()},
+					{presetSmooth, locales.PresetSmoother(), locales.PresetSmootherDesc()},
+					{presetLowData, locales.PresetLowData(), locales.PresetLowDataDesc()},
 				}
-			})
-			size := ui.Current().Size()
-			least := scaled(640)
-			ui.RadioGroup(func() {
-				ui.DynamicOn(func() bool { return size.Get().Width < least() }, func(narrow bool) {
-					inRow := 2
-					if narrow {
-						inRow = 1
-					}
-					for i := 0; i < len(presets); i += inRow {
-						ui.Row().Key(i).Style(s.Gap(8), s.Align(s.Stretch)).Children(func() {
-							for _, pr := range presets[i:min(i+inRow, len(presets))] {
-								presetOptionCard(k, pr.title, pr.desc, chosen, pr.id)
-							}
-						})
+				chosen := ui.NewSignal(activePreset())
+				ui.Watch(func() videoPreset { a.rev.Get(); return activePreset() }, func(p, _ videoPreset) { chosen.Set(p) })
+				ui.Watch(chosen.Get, func(p, _ videoPreset) {
+					if p != activePreset() {
+						a.applyVideoPreset(p)
+						a.bump()
 					}
 				})
-			}).Label(locales.Profile()).Style(s.Gap(8))
-			ui.Show(custom, func() {
-				ui.Text(locales.PresetCustomDesc()).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.Padding(2, 2, 0, 2))
-			})
-		})
-		settingStackState(k, locales.VideoMode(), locales.AppliesNextConnection(), nil, func() {
-			// The names are long: a card too narrow for them has a menu.
-			room, need := ui.Column().Style(s.Align(s.Start)), scaled(400)
-			size := room.Size()
-			room.Children(func() {
-				ui.Show(func() bool { w := size.Get().Width; return w > 0 && w < need() }, func() {
-					selectOf(a, &a.videoMode, []int{0, 1, 2}, videoModeName, nil).Label(locales.VideoMode()).Style(s.Width(s.Fill))
-				}, func() {
-					ui.Segmented(bind(a, &a.videoMode), videoModeName(0), videoModeName(1), videoModeName(2)).Label(locales.VideoMode())
+				size := ui.Current().Size()
+				least := scaled(640)
+				ui.RadioGroup(func() {
+					ui.DynamicOn(func() bool { return size.Get().Width < least() }, func(narrow bool) {
+						inRow := 2
+						if narrow {
+							inRow = 1
+						}
+						for i := 0; i < len(presets); i += inRow {
+							ui.Row().Key(i).Style(s.Gap(8), s.Align(s.Stretch)).Children(func() {
+								for _, pr := range presets[i:min(i+inRow, len(presets))] {
+									presetOptionCard(k, pr.title, pr.desc, chosen, pr.id)
+								}
+							})
+						}
+					})
+				}).Label(locales.Profile()).Style(s.Gap(8))
+				ui.Show(custom, func() {
+					ui.Text(locales.PresetCustomDesc()).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.Padding(2, 2, 0, 2))
 				})
 			})
-			a.show(func() bool { return a.videoMode == 2 }, func() {
-				ui.Text(locales.LegacyBandwidthWarning()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.warn))
+			settingStackState(k, locales.VideoMode(), "", nil, func() {
+				// The names are long: a card too narrow for them has a menu.
+				room, need := ui.Column().Style(s.Align(s.Start)), scaled(400)
+				size := room.Size()
+				room.Children(func() {
+					ui.Show(func() bool { w := size.Get().Width; return w > 0 && w < need() }, func() {
+						selectOf(a, &a.videoMode, []int{0, 1, 2}, videoModeName, nil).Label(locales.VideoMode()).Style(s.Width(s.Fill))
+					}, func() {
+						ui.Segmented(bind(a, &a.videoMode), videoModeName(0), videoModeName(1), videoModeName(2)).Label(locales.VideoMode())
+					})
+				})
+				a.show(func() bool { return a.videoMode == 2 }, func() {
+					ui.Text(locales.LegacyBandwidthWarning()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.warn))
+				})
 			})
 		})
-		settingStackState(k, locales.Orientation(), locales.AppliesImmediately(), nil, func() {
-			ui.Segmented(bind(a, &a.orient), locales.Default(), "90°", "180°", "270°").Label(locales.Orientation()).Style(s.AlignSelf(s.Start))
+		settingGroup(k, "", func() {
+			settingStackState(k, locales.Orientation(), "", nil, func() {
+				ui.Segmented(bind(a, &a.orient), locales.Default(), "90°", "180°", "270°").Label(locales.Orientation()).Style(s.AlignSelf(s.Start))
+			})
 		})
 		legacyJPEG := a.is(func() bool { return a.videoMode == 2 })
 		directH264 := a.is(func() bool { return a.videoMode == 1 })
 		notHP := a.is(func() bool { return a.videoMode != 0 })
-		card(ui.Column().Style(s.Gap(6), s.Padding(11, 14)), k).Children(func() {
-			ui.Collapsible(locales.Advanced(), bind(a, &a.videoAdvanced), func() {
-				ui.Column().Style(s.Gap(10), s.Padding(6, 0, 2, 0)).Children(func() {
-					settingRow(k, locales.PreferredEncoding(), locales.AppliesNextConnection(), func() {
-						selectOf(a, &a.cfg.Encoding, viewer.Encodings(), encodingLabel, nil).Label(locales.PreferredEncoding())
+		settingGroup(k, locales.AppliesNextConnection(), func() {
+			a.settingDisclosure(k, locales.Advanced(), locales.AdvancedVideoHint(), &a.videoAdvanced, func() {
+				settingRow(k, locales.PreferredEncoding(), "", func() {
+					selectOf(a, &a.cfg.Encoding, viewer.Encodings(), encodingLabel, nil).Label(locales.PreferredEncoding())
+				})
+				settingStackState(k, a.str(func() string { return locales.JpegQuality() + ": " + strconv.Itoa(int(a.quality)*10) + " %" }),
+					"", directH264, func() {
+						ui.StepSlider(bind(a, &a.quality), 0, 9, 1).Label(locales.JpegQuality())
 					})
-					settingStackState(k, a.str(func() string { return locales.JpegQuality() + ": " + strconv.Itoa(int(a.quality)*10) + " %" }),
-						locales.AppliesNextConnection(), directH264, func() {
-							ui.StepSlider(bind(a, &a.quality), 0, 9, 1).Label(locales.JpegQuality())
-						})
-					settingRow(k, locales.CompressionLevel(), locales.AppliesNextConnection(), func() {
-						ui.NumberInput(bind(a, &a.compress), 0, 9, 1).Label(locales.CompressionLevel())
+				settingRow(k, locales.CompressionLevel(), "", func() {
+					ui.NumberInput(bind(a, &a.compress), 0, 9, 1).Label(locales.CompressionLevel())
+				})
+				settingRowState(k, locales.MaxFPS(), "", notHP, func() {
+					selectOf(a, &a.maxFPS, withValue(a.maxFPS, 0, 15, 24, 30, 60), fpsText, nil).Label(locales.MaxFPS())
+				})
+				settingStackState(k, a.str(func() string { return locales.VideoBitrateLimit() + ": " + kbpsText(a.maxKbps) }),
+					locales.VideoBitrateHint(), nil, func() {
+						ui.StepSlider(bind(a, &a.maxKbps), 0, 60000, 500).Label(locales.VideoBitrateLimit())
 					})
-					settingRowState(k, locales.MaxFPS(), locales.AppliesNextConnection(), notHP, func() {
-						selectOf(a, &a.maxFPS, withValue(a.maxFPS, 0, 15, 24, 30, 60), fpsText, nil).Label(locales.MaxFPS())
-					})
-					settingStackState(k, a.str(func() string { return locales.VideoBitrateLimit() + ": " + kbpsText(a.maxKbps) }),
-						locales.VideoBitrateHint(), nil, func() {
-							ui.StepSlider(bind(a, &a.maxKbps), 0, 60000, 500).Label(locales.VideoBitrateLimit())
-						})
-					settingRowState(k, locales.KeyframeInterval(), locales.AppliesNextConnection(), notHP, func() {
-						selectOf(a, &a.gop, withValue(a.gop, 0, 30, 60, 120, 300), gopText, nil).Label(locales.KeyframeInterval())
-					})
-					settingRowState(k, locales.VideoDecoding(), locales.AppliesNextConnection(), legacyJPEG, func() {
-						selectOf(a, &a.cfg.VideoDecoding, viewer.VideoDecodings, videoDecodingName, nil).Label(locales.VideoDecoding())
-					})
-					settingRowState(k, locales.ArdCodec(), locales.AppliesNextConnection(), notHP, func() {
-						selectOf(a, &a.cfg.ARDCodec, viewer.ARDCodecs, ardCodecName, nil).Label(locales.ArdCodec())
-					})
-					settingRow(k, locales.CompanionMode(), locales.AppliesNextConnection(), func() {
-						selectOf(a, &a.cfg.CompanionMode, viewer.CompanionModes, companionModeName, nil).Label(locales.CompanionMode())
-					})
-					settingRow(k, locales.CompanionMaxFPS(), locales.AppliesNextConnection(), func() {
-						selectOf(a, &a.cfg.CompanionFPS, viewer.CompanionFPSOptions, companionFPSName, nil).Label(locales.CompanionMaxFPS())
-					})
+				settingRowState(k, locales.KeyframeInterval(), "", notHP, func() {
+					selectOf(a, &a.gop, withValue(a.gop, 0, 30, 60, 120, 300), gopText, nil).Label(locales.KeyframeInterval())
+				})
+				settingRowState(k, locales.VideoDecoding(), "", legacyJPEG, func() {
+					selectOf(a, &a.cfg.VideoDecoding, viewer.VideoDecodings, videoDecodingName, nil).Label(locales.VideoDecoding())
+				})
+				settingRowState(k, locales.ArdCodec(), "", notHP, func() {
+					selectOf(a, &a.cfg.ARDCodec, viewer.ARDCodecs, ardCodecName, nil).Label(locales.ArdCodec())
+				})
+				settingRow(k, locales.CompanionMode(), "", func() {
+					selectOf(a, &a.cfg.CompanionMode, viewer.CompanionModes, companionModeName, nil).Label(locales.CompanionMode())
+				})
+				settingRow(k, locales.CompanionMaxFPS(), "", func() {
+					selectOf(a, &a.cfg.CompanionFPS, viewer.CompanionFPSOptions, companionFPSName, nil).Label(locales.CompanionMaxFPS())
 				})
 			})
-			a.show(func() bool { return !a.videoAdvanced }, func() {
-				ui.Text(locales.AdvancedVideoHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.Padding(0, 0, 0, 22))
+		})
+	}}
+	clipboardPage := settingsPage{id: "clipboard", glyph: "clipboard", title: locales.Clipboard(), build: func(k *colors) {
+		settingGroup(k, "", func() {
+			a.settingSwitch(k, locales.AcceptClipboard(), "", &a.cfg.AcceptClipboard, nil)
+			a.settingSwitch(k, locales.SendClipboard(), "", &a.cfg.SendClipboard, nil)
+		})
+		settingGroup(k, locales.AppliesNextConnection(), func() {
+			settingRow(k, locales.ClipboardLimit(), "", func() {
+				ui.NumberInput(bind(a, &a.clipKiB), 1, 64*1024, 64).Label(locales.ClipboardLimit())
 			})
 		})
 	}}
-	clipboardPage := settingsPage{"clipboard", "clipboard", locales.Clipboard(), func(k *colors) {
-		settingRow(k, locales.ClipboardLimit(), locales.AppliesNextConnection(), func() {
-			ui.NumberInput(bind(a, &a.clipKiB), 1, 64*1024, 64).Label(locales.ClipboardLimit())
+	inputPage := settingsPage{id: "input", glyph: "keyboard", title: locales.Input(), build: func(k *colors) {
+		settingGroup(k, "", func() {
+			a.settingSwitch(k, locales.ViewOnly(), "", &a.cfg.ViewOnly, nil)
+			settingRow(k, locales.WheelLines(), "", func() {
+				ui.NumberInput(bind(a, &a.wheelLines), 0, 15, 1).Label(locales.WheelLines())
+			})
 		})
-		a.settingSwitch(k, locales.AcceptClipboard(), locales.AppliesImmediately(), &a.cfg.AcceptClipboard, nil)
-		a.settingSwitch(k, locales.SendClipboard(), locales.AppliesImmediately(), &a.cfg.SendClipboard, nil)
-	}}
-	inputPage := settingsPage{"input", "keyboard", locales.Input(), func(k *colors) {
-		a.settingSwitch(k, locales.ViewOnly(), locales.AppliesImmediately(), &a.cfg.ViewOnly, nil)
-		a.settingSwitch(k, locales.EmulateMiddleButton(), locales.AppliesNextConnection(), &a.cfg.EmulateMiddleButton, nil)
-		settingRow(k, locales.WheelLines(), locales.AppliesImmediately(), func() {
-			ui.NumberInput(bind(a, &a.wheelLines), 0, 15, 1).Label(locales.WheelLines())
+		settingGroup(k, locales.AppliesNextConnection(), func() {
+			a.settingSwitch(k, locales.EmulateMiddleButton(), "", &a.cfg.EmulateMiddleButton, nil)
 		})
 	}}
-	connectionPage := settingsPage{"connection", "plug", locales.Connection(), func(k *colors) {
-		settingsSummaryCard("plug", locales.SummaryConnectionTitle(), a.str(func() string {
-			rcText := locales.SummaryReconnectOff()
-			if a.cfg.Reconnect {
-				rcText = locales.SummaryReconnectOn()
-			}
-			secText := locales.SummarySecurityStandard()
-			if a.cfg.SecureOnly {
-				secText = locales.SummarySecurityStrict()
-			}
-			return locales.SummaryConnectionDetail(rcText, secText)
-		}), liveSession())
-		a.settingSwitch(k, locales.Shared(), locales.AppliesNextConnection(), &a.cfg.Shared, nil)
-		a.settingSwitch(k, locales.Reconnect(), locales.AppliesImmediately(), &a.cfg.Reconnect, nil)
-		a.settingSwitch(k, locales.SecureOnly(), locales.AppliesNextConnection(), &a.cfg.SecureOnly, nil)
+	connectionPage := settingsPage{id: "connection", glyph: "plug", title: locales.Connection(), build: func(k *colors) {
+		settingGroup(k, "", func() {
+			a.settingSwitch(k, locales.Reconnect(), "", &a.cfg.Reconnect, nil)
+		})
+		settingGroup(k, locales.AppliesNextConnection(), func() {
+			a.settingSwitch(k, locales.Shared(), "", &a.cfg.Shared, nil)
+			a.settingSwitch(k, locales.SecureOnly(), "", &a.cfg.SecureOnly, nil)
+		})
 	}}
-	credentialsPage := settingsPage{"credentials", "lock", locales.Credentials(), a.credentialsView}
-	windowPage := settingsPage{"window", "app-window", locales.Window(), func(k *colors) {
-		a.settingSwitchOf(k, locales.FullScreen(), a.str(func() string {
-			if a.active != nil && a.active.sess != nil {
-				return locales.AppliesImmediately()
+	credentialsPage := settingsPage{id: "credentials", glyph: "lock", title: locales.Credentials(), build: a.credentialsView}
+	windowPage := settingsPage{id: "window", glyph: "app-window", title: locales.Window(), build: func(k *colors) {
+		settingGroup(k, "", func() {
+			a.settingSwitchOf(k, locales.FullScreen(), a.str(func() string {
+				if a.active != nil && a.active.sess != nil {
+					return ""
+				}
+				return locales.FullScreenHint()
+			}), &a.cfg.FullScreen, nil)
+			if a.displays != nil {
+				if ds := a.displays(); len(ds) > 1 {
+					settingRow(k, locales.FullScreenOn(), locales.FullScreenOnHint(), func() {
+						selectOf(a, &a.cfg.FullScreenDisplay, append([]string{""}, ds...), func(d string) string {
+							if d == "" {
+								return locales.DisplayCurrent()
+							}
+							return d
+						}, nil).Label(locales.FullScreenOn())
+					})
+				}
 			}
-			return locales.FullScreenHint()
-		}), &a.cfg.FullScreen, nil)
-		a.settingSwitch(k, locales.DynamicResolution(), locales.AppliesImmediately(), &a.cfg.DynamicResolution, nil)
-		if a.displays != nil {
-			if ds := a.displays(); len(ds) > 1 {
-				settingRow(k, locales.FullScreenOn(), locales.FullScreenOnHint(), func() {
-					selectOf(a, &a.cfg.FullScreenDisplay, append([]string{""}, ds...), func(d string) string {
-						if d == "" {
-							return locales.DisplayCurrent()
-						}
-						return d
-					}, nil).Label(locales.FullScreenOn())
-				})
-			}
-		}
+			a.settingSwitch(k, locales.DynamicResolution(), "", &a.cfg.DynamicResolution, nil)
+		})
 	}}
-	agentPage := settingsPage{"agent", "bot", locales.AgentMCP(), func(k *colors) {
-		a.settingSwitch(k, locales.AllowMCP(), locales.McpHelp(), &a.cfg.MCPEnabled, a.saveConfig)
+	agentPage := settingsPage{id: "agent", glyph: "bot", title: locales.AgentMCP(), group: 1, build: func(k *colors) {
+		settingGroup(k, "", func() {
+			a.settingSwitch(k, locales.AllowMCP(), locales.McpHelp(), &a.cfg.MCPEnabled, a.saveConfig)
+		})
 	}}
-	aboutPage := settingsPage{"about", "info", locales.About(), a.aboutView}
-	updatesPage := settingsPage{"updates", "sync", locales.Updates(), a.updatesView}
-	tigerPage := settingsPage{"tigervnc", "file-down", locales.TigerVNC(), func(k *colors) {
+	tigerPage := settingsPage{id: "tigervnc", glyph: "file-down", title: locales.TigerVNC(), group: 2, build: func(k *colors) {
 		settingNote(k, locales.TigerHelp())
-		if a.importFile != nil {
-			settingAction(k, "file-down", locales.ImportTiger(), a.on(a.importFile))
+		if a.importFile == nil && a.exportFile == nil {
+			return
 		}
-		if a.exportFile != nil {
-			settingAction(k, "file-up", locales.ExportTiger(), a.on(a.exportFile))
-		}
+		settingGroup(k, "", func() {
+			if a.importFile != nil {
+				settingAction(k, "file-down", locales.ImportTiger(), a.on(a.importFile))
+			}
+			if a.exportFile != nil {
+				settingAction(k, "file-up", locales.ExportTiger(), a.on(a.exportFile))
+			}
+		})
 	}}
+	aboutPage := settingsPage{id: "about", glyph: "info", title: locales.About(), group: 2, build: a.aboutView}
+	updatesPage := settingsPage{id: "updates", glyph: "sync", title: locales.Updates(), group: 2, build: a.updatesView}
 	pages := []settingsPage{interfacePage, videoPage, clipboardPage, inputPage, connectionPage, credentialsPage, windowPage}
 	if a.hd != nil && a.hd.supported {
-		pages = append(pages, settingsPage{"hidden", "eye-off", locales.HiddenDesktop(), a.hiddenDesktopView})
+		pages = append(pages, settingsPage{id: "hidden", glyph: "eye-off", title: locales.HiddenDesktop(), group: 1, build: a.hiddenDesktopView})
 	}
 	if a.mh != nil && a.mh.supported {
-		pages = append(pages, settingsPage{"machost", "screen-share", locales.MacHost(), a.macHostView})
+		pages = append(pages, settingsPage{id: "machost", glyph: "screen-share", title: locales.MacHost(), group: 1, build: a.macHostView})
 	}
 	return append(pages, agentPage, tigerPage, aboutPage, updatesPage)
 }
@@ -764,7 +843,9 @@ func (a *app) settingsPages() []settingsPage {
 // credential store has its password.
 func (a *app) credentialsView(k *colors) {
 	settingNote(k, locales.CredentialsHelp())
-	a.settingSwitch(k, locales.RememberPassword(), locales.RememberPasswordOffHint(), &a.cfg.Remember, a.rememberSwitched)
+	settingGroup(k, "", func() {
+		a.settingSwitch(k, locales.RememberPassword(), locales.RememberPasswordOffHint(), &a.cfg.Remember, a.rememberSwitched)
+	})
 	// The rows are read from the store as the page opens and after an edit.
 	ui.Watch(a.is(func() bool { return a.credRows == nil }), func(none, _ bool) {
 		if none {
@@ -772,22 +853,24 @@ func (a *app) credentialsView(k *colors) {
 			a.bump()
 		}
 	})
-	ui.For(func() []credRow {
-		a.rev.Get()
-		return a.credRows
-	}, func(r credRow) credRow { return r }, func(r credRow) {
-		a.credentialRow(k, r)
-	})
-	a.show(func() bool { return a.credRows != nil && len(a.credRows) == 0 }, func() {
-		card(ui.Row().Style(s.Padding(14)), k).Children(func() {
-			ui.Text(locales.NoSavedComputers()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.Grow(1), s.MinWidth(0), s.TextAlign(s.Center))
+	settingGroup(k, "", func() {
+		ui.For(func() []credRow {
+			a.rev.Get()
+			return a.credRows
+		}, func(r credRow) credRow { return r }, func(r credRow) {
+			a.credentialRow(k, r)
+		})
+		a.show(func() bool { return len(a.credRows) == 0 }, func() {
+			groupRow(ui.Row(), k).Children(func() {
+				ui.Text(locales.NoSavedComputers()).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.Grow(1), s.MinWidth(0), s.TextAlign(s.Center))
+			})
 		})
 	})
 }
 
 // credentialRow is one server on the credentials page.
 func (a *app) credentialRow(k *colors, r credRow) {
-	card(ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Padding(11, 14)), k).Children(func() {
+	groupRow(ui.Row().Style(s.Gap(12), s.Align(s.Center)), k).Children(func() {
 		contentIcon("lock", 16, nil)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Text(r.server).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…")).TooltipTruncated()

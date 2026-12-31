@@ -127,7 +127,7 @@ func TestARDAsksForTheAccountName(t *testing.T) {
 		t.Error("the prompt does not say the account is needed")
 	}
 	a.tt.Type("jdoe") // the account name has the focus
-	if err := a.tt.Click("OK"); err != nil {
+	if err := a.tt.Click("Sign in"); err != nil {
 		t.Fatal(err)
 	}
 	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
@@ -156,7 +156,7 @@ func TestARDRetriesRejectedPassword(t *testing.T) {
 
 	a.until("the prompt after the refusal", func() bool { return a.tab().authOpen })
 	a.tt.Type("secret") // the password has the focus
-	if err := a.tt.Click("OK"); err != nil {
+	if err := a.tt.Click("Sign in"); err != nil {
 		t.Fatal(err)
 	}
 	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
@@ -181,7 +181,7 @@ func TestRetryKeepsTypedAccountOverStored(t *testing.T) {
 	a.until("the prompt after the refusal", func() bool { return tb.authOpen })
 	tb.authUser, tb.authPass = "alice", "typo"
 	a.tt.Frame()
-	a.click("OK")
+	a.click("Sign in")
 	a.until("the refusal", tb.failed)
 
 	// An attempt that fails for another reason in between changes nothing.
@@ -193,7 +193,7 @@ func TestRetryKeepsTypedAccountOverStored(t *testing.T) {
 		t.Fatalf("the prompt has %q, %q", tb.authUser, tb.authMsg)
 	}
 	a.tt.Type("secret")
-	a.click("OK")
+	a.click("Sign in")
 	a.until("the first frame", func() bool { return tb.sess != nil && tb.sess.Screen != nil })
 	if c, _ := a.loadCredential(addr, credAccount); c != (credential{"alice", "secret"}) {
 		t.Errorf("stored %+v", c)

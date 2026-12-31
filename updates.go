@@ -45,40 +45,44 @@ func updateChannelName(c string) string {
 func (a *app) updatesView(k *colors) {
 	h := a.upds
 	if h == nil {
-		settingRow(k, locales.CheckForUpdates(), locales.UpdatesUnavailable(), func() {})
+		settingGroup(k, "", func() {
+			settingRow(k, locales.CheckForUpdates(), locales.UpdatesUnavailable(), func() {})
+		})
 		return
 	}
-	settingRow(k, locales.CheckForUpdates(), locales.UpdateHint(), func() {
-		ui.Button(locales.CheckNow()).OnClick(a.on(h.check))
-	})
-	if h.auto != nil && h.setAuto != nil {
-		if !a.autoUpdateLoaded {
-			a.autoUpdate = h.auto()
-			a.autoUpdateLoaded = true
+	settingGroup(k, "", func() {
+		settingRow(k, locales.CheckForUpdates(), locales.UpdateHint(), func() {
+			ui.Button(locales.CheckNow()).OnClick(a.on(h.check))
+		})
+		if h.auto != nil && h.setAuto != nil {
+			if !a.autoUpdateLoaded {
+				a.autoUpdate = h.auto()
+				a.autoUpdateLoaded = true
+			}
+			a.settingSwitch(k, locales.AutoUpdate(), locales.AutoUpdateHint(), &a.autoUpdate, func() {
+				h.setAuto(a.autoUpdate)
+				a.autoUpdate = h.auto() // the switch's own state is the plugin's
+			})
 		}
-		a.settingSwitch(k, locales.AutoUpdate(), locales.AutoUpdateHint(), &a.autoUpdate, func() {
-			h.setAuto(a.autoUpdate)
-			a.autoUpdate = h.auto() // the switch's own state is the plugin's
-		})
-	}
-	if h.setBeta != nil {
-		a.updChan = a.cfg.EffectiveUpdateChannel(a.version)
-		settingRow(k, locales.UpdateChannel(), locales.UpdateChannelHint(), func() {
-			selectOf(a, &a.updChan, viewer.UpdateChannels, updateChannelName, func() {
-				a.cfg.UpdateChannel = a.updChan
-				a.saveConfig()
-				a.applyUpdateChannel()
-			}).Label(locales.UpdateChannel())
-		})
-	}
-	if h.last != nil {
-		settingRow(k, locales.LastCheckLabel(), "", func() {
-			ui.Text(a.str(func() string {
-				if when := h.last(); !when.IsZero() {
-					return locales.LastChecked(when.Local())
-				}
-				return locales.NeverChecked()
-			})).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.SingleLine(true))
-		})
-	}
+		if h.setBeta != nil {
+			a.updChan = a.cfg.EffectiveUpdateChannel(a.version)
+			settingRow(k, locales.UpdateChannel(), locales.UpdateChannelHint(), func() {
+				selectOf(a, &a.updChan, viewer.UpdateChannels, updateChannelName, func() {
+					a.cfg.UpdateChannel = a.updChan
+					a.saveConfig()
+					a.applyUpdateChannel()
+				}).Label(locales.UpdateChannel())
+			})
+		}
+		if h.last != nil {
+			settingRow(k, locales.LastCheckLabel(), "", func() {
+				ui.Text(a.str(func() string {
+					if when := h.last(); !when.IsZero() {
+						return locales.LastChecked(when.Local())
+					}
+					return locales.NeverChecked()
+				})).Style(s.FontSize(scaled(12.5)), s.TextColor(k.textMuted), s.SingleLine(true))
+			})
+		}
+	})
 }

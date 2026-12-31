@@ -1208,94 +1208,95 @@ func (a *app) macHostView(k *colors) {
 		permChecklist()
 	})
 
-	a.settingSwitch(k, locales.MacHostEnable(), locales.MacHostEnableHint(), &a.cfg.MacHostEnabled, a.toggleMacHost)
-
-	// 6-digit One-Time Pairing Code & lockout recovery card.
-	a.watchPairing()
-	card(ui.Column().Style(s.Gap(10), s.Padding(11, 14)), k).Children(func() {
-		ui.Row().Style(s.Wrap(true), s.GapX(16), s.GapY(8), s.Align(s.Center)).Children(func() {
-			ui.Column().Style(s.Width(0), s.Grow(1), s.MinWidth(labelMinW), s.Gap(2)).Children(func() {
-				ui.Text(locales.MacHostOneTimeCode()).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text))
-				ui.Text(locales.MacHostOneTimeCodeHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.LineHeight(1.3))
-			})
-			ui.Button(locales.MacHostGenerateCode()).
-				Disabled(a.is(func() bool { return !a.mh.running })).
-				OnClick(a.on(a.generateOneTimeCode))
-		})
-		a.show(func() bool { return a.mh.oneTimeCode != "" }, func() {
-			ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Padding(8, 12), s.Radius(10), s.Background(k.hover.Alpha(0.45))).Children(func() {
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-					ui.Text(a.str(func() string { return a.mh.oneTimeCode })).
-						Style(s.FontSize(scaled(22)), s.FontWeight(700), s.TextColor(k.text), s.SingleLine(true))
-					ui.Text(a.str(func() string { return locales.MacHostCodeExpires(a.oneTimeLeft()) })).
-						Style(s.FontSize(scaled(11.5)), s.TextColor(k.textMuted), s.SingleLine(true), s.FontFeatures("tnum"))
-				})
-				ui.Button(locales.Copy()).OnClick(a.on(a.copyMacHostOneTimeCode))
-			})
-		})
-		a.show(func() bool { return a.mh.pairingLockedOut }, func() {
-			calmNoticeCard(
-				toneDanger,
-				"lock",
-				locales.MacHostPairingLockedTitle(),
-				locales.MacHostPairingLockedDetail(),
-				noticeAction{Label: locales.MacHostResetLockout(), Primary: true, OnClick: a.on(a.resetPairingLockout)},
-			)
-		})
+	settingGroup(k, "", func() {
+		a.settingSwitch(k, locales.MacHostEnable(), locales.MacHostEnableHint(), &a.cfg.MacHostEnabled, a.toggleMacHost)
+		a.settingSwitch(k, locales.MacHostLaunchAtLogin(), locales.MacHostLaunchAtLoginHint(), &a.cfg.MacHostLaunchAtLogin, a.toggleMacHostLaunchAtLogin)
 	})
 
-	settingRow(k, locales.MacHostToken(), locales.MacHostTokenHint(), func() {
-		ui.Text(a.str(func() string {
-			tok := a.macHostToken()
-			if tok == "" {
-				return "—"
-			}
-			if a.mh.showToken {
-				return tok
-			}
-			return "••••••••"
-		})).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
-		ui.Button(a.str(func() string {
-			if a.mh.showToken {
-				return locales.Hide()
-			}
-			return locales.Show()
-		})).OnClick(a.on(func() {
-			a.ensureMacHostToken()
-			a.mh.showToken = !a.mh.showToken
-		}))
-		ui.Button(locales.Copy()).OnClick(a.on(a.copyMacHostToken))
-		ui.Button(locales.HiddenDesktopRegenerate()).OnClick(a.on(func() { a.mh.regenAsk = true }))
+	a.watchPairing()
+	settingGroup(k, "", func() {
+		// 6-digit One-Time Pairing Code & lockout recovery card.
+		groupRow(ui.Column().Style(s.Gap(10)), k).Children(func() {
+			ui.Row().Style(s.Wrap(true), s.GapX(16), s.GapY(8), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Width(0), s.Grow(1), s.MinWidth(labelMinW), s.Gap(2)).Children(func() {
+					ui.Text(locales.MacHostOneTimeCode()).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text))
+					ui.Text(locales.MacHostOneTimeCodeHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.LineHeight(1.3))
+				})
+				ui.Button(locales.MacHostGenerateCode()).
+					Disabled(a.is(func() bool { return !a.mh.running })).
+					OnClick(a.on(a.generateOneTimeCode))
+			})
+			a.show(func() bool { return a.mh.oneTimeCode != "" }, func() {
+				ui.Row().Style(s.Gap(12), s.Align(s.Center), s.Padding(8, 12), s.Radius(radiusControl), s.Background(k.hover.Alpha(0.45))).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						ui.Text(a.str(func() string { return a.mh.oneTimeCode })).
+							Style(s.FontSize(scaled(22)), s.FontWeight(700), s.TextColor(k.text), s.SingleLine(true))
+						ui.Text(a.str(func() string { return locales.MacHostCodeExpires(a.oneTimeLeft()) })).
+							Style(s.FontSize(scaled(11.5)), s.TextColor(k.textMuted), s.SingleLine(true), s.FontFeatures("tnum"))
+					})
+					ui.Button(locales.Copy()).OnClick(a.on(a.copyMacHostOneTimeCode))
+				})
+			})
+			a.show(func() bool { return a.mh.pairingLockedOut }, func() {
+				calmNoticeCard(
+					toneDanger,
+					"lock",
+					locales.MacHostPairingLockedTitle(),
+					locales.MacHostPairingLockedDetail(),
+					noticeAction{Label: locales.MacHostResetLockout(), Primary: true, OnClick: a.on(a.resetPairingLockout)},
+				)
+			})
+		})
+
+		settingRow(k, locales.MacHostToken(), locales.MacHostTokenHint(), func() {
+			ui.Text(a.str(func() string {
+				tok := a.macHostToken()
+				if tok == "" {
+					return "—"
+				}
+				if a.mh.showToken {
+					return tok
+				}
+				return "••••••••"
+			})).Style(s.FontSize(scaled(13)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true))
+			ui.Button(a.str(func() string {
+				if a.mh.showToken {
+					return locales.Hide()
+				}
+				return locales.Show()
+			})).OnClick(a.on(func() {
+				a.ensureMacHostToken()
+				a.mh.showToken = !a.mh.showToken
+			}))
+			ui.Button(locales.Copy()).OnClick(a.on(a.copyMacHostToken))
+			ui.Button(locales.HiddenDesktopRegenerate()).OnClick(a.on(func() { a.mh.regenAsk = true }))
+		})
 	})
 	ui.AlertDialog(a.dialogOpen(&a.mh.regenAsk, nil), locales.MacHostRegenerateTitle(),
 		a.str(func() string { return locales.MacHostRegenerateMessage(yesNo(a.mh.running || a.mh.starting)) }),
 		ui.AlertButton{Label: locales.Cancel()},
 		ui.AlertButton{Label: locales.HiddenDesktopRegenerate(), Destructive: true, OnClick: a.on(a.regenerateMacHostToken)})
 
-	a.settingSwitch(k, locales.MacHostLaunchAtLogin(), locales.MacHostLaunchAtLoginHint(), &a.cfg.MacHostLaunchAtLogin, a.toggleMacHostLaunchAtLogin)
-	a.settingSwitch(k, locales.MacHostCurtain(), nextStart(locales.MacHostCurtainHint()), &a.mh.curtain, func() {
-		v := a.mh.curtain
-		a.cfg.MacHostCurtain = &v
-		a.saveConfig()
+	settingGroup(k, locales.AppliesNextStart(), func() {
+		a.settingSwitch(k, locales.MacHostCurtain(), locales.MacHostCurtainHint(), &a.mh.curtain, func() {
+			v := a.mh.curtain
+			a.cfg.MacHostCurtain = &v
+			a.saveConfig()
+		})
+		a.settingSwitch(k, locales.MacHostLockOnDisconnect(), locales.MacHostLockOnDisconnectHint(), &a.cfg.MacHostLockOnDisconnect, a.saveConfig)
+		a.settingSwitch(k, locales.MacHostAdaptiveFPS(), locales.MacHostAdaptiveFPSHint(), &a.mh.adaptiveFPS, func() {
+			v := a.mh.adaptiveFPS
+			a.cfg.MacHostAdaptiveFPS = &v
+			a.saveConfig()
+		})
+		settingRow(k, locales.MacHostCodec(), "", func() {
+			selectOf(a, &a.cfg.MacHostCodec, macHostCodecs, macHostCodecName, a.saveConfig).Label(locales.MacHostCodec())
+		})
+		settingRow(k, locales.MacHostFPS(), "", func() {
+			selectOf(a, &a.cfg.MacHostFPS, macHostFPSs, companionFPSName, a.saveConfig).Label(locales.MacHostFPS())
+		})
+		a.settingSwitch(k, locales.MacHostVirtualDisplay(), locales.MacHostVirtualDisplayHint(), &a.cfg.MacHostVirtualDisplay, a.saveConfig)
+		a.settingSwitch(k, locales.MacHostAudio(), locales.MacHostAudioHint(), &a.cfg.MacHostAudio, a.saveConfig)
+		a.portRow(k, locales.MacHostPort(), locales.MacHostPortHint(), &a.mh.portIn)
 	})
-	a.settingSwitch(k, locales.MacHostLockOnDisconnect(), nextStart(locales.MacHostLockOnDisconnectHint()), &a.cfg.MacHostLockOnDisconnect, a.saveConfig)
-	a.settingSwitch(k, locales.MacHostAdaptiveFPS(), nextStart(locales.MacHostAdaptiveFPSHint()), &a.mh.adaptiveFPS, func() {
-		v := a.mh.adaptiveFPS
-		a.cfg.MacHostAdaptiveFPS = &v
-		a.saveConfig()
-	})
-
-	settingRow(k, locales.MacHostCodec(), locales.AppliesNextStart(), func() {
-		selectOf(a, &a.cfg.MacHostCodec, macHostCodecs, macHostCodecName, a.saveConfig).Label(locales.MacHostCodec())
-	})
-
-	settingRow(k, locales.MacHostFPS(), locales.AppliesNextStart(), func() {
-		selectOf(a, &a.cfg.MacHostFPS, macHostFPSs, companionFPSName, a.saveConfig).Label(locales.MacHostFPS())
-	})
-
-	a.settingSwitch(k, locales.MacHostVirtualDisplay(), nextStart(locales.MacHostVirtualDisplayHint()), &a.cfg.MacHostVirtualDisplay, a.saveConfig)
-
-	a.settingSwitch(k, locales.MacHostAudio(), nextStart(locales.MacHostAudioHint()), &a.cfg.MacHostAudio, a.saveConfig)
-
-	a.portRow(k, locales.MacHostPort(), nextStart(locales.MacHostPortHint()), &a.mh.portIn)
 }

@@ -330,7 +330,7 @@ func TestPasswordPromptAndLog(t *testing.T) {
 	}
 	a.until("the password prompt", func() bool { return a.tab().authOpen })
 	a.tt.Type("secret") // the password input has the focus
-	if err := a.tt.Click("OK"); err != nil {
+	if err := a.tt.Click("Sign in"); err != nil {
 		t.Fatal(err)
 	}
 	a.until("the first frame", func() bool { return a.tab().sess != nil && a.tab().sess.Screen != nil })
@@ -796,7 +796,7 @@ func TestTitleFollowsARDEncryption(t *testing.T) {
 	a.add(server)
 	a.until("the password prompt", func() bool { return a.tab().authOpen })
 	a.tt.Type("secret")
-	if err := a.tt.Click("OK"); err != nil {
+	if err := a.tt.Click("Sign in"); err != nil {
 		t.Fatal(err)
 	}
 	// The desktop name, which also sets the title, comes before the update.

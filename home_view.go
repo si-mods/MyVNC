@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"image"
 	"net/netip"
 	"slices"
@@ -160,14 +161,14 @@ func (a *app) homeView() {
 // cardButton is a clickable card of the home grid, which rises under the
 // pointer.
 func cardButton[V ui.StringValue](k *colors, label V) ui.Element {
-	return hoverCard(ui.ButtonBase().Label(label).Style(s.Padding(10), s.Justify(s.Start), s.Align(s.Stretch)), k).Style(gridCard)
+	return hoverCard(ui.ButtonBase().Label(label).Style(s.Padding(8), s.Justify(s.Start), s.Align(s.Stretch)), k).Style(gridCard)
 }
 
 // gridCard has the cards of the home grid glide to their places as one
 // comes or goes, which fades.
 var gridCard = s.Of(
 	ui.Animate(&ui.Transition{Colors: true, Shadow: true, Opacity: true, Pose: true, Position: true,
-		Animation: ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}, ExitDuration: 140 * time.Millisecond}),
+		Animation: ui.Animation{Duration: smallIn, Ease: easeEnter}, ExitDuration: smallOut, ExitEase: easeLeave}),
 	s.Enter(s.Opacity(0), s.Scale(0.96)),
 	s.Exit(s.Opacity(0), s.Scale(0.96)),
 )
@@ -178,16 +179,15 @@ const thumbH = 132
 // cardInfo is what a computer's card shows.
 type cardInfo struct {
 	server, name, title string
+	address             string // server without its protocol, which the badge says
 	last, lastTip       string // when it last connected, and that in words
 	thumb               *ui.Bitmap
 }
 
 func (a *app) cardInfo(server string) cardInfo {
 	info := a.cfg.Computers[server]
-	ci := cardInfo{server: server, name: info.DisplayName(), title: server, thumb: a.thumbnail(server)}
-	if ci.name != "" {
-		ci.title = ci.name
-	}
+	ci := cardInfo{server: server, name: info.DisplayName(), address: withoutScheme(server), thumb: a.thumbnail(server)}
+	ci.title = cmp.Or(ci.name, ci.address)
 	switch {
 	case !info.Last.IsZero():
 		ci.last, ci.lastTip = locales.LastConnectedAt(info.Last.Local()), locales.LastConnected(info.Last.Local())
@@ -235,7 +235,9 @@ func (a *app) computerCard(k *colors, server string) {
 		m.Separator()
 		m.Item(locales.RemoveComputer()).Danger().OnClick(a.on(func() { a.removeServerWithUndo(server) }))
 	}
-	el := cardButton(k, title)
+	// Its name for screen readers has the protocol, as two may differ in
+	// that alone.
+	el := cardButton(k, func() string { return cmp.Or(info().name, server) })
 	a.cardEls[server] = el
 	ui.OnCleanup(func() {
 		if a.cardEls[server] == el {
@@ -244,7 +246,7 @@ func (a *app) computerCard(k *colors, server string) {
 	})
 	el.Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(10)).Children(func() {
-			pic := ui.Box().Style(s.Height(thumbH), s.Radius(8), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center), s.Background(k.hover))
+			pic := ui.Box().Style(s.Height(thumbH), s.Radius(radiusControl), s.Overflow(s.Clip), s.Align(s.Center), s.Justify(s.Center), s.Background(k.hover))
 			pic.Children(func() {
 				type picture struct {
 					thumb *ui.Bitmap
@@ -258,15 +260,15 @@ func (a *app) computerCard(k *colors, server string) {
 					}
 				})
 			})
-			ui.Column().Style(s.Gap(3), s.Padding(0, 4, 2, 4), s.MinWidth(0)).Children(func() {
+			ui.Column().Style(s.Gap(3), s.Padding(0, 6, 4, 6), s.MinWidth(0)).Children(func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 					ui.Text(title).Style(s.FontSize(scaled(13.5)), s.FontWeight(600), s.TextColor(k.text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0)).TooltipTruncated()
 					more := iconButton(k, "more-horizontal", locales.MoreActions(), 24, 14).
-						Label(func() string { return locales.MoreActionsFor(title()) }).Tooltip(locales.MoreActions())
+						Label(func() string { return locales.MoreActionsFor(cmp.Or(info().name, server)) }).Tooltip(locales.MoreActions())
 					more.PopoverMenuButton(cardMenu, ui.PopoverMenuButtonOptions{Placement: ui.Placement{Align: s.End}})
 				})
-				ui.Show(func() bool { return title() != server }, func() {
-					ui.Text(server).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.SingleLine(true), s.Ellipsis("…")).TooltipTruncated()
+				ui.Show(func() bool { return title() != info().address }, func() {
+					ui.Text(func() string { return info().address }).Style(s.FontSize(scaled(12)), s.TextColor(k.textMuted), s.SingleLine(true), s.Ellipsis("…")).TooltipTruncated()
 				})
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Padding(2, 0, 0, 0), s.MinWidth(0)).Children(func() {
 					pillBadge("", protoLabel, protoTone)

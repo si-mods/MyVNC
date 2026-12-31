@@ -6,7 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,10 +16,13 @@ import (
 )
 
 func TestAppTheme(t *testing.T) {
-	wantFont := themeFont(runtime.GOOS)
+	const wantFont = fontFamily
+	if appFont() != wantFont || !slices.ContainsFunc(ui.FontFamilies(), func(f ui.FontFamily) bool { return f.Registered && f.Name == wantFont }) {
+		t.Errorf("%q is not registered", wantFont)
+	}
 	dark := themeFor(true, 1)
 	if !dark.Dark || dark.Background != darkColors.surface || dark.Text != darkColors.text ||
-		dark.Accent != style.Hex("#6cb2ff") || dark.Radius != 9 || dark.Spacing != 4 ||
+		dark.Accent != style.Hex("#6cb2ff") || dark.Radius != radiusControl || dark.Spacing != 4 ||
 		dark.Font != wantFont || dark.FontSize != 14 ||
 		dark.FocusRingWidth != 2 || dark.FocusRingOffset != 1 {
 		t.Errorf("dark theme %+v", dark)
@@ -35,14 +38,6 @@ func TestAppTheme(t *testing.T) {
 	}
 	if themeFor(false, 0).FontSize != 14 {
 		t.Error("no text scale is not 1")
-	}
-	if got := themeFont("windows"); got != "Segoe UI Variable Text" {
-		t.Errorf("windows font = %q, want Segoe UI Variable Text", got)
-	}
-	for _, goos := range []string{"darwin", "linux"} {
-		if got := themeFont(goos); got != "" {
-			t.Errorf("%s font = %q, want empty system default", goos, got)
-		}
 	}
 }
 

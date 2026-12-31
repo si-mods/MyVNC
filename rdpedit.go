@@ -290,7 +290,10 @@ func (a *app) editView(k *colors) {
 					return fmt.Sprintf("%d%%", v)
 				}, nil).Style(s.Width(s.Fill))
 			})
-			a.settingSwitch(k, locales.LocalScale(), locales.LocalScaleHint(), &a.editForm.local, nil)
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				a.switchRow(k, locales.LocalScale(), &a.editForm.local, nil)
+				ui.Text(locales.LocalScaleHint()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.Padding(0, 2))
+			})
 		})
 	}, func() {
 		ui.Text(locales.AppliesNextConnection()).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint))

@@ -33,12 +33,13 @@ const (
 // platforms are those MyVNC is released for.
 var platforms = [][2]string{{"windows", "amd64"}, {"darwin", "arm64"}}
 
-// ported are the projects whose code is part of MyVNC's own sources, with
-// their notices in LICENSES. TigerVNC's own notices are in the sources.
+// ported are the projects whose code or fonts are part of MyVNC's own
+// sources, with their notices in LICENSES. TigerVNC's own notices are in the sources.
 var ported = []struct{ name, file string }{
 	{"remotex (https://github.com/aleonnet/remotex): parts of the ARD High Performance code", "remotex-MIT.txt"},
 	{"rootshell-vnc (https://github.com/kitknox/rootshell-vnc): Apple's login, clipboard and curtain messages", "rootshell-vnc-MIT.txt"},
 	{"X11 keysym definitions (keysymdef.h, by way of TigerVNC)", "x11-keysyms.txt"},
+	{"Noob Sans (https://github.com/LVtomatoJ/noob): the font, from Allo and LXGW 975 Yuan", "NoobSans-OFL.txt"},
 	{"xf86-input-evdev middle button emulation (by way of TigerVNC)", "xf86-input-evdev.txt"},
 }
 

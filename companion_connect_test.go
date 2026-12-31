@@ -208,7 +208,7 @@ func TestVNCConnectsDirectlyWithoutPreConnectCompanionProbe(t *testing.T) {
 
 			a.tt.Frame()
 			a.tt.Type("secret")
-			if err := a.tt.Click("OK"); err != nil {
+			if err := a.tt.Click("Sign in"); err != nil {
 				t.Fatal(err)
 			}
 			a.until("VNC first frame", func() bool { return tb.sess != nil && tb.sess.Screen != nil })
@@ -258,7 +258,7 @@ func TestCompanionDirectSchemeAndTouchForwarding(t *testing.T) {
 		t.Error("mdp:// token prompt should not request username")
 	}
 	a.typeInto("Pairing code", "direct-tok")
-	if err := a.tt.Click("OK"); err != nil {
+	if err := a.tt.Click("Pair"); err != nil {
 		t.Fatal(err)
 	}
 	a.until("cert prompt", func() bool { return tb.certOpen })
@@ -361,7 +361,7 @@ func TestCompanionCredentialIsolationAndUsernamePreserved(t *testing.T) {
 	a.until("companion token prompt", func() bool { return tb.authOpen })
 	a.tt.Frame()
 	a.typeInto("Pairing code", "comp-tok")
-	if err := a.tt.Click("OK"); err != nil {
+	if err := a.tt.Click("Pair"); err != nil {
 		t.Fatal(err)
 	}
 	a.until("companion connected", func() bool { return tb.sess != nil && tb.sess.IsCompanion() })
@@ -1054,7 +1054,7 @@ func TestARDDoesNotPromptCompanionPairing(t *testing.T) {
 			a.tt.Frame()
 			a.typeInto("Username", "alice")
 			a.typeInto("Password", "secret")
-			if err := a.tt.Click("OK"); err != nil {
+			if err := a.tt.Click("Sign in"); err != nil {
 				t.Fatal(err)
 			}
 			a.until("ARD session connected", func() bool { return tb.sess != nil && tb.name == "Mac" })

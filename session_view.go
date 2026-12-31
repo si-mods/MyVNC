@@ -500,7 +500,7 @@ func (a *app) fullscreenPill(k *colors, t *tab) {
 		color, _, _ := t.levelOf(k)
 		return color
 	}
-	fade := ui.Animate(&ui.Transition{Colors: true, Opacity: true, Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}})
+	fade := ui.Animate(&ui.Transition{Colors: true, Opacity: true, Animation: ui.Animation{Duration: hoverTime, Ease: ui.EaseOut}})
 	var pill ui.Element
 	pill = ui.Row().Label(locales.SessionMenu()).Style(s.Position(s.Absolute), s.Top(0), s.Left(a.num(left)), s.Width(pillW), s.Height(pillH),
 		s.Radius(0, 0, 10, 10), s.Align(s.Center), s.Justify(s.Center), s.Gap(7), s.Cursor(s.CursorPointer),
@@ -597,7 +597,7 @@ func (a *app) panelPopover(k *colors, anchor ui.Element, t *tab) {
 			}
 			return max(size.Get().Height-margin, 180)
 		}
-		panelLook(panel, k).Style(overlayMotion, s.Width(func() float32 { return min(width(), size.Get().Width-16) }), s.Padding(6), s.Overflow(s.Clip))
+		panelLook(panel, k).Style(popoverMotion, s.Width(func() float32 { return min(width(), size.Get().Width-16) }), s.Padding(4), s.Overflow(s.Clip))
 		ui.Column().Style(s.MaxHeight(maxH), s.Width(s.Percent(100))).Children(func() {
 			scroll := ui.NewScrollState()
 			fadeMore(ui.ScrollView().TrackScroll(scroll).Style(s.MinHeight(0)).Children(func() {
@@ -716,7 +716,7 @@ func (a *app) panel(k *colors, t *tab) {
 			return a.sessionSummaryDetail(t, level)
 		}), func() s.Color { color, _ := level(); return color }).
 			// The panel is a card already.
-			Style(s.BorderWidth(0), s.Shadow(s.BoxShadow{}), s.Radius(9), s.Background(k.hover))
+			Style(s.BorderWidth(0), s.Shadow(s.BoxShadow{}), s.Radius(radiusControl), s.Background(k.hover))
 		a.show(live(func() bool { return t.sess.HighPerformance() || t.sess.IsCompanion() }), func() {
 			ui.Text(a.str(func() string {
 				if t.sess == nil {
@@ -874,7 +874,7 @@ func (a *app) panelTabs(k *colors) {
 		}, func(t *tab) int { return t.id }, func(t *tab) {
 			active := func() bool { return t == a.active }
 			name := a.str(t.sessionName)
-			row := ui.Row().Style(s.Padding(3, 4, 3, 10), s.Gap(9), s.Align(s.Center), s.Radius(9), s.Cursor(s.CursorPointer),
+			row := ui.Row().Style(s.Padding(3, 4, 3, 10), s.Gap(9), s.Align(s.Center), s.Radius(radiusControl), s.Cursor(s.CursorPointer),
 				s.Hover(s.Background(k.hover)), s.FocusVisible(s.Background(k.hover)),
 				a.when(active, s.Background(k.tabActive), s.Hover(s.Background(k.tabActive)), s.FocusVisible(s.Background(k.tabActive)))).
 				Role(ui.RoleTab).AccessSelected(a.is(active)).Checked(a.is(active)).Focusable().Label(name).Description(a.str(t.stateText))
@@ -1089,13 +1089,13 @@ func (a *app) transferChip(t *tab, j *viewer.Transfer) {
 	})
 	var chip ui.Element
 	chip = ui.ButtonBase().Label(locales.Transfers()).Style(s.Position(s.Absolute), s.Bottom(16), s.Right(16),
-		s.MinWidth(210), s.MaxWidth(300), s.Padding(8, 12), s.Radius(12), s.Cursor(s.CursorPointer),
+		s.MinWidth(210), s.MaxWidth(300), s.Padding(8, 12), s.Radius(radiusFloat), s.Cursor(s.CursorPointer),
 		s.Background(hudFace), s.BorderWidth(1), s.BorderColor(hudBorder),
 		s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.34)}),
 		s.Hover(s.Background(s.RGBA(30, 30, 36, 0.92)), s.BorderColor(s.RGBA(255, 255, 255, 0.20)), s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.44)})),
 		s.FocusVisible(s.Background(s.RGBA(30, 30, 36, 0.92)), s.BorderColor(s.RGBA(255, 255, 255, 0.20)), s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.44)})),
 		s.Pressed(s.Background(s.RGBA(34, 34, 40, 0.94)), s.BorderColor(s.RGBA(255, 255, 255, 0.22)), s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Color: s.RGBA(0, 0, 0, 0.24)})),
-		colorsTo(140, true)).
+		shadowsAnim()).
 		Ref(&chip)
 	moved := func() { c.Post(a.bump) } // the toasts stay above it
 	ui.OnCleanup(moved)
@@ -1458,7 +1458,7 @@ func (a *app) statsView(t *tab) {
 	a.statsTicker(t)
 	k := colorsOf()
 	hud := ui.Column().Style(s.Position(s.Absolute), s.Top(a.num(func() float32 { return a.statsTopOffset(t) })), s.Left(10), s.MaxWidth(440),
-		s.Padding(8, 11), s.Radius(11), s.Gap(5),
+		s.Padding(8, 12), s.Radius(radiusFloat), s.Gap(5),
 		s.Background(hudFace), s.BorderWidth(1), s.BorderColor(hudBorder),
 		s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.30)})).
 		PassThrough(true).IgnoreInput(true)

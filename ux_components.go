@@ -28,12 +28,6 @@ type noticeAction struct {
 // tnum gives figures one width, so that a number that changes moves nothing.
 var tnum = s.FontFeatures("tnum")
 
-// colorsTo animates an element's colors, and its shadows with shadows,
-// over d milliseconds.
-func colorsTo(d time.Duration, shadows bool) s.Attr {
-	return ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: d * time.Millisecond, Ease: ui.EaseOut}, Colors: true, Shadow: shadows})
-}
-
 // unset tells whether v is a plain empty string, which a component leaves
 // out; a function or a signal of one it shows.
 func unset[V ui.StringValue](v V) bool {
@@ -61,9 +55,9 @@ func settingsSummaryCard[T, D ui.StringValue](iconName string, title T, detail D
 // draws it and the dot in the color of dot, nil for no dot.
 func summaryCard[T, D ui.StringValue](medal func(), title T, detail D, dot func() s.Color) ui.Element {
 	k := colorsOf()
-	el := card(ui.Row().Style(s.Gap(12), s.Padding(12, 14), s.Align(s.Center)), k).Style(colorsTo(160, true))
+	el := card(ui.Row().Style(s.Gap(12), s.Padding(12, 14), s.Align(s.Center)), k).Style(shadowsAnim())
 	el.Children(func() {
-		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(10), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		ui.Box().Style(s.Width(34), s.Height(34), s.Radius(radiusControl), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			s.Background(k.hover), s.BorderWidth(1), s.BorderColor(k.panelBorder)).
 			Children(medal)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -90,7 +84,7 @@ func emptyStateCard[T ui.StringValue](iconName string, title T, subtitle, action
 	k := colorsOf()
 	accent := toneOf(toneAccent)
 	el := card(ui.Column().Style(s.MaxWidth(420), s.Width(s.Percent(100)), s.AlignSelf(s.Center), s.Padding(36, 28), s.Gap(12), s.Align(s.Center)), k).
-		Style(colorsTo(180, true))
+		Style(shadowsAnim())
 	el.Children(func() {
 		if iconName != "" {
 			ui.Box().Style(s.Width(52), s.Height(52), s.Radius(16), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
@@ -143,7 +137,7 @@ func stepProgress(steps []string, active func() int) ui.Element {
 					s.Background(k.hover), s.BorderWidth(1), s.BorderColor(k.panelBorder),
 					s.When(func() bool { return state() == stepDone }, s.Background(good.bg), s.BorderColor(good.border)),
 					s.When(func() bool { return state() == stepActive }, s.Background(accent.bg), s.BorderColor(k.accent), s.BorderWidth(1.5)),
-					colorsTo(160, false)).
+					colorsAnim()).
 					Children(func() {
 						ui.Show(func() bool { return state() == stepDone }, func() {
 							ui.Icon(icon("check")).Style(s.Width(12), s.Height(12), s.TextColor(good.fg))
@@ -158,7 +152,7 @@ func stepProgress(steps []string, active func() int) ui.Element {
 			})
 			if i < len(steps)-1 {
 				ui.Box().Style(s.Height(1.5), s.Grow(1), s.MinWidth(18), s.MaxWidth(48), s.Radius(1), s.Margin(0, 2, 18, 2), s.Background(k.tabSep),
-					s.When(func() bool { return i < active() }, s.Background(k.ok.Alpha(0.55))), colorsTo(180, false))
+					s.When(func() bool { return i < active() }, s.Background(k.ok.Alpha(0.55))), colorsAnim())
 			}
 		}
 	})
@@ -185,11 +179,11 @@ func calmNoticeCard[T, D ui.StringValue](tone badgeTone, iconName string, title 
 	c := ui.Current()
 	k := colorsOf()
 	t := toneOf(tone)
-	el := ui.Column().Style(s.Radius(cardR), s.Background(noticeSurfaces[tone]), s.BorderWidth(1), s.BorderColor(t.border),
-		s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Spread: -2, Color: k.shadow}), s.Padding(14, 16), s.Gap(10), colorsTo(160, true))
+	el := ui.Column().Style(s.Radius(radiusCard), s.Background(noticeSurfaces[tone]), s.BorderWidth(1), s.BorderColor(t.border),
+		s.Shadow(s.BoxShadow{Y: 2, Blur: 10, Spread: -2, Color: k.shadow}), s.Padding(14, 16), s.Gap(10), shadowsAnim())
 	el.Children(func() {
 		ui.Row().Style(s.Gap(10), s.Align(s.Start)).Children(func() {
-			ui.Box().Style(s.Width(28), s.Height(28), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			ui.Box().Style(s.Width(28), s.Height(28), s.Radius(radiusControl), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 				s.Background(t.bg), s.BorderWidth(1), s.BorderColor(t.border)).
 				Children(func() {
 					if iconName != "" {
@@ -257,7 +251,7 @@ func compactProgressBar(progress func() float32, tone badgeTone) ui.Element {
 // progressBar is a rounded bar of the colors track and fill, fill followed
 // as it changes.
 func progressBar(progress func() float32, back s.Color, fill func() s.Color) ui.Element {
-	track := ui.Box().Style(s.Height(5), s.Width(s.Percent(100)), s.Radius(999), s.Overflow(s.Clip), s.Background(back), colorsTo(150, false))
+	track := ui.Box().Style(s.Height(5), s.Width(s.Percent(100)), s.Radius(999), s.Overflow(s.Clip), s.Background(back), colorsAnim())
 	track.Children(func() {
 		ui.Box().Style(s.Height(5), s.Radius(999), s.Background(fill),
 			s.Width(func() s.Length {
