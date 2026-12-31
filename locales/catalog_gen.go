@@ -2559,30 +2559,6 @@ func (msgs Messages) IconForest() string {
 	return Catalog.Format(msgs.locale, "iconForest", nil)
 }
 
-// IconNight says "Night"
-// in the language the app shows.
-func IconNight() string {
-	return Catalog.Say("iconNight", nil)
-}
-
-// IconNight says "Night"
-// in the language of msgs.
-func (msgs Messages) IconNight() string {
-	return Catalog.Format(msgs.locale, "iconNight", nil)
-}
-
-// IconInk says "Black and white"
-// in the language the app shows.
-func IconInk() string {
-	return Catalog.Say("iconInk", nil)
-}
-
-// IconInk says "Black and white"
-// in the language of msgs.
-func (msgs Messages) IconInk() string {
-	return Catalog.Format(msgs.locale, "iconInk", nil)
-}
-
 // ThemeSystem says "System"
 // in the language the app shows.
 func ThemeSystem() string {
