@@ -29,7 +29,7 @@ func iconBitmap(id string) *ui.Bitmap {
 // appMark is the app's icon in the title bar.
 func (a *app) appMark() {
 	keyed(a, func() string { return a.cfg.AppIcon }, func(id string) {
-		ui.Image(iconBitmap(id)).Style(s.Width(20), s.Height(20), s.NoShrink(true))
+		ui.Image(iconBitmap(id)).Style(s.Width(28), s.Height(28), s.NoShrink(true))
 	})
 }
 
