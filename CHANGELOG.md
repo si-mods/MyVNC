@@ -3,6 +3,11 @@
 Each release needs its own `## <version>` section below: `mygo build` takes the update notes
 from it and fails when the file exists but has no section for the version in `mygo.json`.
 
+## 1.1.1
+
+- The app icon is now violet, pink and yellow, on shortcuts, in the installer and in Finder too. A new installation also starts with the window background that goes with it.
+- If MyVNC still shows the pink icon in its window after the update, choose Berry under Settings → Interface → App icon. Pink is still there, as Candy.
+
 ## 1.1.0
 
 This release is called Gummy, after its new icon.
