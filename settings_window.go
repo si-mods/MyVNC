@@ -53,6 +53,7 @@ func (a *app) wireSettings(main *mygo.Window) {
 			Content:              ui.View(a.settingsWindow),
 		})
 		a.settingsWin = win
+		a.showAppIcon()
 		win.OnFocus(func() { a.inSettings = true })
 		win.OnClosed(func() {
 			a.settingsWin = nil

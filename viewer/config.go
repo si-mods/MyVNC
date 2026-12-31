@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/si-mods/MyVNC/companion"
+	"github.com/si-mods/MyVNC/internal/appicon"
 	"github.com/si-mods/MyVNC/internal/mf"
 	"github.com/si-mods/MyVNC/rfb"
 	"github.com/si-mods/MyVNC/rfb/ard/media"
@@ -108,6 +109,7 @@ type Config struct {
 	SendClipboard       bool   // give the server the local clipboard
 	Language            string // of the UI, as "zh-Hans"; "" follows the system
 	Theme               string // "", "light" or "dark"; "" follows the system
+	AppIcon             string // the colors of the app's icon, one of appicon.Palettes
 	WheelLines          int    // lines one wheel notch scrolls, 0 follows the system
 	// MCPEnabled lets "MyVNC --mcp" serve agents; off unless set.
 	MCPEnabled bool
@@ -353,7 +355,7 @@ func DefaultConfig() Config {
 	return Config{Encoding: "Auto", Quality: 8, Compress: 2, Scaling: "Fit", Zoom: 100,
 		DynamicResolution: true, HighPerformance: true, VideoDecoding: "Auto",
 		CompanionMode: "auto", CompanionPort: companion.DefaultPort, CompanionFPS: 120,
-		Reconnect: true, ClipboardKiB: 256, PillPos: 0.5, AcceptClipboard: true, SendClipboard: true,
+		AppIcon: appicon.Default, Reconnect: true, ClipboardKiB: 256, PillPos: 0.5, AcceptClipboard: true, SendClipboard: true,
 		HiddenDesktopApp: "ego", HiddenDesktopResolution: "1920x1080", HiddenDesktopPort: DefaultHiddenDesktopPort,
 		MacHostPort: companion.DefaultPort, MacHostCodec: "hevc", MacHostFPS: 60,
 		MacHostVirtualDisplay: true, MacHostAudio: true}
@@ -393,6 +395,7 @@ func LoadConfig(path string) (Config, error) {
 	if c.Theme != "" && c.Theme != "light" && c.Theme != "dark" {
 		c.Theme = ""
 	}
+	c.AppIcon = appicon.ByID(c.AppIcon).ID
 	if !slices.Contains(Scalings, c.Scaling) {
 		c.Scaling = "Fit"
 	}

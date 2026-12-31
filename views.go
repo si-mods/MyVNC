@@ -4,9 +4,6 @@
 package main
 
 import (
-	"bytes"
-	_ "embed"
-	"image/png"
 	"slices"
 	"time"
 
@@ -382,29 +379,10 @@ func (a *app) pageOf(win *mygo.Window, k *colors, bar, body func()) {
 	})
 }
 
-//go:embed resources/icon.png
-var appIconPNG []byte
-
-var appIconBitmap *ui.Bitmap
-
-// appIcon is the app's icon, for the title bar.
-func appIcon() *ui.Bitmap {
-	if appIconBitmap == nil {
-		img, err := png.Decode(bytes.NewReader(appIconPNG))
-		if err != nil {
-			return nil
-		}
-		appIconBitmap = ui.NewBitmap(img)
-	}
-	return appIconBitmap
-}
-
 // appTitle is the title bar's left: the app's icon, name and version.
 func (a *app) appTitle(k *colors) {
 	ui.Row().Style(s.Gap(9), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-		if b := appIcon(); b != nil {
-			ui.Image(b).Style(s.Width(22), s.Height(22))
-		}
+		a.appMark()
 		ui.Text(appName).Style(s.FontSize(scaled(14)), s.FontWeight(700), s.TextColor(k.text.Alpha(0.85)), s.SingleLine(true))
 		a.show(func() bool { return a.version != "" }, func() {
 			ui.Text(a.str(func() string { return "v" + a.version })).Style(s.FontSize(scaled(12)), s.TextColor(k.textFaint), s.SingleLine(true))
@@ -418,11 +396,7 @@ func (a *app) appTitle(k *colors) {
 // beside places the tooltips beside the tabs, as over a Remote Desktop
 // control.
 func (a *app) tabsBar(k *colors, beside bool) {
-	if b := appIcon(); b != nil {
-		ui.Show(barWide(), func() {
-			ui.Image(b).Style(s.Width(22), s.Height(22), s.NoShrink(true))
-		})
-	}
+	ui.Show(barWide(), a.appMark)
 	// Pressing a tab leaves the focus with the remote screen, for typing.
 	strip := ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(tabGap), s.Align(s.Center)).
 		Role(ui.RoleTabList).FocusGroup(ui.Horizontal).KeepFocus()

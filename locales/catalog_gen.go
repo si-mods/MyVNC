@@ -2451,6 +2451,138 @@ func (msgs Messages) Appearance() string {
 	return Catalog.Format(msgs.locale, "appearance", nil)
 }
 
+// AppIcon says "App icon"
+// in the language the app shows.
+func AppIcon() string {
+	return Catalog.Say("appIcon", nil)
+}
+
+// AppIcon says "App icon"
+// in the language of msgs.
+func (msgs Messages) AppIcon() string {
+	return Catalog.Format(msgs.locale, "appIcon", nil)
+}
+
+// AppIconHintWindows says "For the windows and the taskbar while MyVNC runs. Shortcuts keep the pink one."
+// in the language the app shows.
+func AppIconHintWindows() string {
+	return Catalog.Say("appIconHintWindows", nil)
+}
+
+// AppIconHintWindows says "For the windows and the taskbar while MyVNC runs. Shortcuts keep the pink one."
+// in the language of msgs.
+func (msgs Messages) AppIconHintWindows() string {
+	return Catalog.Format(msgs.locale, "appIconHintWindows", nil)
+}
+
+// AppIconHintMac says "For the window and the Dock while MyVNC runs. Finder keeps the pink one."
+// in the language the app shows.
+func AppIconHintMac() string {
+	return Catalog.Say("appIconHintMac", nil)
+}
+
+// AppIconHintMac says "For the window and the Dock while MyVNC runs. Finder keeps the pink one."
+// in the language of msgs.
+func (msgs Messages) AppIconHintMac() string {
+	return Catalog.Format(msgs.locale, "appIconHintMac", nil)
+}
+
+// IconCandy says "Candy"
+// in the language the app shows.
+func IconCandy() string {
+	return Catalog.Say("iconCandy", nil)
+}
+
+// IconCandy says "Candy"
+// in the language of msgs.
+func (msgs Messages) IconCandy() string {
+	return Catalog.Format(msgs.locale, "iconCandy", nil)
+}
+
+// IconBerry says "Berry"
+// in the language the app shows.
+func IconBerry() string {
+	return Catalog.Say("iconBerry", nil)
+}
+
+// IconBerry says "Berry"
+// in the language of msgs.
+func (msgs Messages) IconBerry() string {
+	return Catalog.Format(msgs.locale, "iconBerry", nil)
+}
+
+// IconBrand says "Blue and violet"
+// in the language the app shows.
+func IconBrand() string {
+	return Catalog.Say("iconBrand", nil)
+}
+
+// IconBrand says "Blue and violet"
+// in the language of msgs.
+func (msgs Messages) IconBrand() string {
+	return Catalog.Format(msgs.locale, "iconBrand", nil)
+}
+
+// IconSunset says "Sunset"
+// in the language the app shows.
+func IconSunset() string {
+	return Catalog.Say("iconSunset", nil)
+}
+
+// IconSunset says "Sunset"
+// in the language of msgs.
+func (msgs Messages) IconSunset() string {
+	return Catalog.Format(msgs.locale, "iconSunset", nil)
+}
+
+// IconOcean says "Ocean"
+// in the language the app shows.
+func IconOcean() string {
+	return Catalog.Say("iconOcean", nil)
+}
+
+// IconOcean says "Ocean"
+// in the language of msgs.
+func (msgs Messages) IconOcean() string {
+	return Catalog.Format(msgs.locale, "iconOcean", nil)
+}
+
+// IconForest says "Forest"
+// in the language the app shows.
+func IconForest() string {
+	return Catalog.Say("iconForest", nil)
+}
+
+// IconForest says "Forest"
+// in the language of msgs.
+func (msgs Messages) IconForest() string {
+	return Catalog.Format(msgs.locale, "iconForest", nil)
+}
+
+// IconNight says "Night"
+// in the language the app shows.
+func IconNight() string {
+	return Catalog.Say("iconNight", nil)
+}
+
+// IconNight says "Night"
+// in the language of msgs.
+func (msgs Messages) IconNight() string {
+	return Catalog.Format(msgs.locale, "iconNight", nil)
+}
+
+// IconInk says "Black and white"
+// in the language the app shows.
+func IconInk() string {
+	return Catalog.Say("iconInk", nil)
+}
+
+// IconInk says "Black and white"
+// in the language of msgs.
+func (msgs Messages) IconInk() string {
+	return Catalog.Format(msgs.locale, "iconInk", nil)
+}
+
 // ThemeSystem says "System"
 // in the language the app shows.
 func ThemeSystem() string {
